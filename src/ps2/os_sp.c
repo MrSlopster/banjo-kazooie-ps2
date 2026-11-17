@@ -1,0 +1,87 @@
+/* PS2 shim: SP (RSP) task dispatch.
+ *
+ * The decomp's scheduler (core1/code_8C50.c) submits OSTask structs and calls
+ * osSpTaskLoad + osSpTaskStartGo. On PS2, tasks run SYNCHRONOUSLY here:
+ *  - M_GFXTASK  (1): walk the display list, count opcodes (Phase-1 scaffold;
+ *                   the real GBI->GS renderer lands in Phase 2).
+ *  - M_AUDTASK  (2): log the audio task (naudio mixer wiring lands in
+ *                   Phase 3; src/port/Audio/mixer.c is already vendored).
+ * osSpTaskYield/Yielded: tasks never yield (synchronous), so Yielded reports
+ * OS_TASK_NOT_YIELDED — the decomp's yield state machine tolerates that path.
+ */
+#ifdef TARGET_PS2
+#include <stdio.h>
+#include <stdint.h>
+
+/* Layout mirror of lib/ultralib/include/PR/sptask.h OSTask_t (shim TU rule:
+ * no <ultra64.h>). Only the fields we read matter; order copied verbatim. */
+struct OSTask_t_shim {
+    unsigned int type;
+    unsigned int flags;
+    unsigned long long *ucode_boot;
+    unsigned int ucode_boot_size;
+    unsigned long long *ucode;
+    unsigned int ucode_size;
+    unsigned long long *ucode_data;
+    unsigned int ucode_data_size;
+    unsigned long long *dram_stack;
+    unsigned int dram_stack_size;
+    unsigned long long *output_buff;
+    unsigned long long *output_buff_size;
+    unsigned long long *data_ptr;
+    unsigned int data_size;
+    unsigned long long *yield_data_ptr;
+    unsigned int yield_data_size;
+};
+
+#define M_GFXTASK 1
+#define M_AUDTASK 2
+
+void ps2_fire_event(int event);
+
+/* opcode histogram for the gfx DL walk (Phase-1 signal) */
+static unsigned int g_dl_opcodes[256];
+static unsigned long long g_dl_words_total;
+static int g_gfx_tasks, g_aud_tasks;
+
+static void walk_gfx_dl(struct OSTask_t_shim *t) {
+    unsigned long long *w = t->data_ptr;
+    unsigned long long *end = (unsigned long long *) ((unsigned char *) t->data_ptr + t->data_size);
+    for (; w + 1 <= end; w += 2) {
+        unsigned int op = (unsigned int) (w[0] >> 56); /* GBI opcode = high byte (BE cmd words) */
+        g_dl_opcodes[op]++;
+        g_dl_words_total += 2;
+    }
+}
+
+void osSpTaskStartGo(void *task) {
+    struct OSTask_t_shim *t = (struct OSTask_t_shim *) task;
+    if (t->type == M_GFXTASK) {
+        g_gfx_tasks++;
+        walk_gfx_dl(t);
+        if (g_gfx_tasks % 60 == 0) {
+            printf("ps2sp: gfx task #%d, %llu DL words, opcodes:", g_gfx_tasks, g_dl_words_total);
+            for (int i = 0; i < 256; i++) {
+                if (g_dl_opcodes[i]) printf(" %02X:%u", i, g_dl_opcodes[i]);
+            }
+            printf("\n");
+        }
+        ps2_fire_event(4); /* OS_EVENT_SP — task done */
+    } else if (t->type == M_AUDTASK) {
+        g_aud_tasks++;
+        if (g_aud_tasks % 60 == 0) {
+            printf("ps2sp: audio task #%d, data_size=%u (mixer wiring: Phase 3)\n",
+                   g_aud_tasks, t->data_size << 3);
+        }
+        ps2_fire_event(4);
+    } else {
+        printf("ps2sp: UNKNOWN task type %u (data_size=%u)\n", t->type, t->data_size << 3);
+        ps2_fire_event(4);
+    }
+}
+
+void osSpTaskLoad(void *task) { (void) task; /* synchronous model: nothing to load */ }
+
+int osSpTaskYield(void *task) { (void) task; return 0; }
+unsigned int osSpTaskYielded(void *task) { (void) task; return 0; /* OS_TASK_NOT_YIELDED */ }
+#endif
