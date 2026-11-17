@@ -1,0 +1,4 @@
+FROM ghcr.io/ps2dev/ps2toolchain:latest
+# Toolchain only: ps2sdk + gsKit are built into a persisted volume by ps2/setup-libs.sh
+RUN apk add build-base git bash make python3 curl cmake pkgconf
+ENTRYPOINT ["/bin/sh", "-c"]
