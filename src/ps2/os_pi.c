@@ -21,7 +21,16 @@ extern const unsigned char bk_rom_data_end[];
 static unsigned char *g_rom_swapped = 0;
 static unsigned int g_rom_size;
 
-void osInitialize(void) {}
+void osInitialize(void) {
+    /* N64 osInitialize reads the ROM header + hardware state; on PS2 it sets
+     * the system config the game expects (NTSC) and brings up the screen. */
+    extern int osTvType; /* defined tentatively by core1/code_1D00.c */
+    osTvType = 1; /* OS_TV_NTSC */
+    {
+        extern void ps2_gfx_init(void);
+        ps2_gfx_init();
+    }
+}
 
 void wordswap32(void *buf, size_t len);
 /* FlushCache declared by <kernel.h> */

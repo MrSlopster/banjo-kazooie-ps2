@@ -30,6 +30,12 @@ unsigned int  gOverlayTable[32];         /* struct Overlay[15] = 15*2 u32 + slac
 unsigned short gFramebuffers[2][PS2_FB_W * PS2_FB_H] __attribute__((aligned(64)));
 unsigned char core1_VRAM[4];
 
+/* libultra system-config globals (set by osInitialize; core1 also declares
+ * tentative definitions, which merge with these under -fcommon) */
+int osTvType = 1;  /* OS_TV_NTSC */
+int osRomBase = 0;
+int osMemSize = 0x800000; /* 8 MiB, matches the retail cart */
+
 /* Boot scratch: the [port] boot path decompresses core1 here (code is
  * statically linked). core1 uncompressed size is 0x3C710 per the N64 map;
  * 512 KiB is ample. */

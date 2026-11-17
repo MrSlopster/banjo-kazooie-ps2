@@ -459,7 +459,7 @@ ifeq ($(TARGET_PS2),1)
   PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
-  PS2_CFLAGS := -c -O2 -G0 -fno-strict-aliasing -ffunction-sections -fdata-sections \
+  PS2_CFLAGS := -c -O2 -G0 -fcommon -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
