@@ -451,8 +451,8 @@ ifeq ($(TARGET_PS2),1)
   PS2_BUILD_DIR := $(BUILD_ROOT)/$(VERSION)_ps2
   PS2_ELF       := $(PS2_BUILD_DIR)/banjo.elf
 
-  # Phase 1 scope: only the PS2 layer compiles; game sources join in Task 11.
-  PS2_C_SRCS := src/ps2/main.c
+  # Phase 1 scope: shim files join first; game sources join in Task 11.
+  PS2_C_SRCS := src/ps2/main.c $(shell find src/ps2 -name '*.c' -not -name 'main.c')
 
   PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
