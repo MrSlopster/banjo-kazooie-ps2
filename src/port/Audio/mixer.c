@@ -4,10 +4,17 @@
 
 #include <assert.h>
 #include <stdint.h>
+#ifdef TARGET_PS2
+/* [port] PS2: newlib <string.h>'s bcopy/bcmp/bzero conflict with ultralib's
+ * os_libc.h; mixer only needs memcpy/memset, which os_libc.h declares. */
+#include <ultra64.h>
+#include "mixer.h"
+#else
 #include <string.h>
 #include <ultra64.h>
 
 #include "mixer.h"
+#endif
 
 #ifdef __SSE4_1__
 #include <immintrin.h>

@@ -71,10 +71,16 @@ u64 sDebugVar_8027BEF0; // never used
 extern u8 core1_BSS_START[];
 extern u8 core1_BSS_END[];
 
-void core1_main(void *arg) { 
+void core1_main(void *arg) {
+#ifdef TARGET_PS2
+    /* [port] PS2: core1's .bss is an ELF section already zeroed by crt0;
+     * the N64 path clears the DMA'd overlay bss instead. Skip it. */
+    sns_find_and_parse_payload();
+#else
     bzero(core1_BSS_START, core1_BSS_END - core1_BSS_START);
     osWritebackDCacheAll();
     sns_find_and_parse_payload();
+#endif
     osInitialize();
     initThread_create();
 }

@@ -67,7 +67,13 @@ static int _rarezip_inflate(u8 * src, u8 * dst, struct huft * arg2);
 
 /* .code */
 s32 rarezip_get_uncompressed_size(u8 *arg0) {
+#ifdef TARGET_PS2
+    /* [port] PS2: staging buffer holds the raw BE byte stream; unaligned
+     * word must be reconstructed by hand (see src/ps2/os_pi.c convention) */
+    return (s32) (((u32) arg0[2] << 24) | ((u32) arg0[3] << 16) | ((u32) arg0[4] << 8) | (u32) arg0[5]);
+#else
     return *((s32*) (arg0 + 2));
+#endif
 }
  
 void rarezip_init(void){

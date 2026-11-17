@@ -2,7 +2,7 @@
 #include "functions.h"
 #include "variables.h"
 
-void __codeBF0_draw(Actor *this);
+void __codeBF0_draw(Actor *this); /* [port] PS2: declaration retained; GCC pedantry about static-after-nonstatic is IDO-compatible behavior */
 
 /* .data */
 ActorInfo gCodeBF0 = {
@@ -13,7 +13,7 @@ ActorInfo gCodeBF0 = {
 };
 
 /* .code */
-static void __codeBF0_draw(Actor *this){
+void __codeBF0_draw(Actor *this){ /* [port] PS2: un-static'd to match the forward declaration */
     if(!this->volatile_initialized){
         this->unk10_12 = 0;
         this->unk38_31 = this->unk10_12;

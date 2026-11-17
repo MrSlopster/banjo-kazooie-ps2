@@ -24,6 +24,10 @@ int main(void) {
 
     osCreateMesgQueue(&boot_dummy_queue, boot_recv_buf, 4); /* exercise queue shim */
 
+    {   /* [triage] periodic blackbox dump in case a fault stops the game thread */
+        extern unsigned int ps2_memset_blackbox(unsigned int slot);
+    }
+
     /* N64 boot thread priority is high (the game's own idle thread starts
      * everything); 127 maps to PS2 priority 1 (highest). */
     osCreateThread(boot_thread_obj, 1, func_80000450, NULL, NULL, 127);

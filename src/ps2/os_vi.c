@@ -70,6 +70,9 @@ extern void osSetThreadPri_shim(void *t, int pri); /* unused for now */
 
 static void retrace_entry(void *arg) {
     (void) arg;
+    extern unsigned int ps2_memset_blackbox(unsigned int slot);
+    extern int g_blackbox_printed;
+    int frames = 0;
     for (;;) {
         /* 60 Hz NTSC frame */
         DelayThread(16667);
@@ -79,6 +82,16 @@ static void retrace_entry(void *arg) {
         if (g_event_table[7 /* OS_EVENT_VI */].queue) {
             osSendMesg(g_event_table[7].queue, g_event_table[7].msg, OS_MESG_NOBLOCK);
         }
+        /* [triage] print memset blackbox once when an out-of-range clear is recorded */
+        if (ps2_memset_blackbox(3) == 0xDEADBE01) {
+            if (g_blackbox_printed <= 2) {
+                g_blackbox_printed++;
+                printf("MEMSET BLACKBOX: s=%p n=%u caller=%p\n",
+                       (void *) ps2_memset_blackbox(0), ps2_memset_blackbox(1),
+                       (void *) ps2_memset_blackbox(2));
+            }
+        }
+        if (++frames >= 60) frames = 0;
     }
 }
 

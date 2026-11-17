@@ -52,10 +52,26 @@ void chLeafBoat_playerOnTop(ActorMarker *this, ActorMarker *other){
 }
 
 void chLeafBoat_update(Actor *this){
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
     f32 sp64[3];
     f32 player_position[3];
     ActorLocal_Leafboat *local;
+    u8 tmp[6];
+    memcpy(tmp, D_80390DA0, 6);
+#else
+    f32 sp64[3];
+    f32 player_position[3];
+    ActorLocal_Leafboat *local;
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    u8 tmp[6];
+    memcpy(tmp, D_80390DA0, sizeof(tmp));
+#else
     u8 tmp[6] = D_80390DA0;
+#endif
+
+#endif
     f32 pad0;
     f32 sp44;
     f32 sp40;

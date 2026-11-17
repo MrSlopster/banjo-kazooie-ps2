@@ -150,7 +150,20 @@ static ParticleSettingsVelocityAccelerationPosition sD_8038AF0C = {
 
 /* .code */
 static void __chVegetables_setSpriteDustParticles(ParticleEmitter *emitter, f32 *position, s32 emit_count) {
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+    s32 sp24[3];
+    memcpy(sp24, sChVegetablesParticleRGB, sizeof(sp24));
+#else
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    s32 sp24[3];
+    memcpy(sp24, sChVegetablesParticleRGB, sizeof(sp24));
+#else
     s32 sp24[3] = sChVegetablesParticleRGB;
+#endif
+
+#endif
     particleEmitter_setRGB(emitter, sp24);
     particleEmitter_setSprite(emitter, ASSET_700_SPRITE_DUST);
     particleEmitter_setStartingFrameRange(emitter, 0, 7);

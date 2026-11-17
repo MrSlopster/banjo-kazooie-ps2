@@ -293,7 +293,20 @@ void func_802C8C5C(Actor *actor) {
     f32 sp84[3];
     Struct25s *temp_s2 = (Struct25s*)actor->unk40;
     Struct24s *phi_s0;
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+    s32 sp70[3];
+    memcpy(sp70, D_80366418, sizeof(sp70));
+#else
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    s32 sp70[3];
+    memcpy(sp70, D_80366418, sizeof(sp70));
+#else
     s32 sp70[3] = D_80366418;
+#endif
+
+#endif
 
     for(phi_s0 = temp_s2->begin; phi_s0 < temp_s2->current; phi_s0++){
         if (phi_s0->unk0 == 2) {

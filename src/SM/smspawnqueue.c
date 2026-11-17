@@ -37,6 +37,13 @@ static u32 *__codeF0_getLearnedAbilitiesAddress(){
     return (u32 *)((addr[1] << 0x10) + addr[3]);
 }
 
+#ifdef TARGET_PS2
+/* [port] PS2: forward-declare the static CRC helpers (GCC errors on the
+ * implicit-decl-then-static pattern IDO allowed) */
+static bool __codeF0_areCrcsValid(void);
+static bool __codeF0_areRomCrcsCorrect(void);
+#endif
+
 static void __codeF0_learnAbility(enum ability_e ability){
     u32 *addr;
     if(getGameMode() != GAME_MODE_7_ATTRACT_DEMO){

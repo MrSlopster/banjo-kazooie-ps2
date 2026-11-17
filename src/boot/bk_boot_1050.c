@@ -30,13 +30,17 @@ void func_80000450(void *arg) {
 
     rarezip_init();
 
-    rarezip_uncompress_file_and_update_pointers(&in, &out);
-    gChecksumsCore1.text_checksum1 = inflate_crc1;
-    gChecksumsCore1.text_checksum2 = inflate_crc2;
-
-    rarezip_uncompress_file_and_update_pointers(&in, &out);
-    gChecksumsCore1.data_checksum1 = inflate_crc1;
-    gChecksumsCore1.data_checksum2 = inflate_crc2;
+    /* [port] PS2: boot uses the core1 rarezip copies (one link copy; the boot
+     * duplicates are excluded). CRCs land in D_8027BF2C/D_8027BF30. */
+    {
+        extern u32 D_8027BF2C, D_8027BF30;
+        rarezip_uncompress(&in, &out);
+        gChecksumsCore1.text_checksum1 = D_8027BF2C;
+        gChecksumsCore1.text_checksum2 = D_8027BF30;
+        rarezip_uncompress(&in, &out);
+        gChecksumsCore1.data_checksum1 = D_8027BF2C;
+        gChecksumsCore1.data_checksum2 = D_8027BF30;
+    }
 
     overlaytable_init();
 

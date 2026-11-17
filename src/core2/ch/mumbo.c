@@ -103,7 +103,20 @@ bool chMumbo_withinHorzDistToPlayer(s32 x, s32 z, s32 dist) {
 
 
 bool chMumbo_func_802D181C(s32 arg0) {
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+    s32 search_start_cube[3];
+    memcpy(search_start_cube, D_80367504, sizeof(search_start_cube));
+#else
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    s32 search_start_cube[3];
+    memcpy(search_start_cube, D_80367504, sizeof(search_start_cube));
+#else
     s32 search_start_cube[3] = D_80367504;
+#endif
+
+#endif
     return BOOL(cubeList_findNodePropByActorIdAndPosition_s32(arg0, search_start_cube));
 }
 
@@ -480,7 +493,20 @@ Actor *chMumbo_draw(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx) {
     Actor *this = marker_getActor(marker);
     Actor *out;
     f32 sp44[3];
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+    f32 sp38[3];
+    memcpy(sp38, D_80367510, sizeof(sp38));
+#else
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    f32 sp38[3];
+    memcpy(sp38, D_80367510, sizeof(sp38));
+#else
     f32 sp38[3] = D_80367510;
+#endif
+
+#endif
 
     modelRender_setAppendageVisibility(4, (this->lifetime_value == 0.0f));
     modelRender_setAppendageVisibility(5, (this->lifetime_value == 1.0f));

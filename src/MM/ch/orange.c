@@ -84,8 +84,30 @@ void chorange_update(Actor *this) {
 
 Actor *chorange_draw(ActorMarker *this, Gfx **dl, Mtx **mptr, Vtx **vtx) {
     Actor *actorPtr = actor_drawFullDepth(this, dl, mptr, vtx);
+#ifdef TARGET_PS2
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+    f32 sp60[3];
+    f32 rotation[3];
+    memcpy(sp60, D_803899F4, sizeof(sp60));
+    memcpy(rotation, D_80389A00, sizeof(rotation));
+#else
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    f32 sp60[3];
+    memcpy(sp60, D_803899F4, sizeof(sp60));
+#else
     f32 sp60[3] = D_803899F4;
+#endif
+
+    /* [port] PS2: GCC rejects IDO's array-from-array initializer */
+#ifdef TARGET_PS2
+    f32 rotation[3];
+    memcpy(rotation, D_80389A00, sizeof(rotation));
+#else
     f32 rotation[3] = D_80389A00;
+#endif
+
+#endif
     f32 position[3];
 
     if (actorPtr->state == ORANGE_STATE_2_LANDED) {

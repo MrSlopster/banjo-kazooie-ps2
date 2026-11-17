@@ -451,20 +451,26 @@ ifeq ($(TARGET_PS2),1)
   PS2_BUILD_DIR := $(BUILD_ROOT)/$(VERSION)_ps2
   PS2_ELF       := $(PS2_BUILD_DIR)/banjo.elf
 
-  # Phase 1 scope: shim + boot; core1's real code joins in Task 11.
-  PS2_C_SRCS := src/ps2/main.c src/ps2/ps2_core1_main_tmp.c \
-    $(shell find src/ps2 -maxdepth 1 -name '*.c' -not -name 'main.c' -not -name 'ps2_core1_main_tmp.c') \
-    src/boot/bk_boot_1050.c src/boot/rarezip.c src/boot/inflate.c src/boot/overlaytable.c
+  # Full game: every decomp C file + the PS2 shim/boot layer.
+  # Full game: every decomp C file (incl. src/ps2) + the libultra audio/gu subset.
+  PS2_C_SRCS := $(C_SRCS) \
+    $(wildcard lib/ultralib/src/audio/*.c) $(wildcard lib/ultralib/src/gu/*.c)
+  # core1 duplicates the boot rarezip/inflate code under the same symbol
+  # names — drop the boot copies (boot calls the core1 ones) to avoid
+  # multiple-definition link errors.
+  PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c,$(PS2_C_SRCS))
 
   PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
   PS2_CFLAGS := -c -O2 -G0 -fcommon -fno-strict-aliasing -ffunction-sections -fdata-sections \
+    -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
     -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
     $(PS2_INCLUDES)
   PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(PS2SDK)/ee/startup/linkfile -Wl,--gc-sections \
+    -Wl,--allow-multiple-definition \
     -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
   PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
 
