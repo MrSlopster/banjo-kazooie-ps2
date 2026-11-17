@@ -11,7 +11,14 @@ static u32 rarezip_uncompress_file_and_update_pointers_internal(u8 **in, u8 **ou
 /// @param file Pointer to the compressed file
 /// @return Uncompressed file size in bytes
 u32 rarezip_get_uncompressed_size(u8 *file) {
+#ifdef TARGET_PS2
+    /* [port] PS2: the staging buffer holds the cart's raw BE byte stream
+     * (osPiRawStartDma copies verbatim), and this read is unaligned — a plain
+     * *(u32*) would use LE semantics. Reconstruct the BE word by hand. */
+    return ((u32) file[2] << 24) | ((u32) file[3] << 16) | ((u32) file[4] << 8) | (u32) file[5];
+#else
     return *((u32 *) (file + 2));
+#endif
 }
 
 /// @brief Initializes the Rarezip Huff table

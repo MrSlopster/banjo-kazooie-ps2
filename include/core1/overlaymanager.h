@@ -12,8 +12,7 @@
     extern u8 segname##_TEXT_START[]; \
     extern u8 segname##_TEXT_END[]; \
     extern u8 segname##_DATA_START[]; \
-    extern u8 segname##_DATA_END[]; \
-    extern u8 segname##_RODATA_START[]; \
+    extern u8 segname##_DATA_END[]; \    extern u8 segname##_RODATA_START[]; \
     extern u8 segname##_RODATA_END[]; \
     extern u8 segname##_BSS_START[]; \
     extern u8 segname##_BSS_END[];

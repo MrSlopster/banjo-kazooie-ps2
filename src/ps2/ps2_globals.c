@@ -1,0 +1,41 @@
+/* PS2 port: definitions for the N64 linker-placed globals.
+ *
+ * On N64 these live at fixed RDRAM addresses assigned by the splat-generated
+ * link script (gHeapBase = 0x8002D500 etc.). On PS2 they are ordinary ELF
+ * objects; sizes come from the N64 map's address gaps. Types deliberately
+ * avoid <ultra64.h> (shim TU rule — see os_time.c): game code's extern decls
+ * bind by symbol name only.
+ *
+ * Sizes (from banjo.us.v10.map, us.v10):
+ *   D_8000E800..gHeapBase   = 0x1ED00   (overlay staging + depth buffer)
+ *   gHeapBase               = 0x210520  (game heap, memory.c HEAP_SIZE)
+ *   gGlobalHuffTable        = 0x4000    (rarezip huffman workspace)
+ *   gFramebuffers           = 2 * 292*216 * 2 bytes (core1.h)
+ *   D_8023DA00              = heap end sentinel (one block)
+ *   core1_VRAM              = referenced only by boot ([port] unused)
+ */
+#ifdef TARGET_PS2
+#include <stdint.h>
+
+#define PS2_HEAP_SIZE 0x210520
+#define PS2_FB_W 292
+#define PS2_FB_H 216
+
+unsigned char D_8000E800[0x1ED00] __attribute__((aligned(16)));
+unsigned char gHeapBase[PS2_HEAP_SIZE] __attribute__((aligned(16)));
+unsigned char D_8023DA00[0x20] __attribute__((aligned(16)));
+unsigned char gGlobalHuffTable[0x4000] __attribute__((aligned(16)));
+unsigned char gChecksumsCore1[16];       /* struct overlay_checksums_s = 4x s32 */
+unsigned int  gOverlayTable[32];         /* struct Overlay[15] = 15*2 u32 + slack */
+unsigned short gFramebuffers[2][PS2_FB_W * PS2_FB_H] __attribute__((aligned(64)));
+unsigned char core1_VRAM[4];
+
+/* Boot scratch: the [port] boot path decompresses core1 here (code is
+ * statically linked). core1 uncompressed size is 0x3C710 per the N64 map;
+ * 512 KiB is ample. */
+static unsigned char ps2_boot_scratch_buf[512 * 1024] __attribute__((aligned(16)));
+
+unsigned char *ps2_boot_scratch(void) {
+    return ps2_boot_scratch_buf;
+}
+#endif

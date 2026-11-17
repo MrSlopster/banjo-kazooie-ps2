@@ -4,8 +4,14 @@
 #include "enums.h"
 #include "core2/abilityprogress.h"
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets */
+extern u32 boot_bk_boot_ROM_START; // bk_boot segment start (skipping entry function)
+extern u32 boot_bk_boot_ROM_END; // bk_boot segment end
+#else
 extern u8 boot_bk_boot_ROM_START[]; // bk_boot segment start (skipping entry function)
 extern u8 boot_bk_boot_ROM_END[]; // bk_boot segment end
+#endif
 
 s32 D_803727F0 = 0;
 s32 D_803727F4 = VER_SELECT(0x9E44C2DC, 0xC1A6FD58, 0, 0); // CORE2_TEXT_CRC2

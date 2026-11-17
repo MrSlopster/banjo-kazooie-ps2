@@ -13,7 +13,12 @@
 #define CRC_CORE1_DATA_CHECKSUM1    16
 #define CRC_CORE1_DATA_CHECKSUM2    20
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets */
+extern u32 crc_ROM_START;
+#else
 extern u8 crc_ROM_START[];
+#endif
 
 /* Each overlay bss section contains four checksum values, calculated from the rarezip decompressor.
  * These values are written by the overlay loader. They are checked with pre-calculated values for

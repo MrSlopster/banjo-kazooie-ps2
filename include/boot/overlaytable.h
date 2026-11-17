@@ -12,6 +12,14 @@ struct Overlay {
     extern u8 name##_rzip_ROM_START[]; \
     extern u8 name##_rzip_ROM_END[];
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets
+ * (defined in src/ps2/rom_offsets.gen.c) */
+#define MAKE_ROM_OVERLAY_VAR(name, _) \
+    extern u32 name##_rzip_ROM_START; \
+    extern u32 name##_rzip_ROM_END;
+#endif
+
 #define MAKE_OVERLAY_TABLE_ENTRY(name, index) \
     { gOverlayTable[index].start = name##_rzip_ROM_START; } \
     { gOverlayTable[index].end = name##_rzip_ROM_END; }

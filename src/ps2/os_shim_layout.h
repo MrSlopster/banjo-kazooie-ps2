@@ -20,6 +20,14 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags);
 int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags);
 void osCreateMesgQueue(struct OSMesgQueue_s *q, OSMesg *msgbuf, int count);
 
+/* threads (see os_thread.c) */
+void osCreateThread(void *t, int id, void (*entry)(void *), void *arg, void *sp, int pri);
+void osStartThread(void *t);
+void osStopThread(void *t);
+void osDestroyThread(void *t);
+void osSetThreadPri(void *t, int pri);
+int  osGetThreadPri(void *t);
+
 #define OS_MESG_NOBLOCK 1
 #define OS_MESG_BLOCK   0
 

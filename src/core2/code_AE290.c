@@ -3,9 +3,16 @@
 #include "variables.h"
 #include "n_libaudio.h"
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets */
+extern u32 soundfont1ctl_ROM_START;
+extern u32 soundfont1ctl_ROM_END;
+extern u32 soundfont1tbl_ROM_START;
+#else
 extern u8 soundfont1ctl_ROM_START[];
 extern u8 soundfont1ctl_ROM_END[];
 extern u8 soundfont1tbl_ROM_START[];
+#endif
 
 Struct87s D_803835F0;
 ALBank *sSfxSoundBank;

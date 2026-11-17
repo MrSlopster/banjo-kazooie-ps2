@@ -20,9 +20,16 @@ void func_8025F570(N_ALCSPlayer *seqp, u8 chan); // n_audio
 void func_8025F3F0(ALCSPlayer *, f32, f32); // audio
 void func_8025F510(ALCSPlayer *seqp, u8 chan, u8 tempo); // audio, alCSPSetTempo for channel
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets */
+extern u32 soundfont2ctl_ROM_START;
+extern u32 soundfont2ctl_ROM_END;
+extern u32 soundfont2tbl_ROM_START;
+#else
 extern u8 soundfont2ctl_ROM_START[];
 extern u8 soundfont2ctl_ROM_END[];
 extern u8 soundfont2tbl_ROM_START[];
+#endif
 
 MusicTrackMeta musicTrackInfo[176] = {
     { "Blank", 15000 },

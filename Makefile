@@ -451,8 +451,10 @@ ifeq ($(TARGET_PS2),1)
   PS2_BUILD_DIR := $(BUILD_ROOT)/$(VERSION)_ps2
   PS2_ELF       := $(PS2_BUILD_DIR)/banjo.elf
 
-  # Phase 1 scope: shim files join first; game sources join in Task 11.
-  PS2_C_SRCS := src/ps2/main.c $(shell find src/ps2 -name '*.c' -not -name 'main.c')
+  # Phase 1 scope: shim + boot; core1's real code joins in Task 11.
+  PS2_C_SRCS := src/ps2/main.c src/ps2/ps2_core1_main_tmp.c \
+    $(shell find src/ps2 -maxdepth 1 -name '*.c' -not -name 'main.c' -not -name 'ps2_core1_main_tmp.c') \
+    src/boot/bk_boot_1050.c src/boot/rarezip.c src/boot/inflate.c src/boot/overlaytable.c
 
   PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
@@ -472,8 +474,16 @@ ifeq ($(TARGET_PS2),1)
 	@mkdir -p $(dir $@)
 	$(PS2_CC) $(PS2_CFLAGS) -o $@ $<
 
+  # Embedded ROM image (retail, big-endian) via .incbin
+  PS2_ROM_FILE ?= baserom.$(VERSION).z64
+  $(PS2_BUILD_DIR)/bk_rom.s: $(PS2_ROM_FILE)
+	@mkdir -p $(dir $@)
+	printf '\t.section .rodata\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)"\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+  $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
   .DEFAULT_GOAL := ps2elf
   ps2elf: $(PS2_ELF)
-  $(PS2_ELF): $(PS2_OBJS)
-	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_LIBS) -o $@
+  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_LIBS) -o $@
 endif
