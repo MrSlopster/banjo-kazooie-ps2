@@ -14,7 +14,7 @@ export PATH="$PS2DEV_TOOLCHAIN/ee/bin:$PS2DEV_TOOLCHAIN/iop/bin:$PS2DEV_TOOLCHAI
 
 # crt0.o and lib symlinks land outside the volume on SDK install; recreate them.
 LIB=$PS2DEV_TOOLCHAIN/ee/mips64r5900el-ps2-elf/lib
-cp -f "$PS2SDK/ee/startup/obj/crt0.o" "$LIB/crt0.o" 2>/dev/null || true
+cp -f "$PS2SDK/ee/lib/crt0.o" "$LIB/crt0.o" 2>/dev/null || true
 for l in libcglue libkernel libcdvd libpthreadglue libprofglue; do
   ln -sf "/ps2sdk/ps2sdk/ee/lib/$l.a" "$LIB/$l.a" 2>/dev/null || true
 done

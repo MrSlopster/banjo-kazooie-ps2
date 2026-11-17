@@ -80,7 +80,8 @@ RM := rm
 CAT := cat
 DIFF := diff
 
-# Build tools
+# Build tools (skipped on PS2 target — no MIPS N64 toolchain needed)
+ifneq ($(TARGET_PS2),1)
 CROSS   := $(call find-mips-toolchain)
 CC      := $(RECOMP_CC)
 CPP     := cpp
@@ -89,6 +90,7 @@ AS      := $(CROSS)as
 LD      := $(CROSS)ld
 OBJDUMP := $(CROSS)objdump
 OBJCOPY := $(CROSS)objcopy
+endif
 PYTHON  := .venv/bin/python3
 GREP    := grep -rl
 SPLAT   := $(PYTHON) tools/n64splat/split.py
@@ -440,3 +442,38 @@ SHELL = /bin/bash -e -o pipefail
 
 # Debug variable print target
 print-% : ; $(info $* is a $(flavor $*) variable set to [$($*)]) @true
+
+### PS2 port build (spec: docs/superpowers/specs/2026-11-18-banjo-kazooie-ps2-port-design.md) ###
+ifeq ($(TARGET_PS2),1)
+  EE_PREFIX ?= mips64r5900el-ps2-elf-
+  PS2_CC    := $(EE_PREFIX)gcc -std=gnu99
+  PS2_LD    := $(EE_PREFIX)gcc
+  PS2_BUILD_DIR := $(BUILD_ROOT)/$(VERSION)_ps2
+  PS2_ELF       := $(PS2_BUILD_DIR)/banjo.elf
+
+  # Phase 1 scope: only the PS2 layer compiles; game sources join in Task 11.
+  PS2_C_SRCS := src/ps2/main.c
+
+  PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
+    -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
+    -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
+  PS2_CFLAGS := -c -O2 -G0 -fno-strict-aliasing -ffunction-sections -fdata-sections \
+    -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
+    -DBUILD_VERSION=VERSION_I -DBKDIFFS \
+    -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
+    $(PS2_INCLUDES)
+  PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(PS2SDK)/ee/startup/linkfile -Wl,--gc-sections \
+    -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
+  PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
+
+  PS2_OBJS := $(addprefix $(PS2_BUILD_DIR)/,$(PS2_C_SRCS:.c=.o))
+
+  $(PS2_BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(PS2_CC) $(PS2_CFLAGS) -o $@ $<
+
+  .DEFAULT_GOAL := ps2elf
+  ps2elf: $(PS2_ELF)
+  $(PS2_ELF): $(PS2_OBJS)
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_LIBS) -o $@
+endif
