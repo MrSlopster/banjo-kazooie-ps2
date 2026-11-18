@@ -127,11 +127,16 @@ void viMgr_init(void) {
     osViSetSpecialFeatures(OS_VI_DITHER_FILTER_ON);
     osViSetSpecialFeatures(OS_VI_GAMMA_OFF);
     osViSwapBuffer(&gFramebuffers[0]);
-
+#ifdef TARGET_PS2
+    osSyncPrintf("[vimgr] queues\n");
+#endif
     osCreateMesgQueue(&sMesgQueue1, sMesgBuffer1, 10);
     osCreateMesgQueue(&sMesgQueue2, sMesgBuffer2, 1);
     osCreateMesgQueue(&sMesgQueue3, sMesgBuffer3, FRAMERATE);
     osViSetEvent(&sMesgQueue1, NULL, 1);
+#ifdef TARGET_PS2
+    osSyncPrintf("[vimgr] queues ok\n");
+#endif
 
     sActiveFramebuffer = 0;
     D_80280724 = 1;
@@ -144,8 +149,14 @@ void viMgr_init(void) {
     D_802808D8 = 0;
     viMgr_func_8024BF94(2);
 
+#ifdef TARGET_PS2
+    osSyncPrintf("[vimgr] creating VI thread (pri %d)\n", (int)VI_THREAD_PRI);
+#endif
     osCreateThread(&sViManagerThread, VI_THREAD_ID, viMgr_entry, NULL, STACK_START(sViManagerThreadStack), VI_THREAD_PRI);
     osStartThread(&sViManagerThread);
+#ifdef TARGET_PS2
+    osSyncPrintf("[vimgr] done\n");
+#endif
 }
 
 void viMgr_func_8024BF94(s32 arg0){
@@ -219,6 +230,9 @@ void viMgr_setActiveFramebuffer(s32 fb_idx) {
 void viMgr_entry(void *arg){
     s32 i;
     OSMesg sp48;
+#ifdef TARGET_PS2
+    osSyncPrintf("[vimgr] VI thread running\n");
+#endif
     do{
         osRecvMesg(&sMesgQueue1, &sp48, OS_MESG_BLOCK);
         thread5_checkAndExecutePreNMI();
@@ -232,6 +246,11 @@ void viMgr_entry(void *arg){
 
         for(i = 0; i < 8; i++){
             if(D_80280730[i].messageQueue != NULL){
+#ifdef TARGET_PS2
+                if (D_802808D8 % 60 == 1) {
+                    osSyncPrintf("[vimgr] fwd msg=%d\n", (s32) (long) D_80280730[i].message);
+                }
+#endif
                 osSendMesg(D_80280730[i].messageQueue, D_80280730[i].message, OS_MESG_NOBLOCK);
             }
         }

@@ -1,11 +1,16 @@
 /* PS2 shim: PI (cartridge bus) emulation over an in-RAM ROM image.
  *
  * The retail ROM (rarezip-compressed overlays, big-endian) is embedded in the
- * ELF (bk_rom_data, via .incbin) and word-swapped once into RAM at boot.
- * Every ROM "address" the game passes is a raw ROM file offset (symbols are
- * u32 objects carrying offsets — see rom_offsets.gen.c).
+ * ELF (bk_rom_data, via .incbin). Every ROM "address" the game passes is a
+ * raw ROM file offset (symbols are u32 objects carrying offsets — see
+ * rom_offsets.gen.c).
  *
- * DMA is synchronous (CPU memcpy + word-swap); the game's busy-wait loop on
+ * Byte order (REVIEW.md A3): ALL DMA copies the cart's bytes VERBATIM — the
+ * data stays big-endian in RAM, exactly as N64 RDRAM holds it. Byte-wise
+ * consumers (rarezip inflate) work as-is; word-typed consumers must convert
+ * fields at the read site. See docs/superpowers/notes/byte-order.md.
+ *
+ * DMA is synchronous (CPU memcpy); the game's busy-wait loop on
  * osPiGetStatus() & DMA_BUSY falls through immediately.
  */
 #ifdef TARGET_PS2
@@ -37,14 +42,7 @@ void wordswap32(void *buf, size_t len);
 
 int ps2_rom_init(void) {
     g_rom_size = (unsigned int) (bk_rom_data_end - bk_rom_data);
-    /* The image stays RAW BIG-ENDIAN (cart byte order):
-     *  - osPiReadIo parses BE words manually,
-     *  - osPiRawStartDma word-swaps into RDRAM (emulator convention), so
-     *    word-typed consumers read correct host values,
-     *  - byte-stream consumers (inflate) use the PS2_INFLATE_BYTE transform
-     *    in src/boot/inflate.c to walk the cart's byte order.
-     * A swap-in-place here would double-swap the DMA path. */
-    g_rom_swapped = (unsigned char *) bk_rom_data;
+    g_rom_swapped = (unsigned char *) bk_rom_data; /* raw BE image (see header) */
     printf("ps2rom: %u bytes (raw BE image) at %p\n", g_rom_size, g_rom_swapped);
     if (g_rom_size != 16777216u) {
         printf("ps2rom: WARNING — retail us.v10 ROM is 16777216 bytes; image is %u (wrong dump or truncation)\n", g_rom_size);
@@ -66,18 +64,11 @@ void osPiRawStartDma(int dir, unsigned int devaddr, void *dram_addr, unsigned in
         printf("ps2pi: OS_WRITE DMA ignored (devaddr=0x%X size=%u)\n", devaddr, size);
         return;
     }
-    if (g_rom_swapped == 0) {
-        printf("ps2pi: DMA before ps2_rom_init! devaddr=0x%X\n", devaddr);
-        return;
-    }
     if ((unsigned long) devaddr + size > g_rom_size) {
         printf("ps2pi: DMA out of range devaddr=0x%X size=%u\n", devaddr, size);
         return;
     }
-    /* osPiRawStartDma (boot/rarezip path): VERBATIM copy — the compressed
-     * stream is consumed byte-wise (inflate) and must keep cart byte order.
-     * Word-typed asset DMA goes through osPiStartDma, which word-swaps. */
-    memcpy(dram_addr, rom_ptr(devaddr), size);
+    memcpy(dram_addr, rom_ptr(devaddr), size); /* verbatim: cart byte order */
 }
 
 unsigned int osPiGetStatus(void) { return 0; } /* never busy (sync DMA) */
@@ -97,25 +88,12 @@ int osPiStartDma(void *mq, int pri, int dir, unsigned int devaddr,
                  void *dram_addr, unsigned int size, void *retmq) {
     (void) mq; (void) pri;
     osPiRawStartDma(dir, devaddr, dram_addr, size);
-    /* word-typed consumers (audio tables, asset structs) read host order —
-     * emulator convention; byte-stream paths use osPiStartDmaRaw instead. */
-    wordswap32(dram_addr, size);
+    /* [port] PS2, REVIEW.md A3: ALL PI DMA copies the cart's bytes verbatim
+     * (big-endian); word-typed consumers convert fields at the read site.
+     * See docs/superpowers/notes/byte-order.md. */
     if (retmq != 0) {
         extern int osSendMesg(struct OSMesgQueue_s * q, void *m, int flags);
         /* real libultra posts the caller's OSIoMesg back to retmq on completion */
-        osSendMesg((struct OSMesgQueue_s *) retmq, (void *) mq, 1 /* NOBLOCK */);
-    }
-    return 0;
-}
-
-/* [port] PS2: raw (verbatim) variant for BYTE-STREAM consumers — same call
- * shape as osPiStartDma but no word-swap (rarezip-compressed streams). */
-int osPiStartDmaRaw(void *mq, int pri, int dir, unsigned int devaddr,
-                    void *dram_addr, unsigned int size, void *retmq) {
-    (void) mq; (void) pri;
-    osPiRawStartDma(dir, devaddr, dram_addr, size);
-    if (retmq != 0) {
-        extern int osSendMesg(struct OSMesgQueue_s * q, void *m, int flags);
         osSendMesg((struct OSMesgQueue_s *) retmq, (void *) mq, 1 /* NOBLOCK */);
     }
     return 0;

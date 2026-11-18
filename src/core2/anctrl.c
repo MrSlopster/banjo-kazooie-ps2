@@ -220,10 +220,18 @@ void anctrl_setSmoothTransition(AnimCtrl *this, s32 arg1){
 }
 
 void anctrl_setDuration(AnimCtrl *this, f32 arg1){
+#ifdef TARGET_PS2
+    /* [port] PS2: IO_READ(0x238) is an N64 hardware anti-tamper probe
+     * (PI config register); the EE faults on N64 MMIO. On N64 the read
+     * differs from 0x10000003 only on modified hardware, so use the
+     * unmodified-hardware path (arg1 unchanged). */
+    this->animation_duration = arg1;
+#else
     if(IO_READ(0x238) - 0x10000003){
         arg1 += 3.0f;
     }
     this->animation_duration = arg1;
+#endif
 }
 
 void anctrl_setTransitionDuration(AnimCtrl *this, f32 arg1){

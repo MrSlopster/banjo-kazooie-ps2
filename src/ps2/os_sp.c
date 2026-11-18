@@ -45,12 +45,15 @@ static unsigned long long g_dl_words_total;
 static int g_gfx_tasks, g_aud_tasks;
 
 static void walk_gfx_dl(struct OSTask_t_shim *t) {
+    /* GBI commands are 8 bytes (one u64 each). The staging buffer holds the
+     * cart's raw big-endian bytes; read as LE u64, the opcode is the LOW
+     * byte of each word. (REVIEW.md F: the old walk misread both.) */
     unsigned long long *w = t->data_ptr;
-    unsigned long long *end = (unsigned long long *) ((unsigned char *) t->data_ptr + t->data_size);
-    for (; w + 1 <= end; w += 2) {
-        unsigned int op = (unsigned int) (w[0] >> 56); /* GBI opcode = high byte (BE cmd words) */
+    unsigned long long *end = (unsigned long long *) ((unsigned char *) t->data_ptr + (t->data_size & ~7));
+    for (; w < end; w += 1) {
+        unsigned int op = (unsigned int) (w[0] & 0xFF);
         g_dl_opcodes[op]++;
-        g_dl_words_total += 2;
+        g_dl_words_total += 1;
     }
 }
 
@@ -67,6 +70,11 @@ void osSpTaskStartGo(void *task) {
             printf("\n");
         }
         ps2_fire_event(4); /* OS_EVENT_SP — task done */
+        /* [port] PS2: the Phase-1 "renderer" consumes the DL synchronously, so
+         * the RDP full-sync (OS_EVENT_DP) also completes immediately. Without
+         * it thread5's frame pipeline stalls after the first gfx task
+         * (REVIEW.md B1). */
+        ps2_fire_event(9); /* OS_EVENT_DP */
     } else if (t->type == M_AUDTASK) {
         g_aud_tasks++;
         if (g_aud_tasks % 60 == 0) {

@@ -299,11 +299,7 @@ void *assetcache_get(enum asset_e assetId) {
 }
 
 void func_8033BAB0(enum asset_e asset_id, s32 offset, s32 size, void *dst_ptr) {
-#ifdef TARGET_PS2
-    parallel_readDMAsw(dst_ptr, assetSectionRomMetaList[asset_id].offset + D_80383CCC + offset, size); /* [port] PS2: word-typed asset data */
-#else
-    parallel_readDMA(dst_ptr, assetSectionRomMetaList[asset_id].offset + D_80383CCC + offset, size);
-#endif
+    parallel_readDMA(dst_ptr, assetSectionRomMetaList[asset_id].offset + D_80383CCC + offset, size); /* [port] PS2: raw; word-typed fields need per-field fixups (REVIEW.md A3) */
 }
 
 void assetCache_resizeAsset(void *assetPtr, s32 size){
@@ -324,16 +320,15 @@ void assetCache_init(void){
     assetCacheLength = 0;
     assetSectionRomHeader = (AssetROMHead *)bk_malloc(sizeof(AssetROMHead));
     D_80383CC8 = (u32)assets_ROM_START;
+    parallel_readDMA(assetSectionRomHeader, D_80383CC8, sizeof(AssetROMHead)); /* [port] PS2: raw */
 #ifdef TARGET_PS2
-    parallel_readDMAsw(assetSectionRomHeader, D_80383CC8, sizeof(AssetROMHead)); /* [port] PS2: word-typed struct */
-#else
-    parallel_readDMA(assetSectionRomHeader, D_80383CC8, sizeof(AssetROMHead));
+    /* [port] PS2: raw DMA left the header big-endian; convert fields */
+    { extern void ps2_fixup_AssetROMHead(void *, int); ps2_fixup_AssetROMHead(assetSectionRomHeader, 1); }
 #endif
     assetSectionRomMetaList = (AssetFileMeta *)bk_malloc(assetSectionRomHeader->count*sizeof(AssetFileMeta));
+    parallel_readDMA(assetSectionRomMetaList, D_80383CC8 + sizeof(AssetROMHead),assetSectionRomHeader->count*sizeof(AssetFileMeta)); /* [port] PS2: raw */
 #ifdef TARGET_PS2
-    parallel_readDMAsw(assetSectionRomMetaList, D_80383CC8 + sizeof(AssetROMHead),assetSectionRomHeader->count*sizeof(AssetFileMeta)); /* [port] PS2: word-typed struct */
-#else
-    parallel_readDMA(assetSectionRomMetaList, D_80383CC8 + sizeof(AssetROMHead),assetSectionRomHeader->count*sizeof(AssetFileMeta));
+    { extern void ps2_fixup_AssetFileMeta(void *, int); ps2_fixup_AssetFileMeta(assetSectionRomMetaList, (int)assetSectionRomHeader->count); }
 #endif
     D_80383CCC = D_80383CC8 + sizeof(AssetROMHead) + assetSectionRomHeader->count*sizeof(AssetFileMeta);
 }

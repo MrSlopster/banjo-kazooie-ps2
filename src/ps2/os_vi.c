@@ -16,6 +16,12 @@
 
 static GSGLOBAL *gs_global = 0;
 static int g_swap_count = 0;
+/* pending/current buffer pointers (REVIEW.md B3: the game detects flips by
+ * comparing osViGetCurrentFramebuffer vs GetNext — track the real pointers,
+ * promote pending->current on retrace) */
+static void *g_vi_pending_fb;
+static void *g_vi_current_fb;
+static int retrace_count = 0;
 
 /* retrace pacing */
 static char g_retrace_thread_obj[256];
@@ -76,11 +82,19 @@ static void retrace_entry(void *arg) {
     for (;;) {
         /* 60 Hz NTSC frame */
         DelayThread(16667);
+        retrace_count++;
+        if (g_vi_pending_fb != NULL && g_vi_pending_fb != g_vi_current_fb) {
+            g_vi_current_fb = g_vi_pending_fb; /* retrace promotes pending -> current */
+        }
         if (g_vi_event_queue) {
             osSendMesg(g_vi_event_queue, g_vi_event_msg, OS_MESG_NOBLOCK);
         }
         if (g_event_table[7 /* OS_EVENT_VI */].queue) {
             osSendMesg(g_event_table[7].queue, g_event_table[7].msg, OS_MESG_NOBLOCK);
+        }
+        if (retrace_count % 60 == 1) {
+            printf("[retrace] frame %d (vi_ev=%p ev7=%p)\n", retrace_count,
+                   (void *) g_vi_event_queue, (void *) g_event_table[7].queue);
         }
         /* [triage] print memset blackbox once when an out-of-range clear is recorded */
         if (ps2_memset_blackbox(3) == 0xDEADBE01) {
@@ -109,8 +123,12 @@ void osViSetMode(void *modep) { (void) modep; /* NTSC gsKit mode already set */ 
 void osViBlack(unsigned char onoff) { (void) onoff; }
 void osViSetSpecialFeatures(unsigned int func) { (void) func; }
 
+/* pending/current buffer pointers (REVIEW.md B3: the game detects flips by
+ * comparing osViGetCurrentFramebuffer vs GetNext — track the real pointers,
+ * promote pending->current on retrace) */
+
 void osViSwapBuffer(void *buf) {
-    (void) buf; /* frame content comes from the renderer in Phase 2 */
+    g_vi_pending_fb = buf; /* frame content comes from the renderer in Phase 2 */
     g_swap_count++;
     if (g_swap_count == 1) {
         printf("ps2vi: first osViSwapBuffer (%p), presenting solid frames\n", buf);
@@ -126,13 +144,20 @@ void osViSetEvent(void *mq, OSMesg msg, unsigned int retraceCount) {
 }
 
 void *osViGetCurrentFramebuffer(void) {
-    extern unsigned short gFramebuffers[2][292 * 216];
-    return (void *) gFramebuffers[(g_swap_count & 1)];
+    if (g_vi_current_fb == NULL) {
+        /* nothing swapped yet: report buffer 0 like the game expects */
+        extern unsigned short gFramebuffers[2][292 * 216];
+        return (void *) gFramebuffers[0];
+    }
+    return g_vi_current_fb;
 }
 
 void *osViGetNextFramebuffer(void) {
-    extern unsigned short gFramebuffers[2][292 * 216];
-    return (void *) gFramebuffers[(g_swap_count + 1) & 1];
+    if (g_vi_pending_fb == NULL) {
+        extern unsigned short gFramebuffers[2][292 * 216];
+        return (void *) gFramebuffers[1];
+    }
+    return g_vi_pending_fb;
 }
 
 /* ---- osSetEventMesg (os_message.h: void osSetEventMesg(OSEvent, OSMesgQueue*, OSMesg)) ---- */
@@ -141,6 +166,7 @@ void osSetEventMesg(int event, void *mq, OSMesg msg) {
         printf("ps2vi: unknown event %d\n", event);
         return;
     }
+    printf("[shim] SetEventMesg event=%d mq=%p msg=%d\n", event, mq, (int) (long) msg);
     g_event_table[event].queue = (struct OSMesgQueue_s *) mq;
     g_event_table[event].msg = msg;
 }

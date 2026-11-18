@@ -99,7 +99,7 @@ void osStartThread(void *t) {
     }
     p.status = 0;
     p.func = (void *) thread_trampoline;
-    p.stack = g_stackspace[slot];
+    p.stack = g_stackspace[slot]; /* ps2sdk takes the BASE; kernel adds stack_size (see ee/kernel/src/thread.c) */
     p.stack_size = SHIM_STACK_SIZE;
     p.gp_reg = (void *) g_main_gp; /* -G0 globals are $gp-relative; new
                                       threads need main's GP */
@@ -108,7 +108,9 @@ void osStartThread(void *t) {
     p.attr = 0;
     p.option = 0;
     st->tid = CreateThread(&p);
+    printf("[shim] CreateThread -> %d (pri %d)\n", st->tid, st->pri);
     StartThread(st->tid, (void *) (unsigned long) st);
+    printf("[shim] StartThread returned\n");
 }
 
 void osStopThread(void *t) {

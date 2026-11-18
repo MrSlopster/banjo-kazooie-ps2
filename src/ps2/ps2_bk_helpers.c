@@ -29,6 +29,10 @@ void bkmemset64(void *dest, long long value, int size) {
 unsigned int bkGetSR(void) {
     unsigned int v;
     __asm__ volatile("mfc0 %0, $12" : "=r"(v));
-    return v;
+    /* [port] PS2: report N64 pre-NMI-enable bit (SR_IBIT5) set — the R5900's
+     * Status register has different bit semantics, and the game's pre-NMI
+     * check (code_8C50.c thread5_checkAndExecutePreNMI) spins forever when
+     * the bit reads clear. On N64 the OS sets this bit during normal boot. */
+    return v | 0x00001000;
 }
 #endif

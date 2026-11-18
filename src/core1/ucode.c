@@ -11,6 +11,14 @@ static s32 sDMEMdword;
 static s32 sStatus;
 
 void ucode_load(void) {
+#ifdef TARGET_PS2
+    /* [port] PS2: this probes SP DMEM/IMEM MMIO to detect already-loaded
+     * microcode (anti-tamper). The EE faults on N64 MMIO. Emulate the clean
+     * boot case: no ucode loaded -> sStatus 0 -> load from ROM. */
+    sDMEMdword = 0;
+    sStatus = 0;
+    parallel_readDMA(sUcodeData, PHYS_TO_K1(PI_DOM1_ADDR2 + IPL3FONT_ROM_ADDR), UCODE_SIZE); /* raw byte-order DMA (see pimanager.c) */
+#else
     sDMEMdword = IO_READ(SP_DMEM_START) ^ 0xFFFFFFFF;
     sStatus = sDMEMdword ? 0x01 : 0x00;
 
@@ -20,6 +28,7 @@ void ucode_load(void) {
     if (sStatus == 0) {
         parallel_readDMA(sUcodeData, PHYS_TO_K1(PI_DOM1_ADDR2 + IPL3FONT_ROM_ADDR), UCODE_SIZE); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     }
+#endif
 }
 
 void ucode_stub1(void) {}

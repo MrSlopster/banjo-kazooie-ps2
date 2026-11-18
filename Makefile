@@ -3,6 +3,12 @@ BASENAME := banjo
 VERSION  ?= us.v10
 ANTI_TAMPER ?= 1
 ANTI_PIRACY ?= 1
+ifeq ($(TARGET_PS2),1)
+# [port] PS2: anti-tamper/anti-piracy read N64 hardware state the port does
+# not model; disable them on PS2 (gameplay-neutral on retail behaviour).
+ANTI_TAMPER = 0
+ANTI_PIRACY = 0
+endif
 
 ifeq ($(VERSION),us.v10)
 	C_VERSION=0
@@ -494,6 +500,10 @@ ifeq ($(TARGET_PS2),1)
 	@mkdir -p $(dir $@)
 	$(PS2_CC) $(PS2_CFLAGS) -o $@ $<
 
+  # Heap blob (gHeapBase + D_8023DA00 aliased adjacency)
+  $(PS2_BUILD_DIR)/ps2_heap.s.o: src/ps2/ps2_heap.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
   # Embedded ROM image (retail, big-endian) via .incbin
   PS2_ROM_FILE ?= baserom.$(VERSION).z64
   $(PS2_BUILD_DIR)/bk_rom.s: $(PS2_ROM_FILE)
@@ -504,6 +514,6 @@ ifeq ($(TARGET_PS2),1)
 
   .DEFAULT_GOAL := ps2elf
   ps2elf: $(PS2_ELF)
-  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o
-	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_LIBS) -o $@
+  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_LIBS) -o $@
 endif

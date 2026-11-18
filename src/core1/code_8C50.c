@@ -465,9 +465,17 @@ void thread5_checkAndExecutePreNMI(void) {
 
 void thread5_entry(void *arg) {
     OSMesg msg = NULL;
+#ifdef TARGET_PS2
+    s32 t5loops = 0; /* [port] PS2 triage */
+#endif
 
     while (TRUE) {
         osRecvMesg(&sThread5MesgQueue, &msg, OS_MESG_BLOCK);
+#ifdef TARGET_PS2
+        if (++t5loops % 60 == 1) {
+            osSyncPrintf("[t5] loop %d msg=%p q=%p\n", t5loops, msg, &sThread5MesgQueue);
+        }
+#endif
         thread5_checkAndExecutePreNMI();
 
         if (msg == (OSMesg) THREAD5_MESSAGE_EVENT_SYNC) {

@@ -150,23 +150,43 @@ void core1_init(void) {
 #if VERSION == VERSION_PAL
      osTvType = OS_TV_TYPE_PAL;
 #endif
+#ifdef TARGET_PS2
+    /* [port] PS2: init-stage progress markers (Phase-2 triage) */
+    osSyncPrintf("[init] ucode_load\n");
+#endif
     ucode_load();
     setBootMap(getDefaultBootMap());
     rarezip_init(); //initialize decompressor's huft table
     viMgr_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[init] overlayManager_loadCore2\n");
+    { extern void parallel_readDMA_setTrace(s32); parallel_readDMA_setTrace(1); } /* [port] PS2 triage */
+#endif
     overlayManager_loadCore2();
     sDebugVar_8027BEF0 = sMainThreadStack[0];
     heap_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[init] core1_15B30_init\n");
+#endif
     core1_15B30_init();
     core1_1D590_func_8025AFB0();
     allocUnusedBlock();
+#ifdef TARGET_PS2
+    osSyncPrintf("[init] assetCache_init\n");
+#endif
     assetCache_init();
     joy_thread_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[init] baMotor/audio/graphics/ml\n");
+#endif
     baMotor_init();
     audioManager_init();
     graphicsCache_init();
     ml_init();
     gctransition_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[init] done, entering func_8023DA9C(3)\n");
+#endif
     D_8027A130 = 0;
     gGlobalTimer = 0;
     func_8023DA9C(3);

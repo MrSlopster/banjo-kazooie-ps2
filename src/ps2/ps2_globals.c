@@ -17,13 +17,11 @@
 #ifdef TARGET_PS2
 #include <stdint.h>
 
-#define PS2_HEAP_SIZE 0x210520
 #define PS2_FB_W 292
 #define PS2_FB_H 216
 
 unsigned char D_8000E800[0x1ED00] __attribute__((aligned(16)));
-unsigned char gHeapBase[PS2_HEAP_SIZE] __attribute__((aligned(16)));
-unsigned char D_8023DA00[0x20] __attribute__((aligned(16)));
+/* gHeapBase + D_8023DA00 live in src/ps2/ps2_heap.s (aliased adjacency) */
 unsigned char gGlobalHuffTable[0x4000] __attribute__((aligned(16)));
 unsigned char gChecksumsCore1[16];       /* struct overlay_checksums_s = 4x s32 */
 unsigned int  gOverlayTable[32];         /* struct Overlay[15] = 15*2 u32 + slack */

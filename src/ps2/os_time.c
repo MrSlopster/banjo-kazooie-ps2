@@ -15,6 +15,8 @@
 #include <time.h>
 
 static unsigned long long host_time_origin_us;
+#define LIST_LOCK() ((void) 0)
+#define LIST_UNLOCK() ((void) 0)
 
 void os_time_host_init(void) {
     struct timespec ts;
@@ -38,12 +40,17 @@ static void timer_sleep(void) { struct timespec ts = {0, 1000000}; nanosleep(&ts
 #include <timer.h>
 #include <delaythread.h>
 
+/* [triage] list mutations are guarded with DIntr/EIntr on the EE */
+#define LIST_LOCK()   int _intr = DIntr()
+#define LIST_UNLOCK() if (_intr) EIntr()
+
 void os_time_host_init(void) {}
 
 unsigned long long osGetTime(void) {
-    /* N64's counter runs at 46.875 MHz; GetTimerSystemTime() reports µs.
-     * Ratio VERIFIED against frame pacing (+0.4%, see Task 8 ledger). */
-    return GetTimerSystemTime() * 46875ULL / 1000ULL;
+    /* N64's counter runs at 46.875 MHz; GetTimerSystemTime() returns BUSCLK
+     * ticks at 147.456 MHz (ps2sdk ee/kernel/src/timer.c: "BUSCLK units"),
+     * so the ratio is 46875/147456 = 15625/49152. */
+    return GetTimerSystemTime() * 15625ULL / 49152ULL;
 }
 
 #define TIMER_SLEEP_MS 1
@@ -64,6 +71,7 @@ struct timer_shim {
     struct OSMesgQueue_s *mq;
     OSMesg msg;
     int active;
+    void *key; /* the game's OSTimer* (osStopTimer looks it up) */
 };
 
 #define SHIM_MAX_TIMERS 8
@@ -75,6 +83,7 @@ static void *timer_thread(void *arg) {
     for (;;) {
         timer_sleep();
         unsigned long long now = osGetTime();
+        LIST_LOCK();
         for (int i = 0; i < SHIM_MAX_TIMERS; i++) {
             struct timer_shim *t = &g_timers[i];
             if (!t->active || now < t->expire) continue;
@@ -95,6 +104,7 @@ static void *timer_thread(void *arg) {
                 }
             }
         }
+        LIST_UNLOCK();
     }
     return 0;
 }
@@ -117,16 +127,21 @@ unsigned long long osSetTimer(void *t, unsigned long long countdown,
                               unsigned long long interval, void *mq, void *msg) {
     (void) t; /* the game's OSTimer* is a key we don't dereference */
     ensure_timer_thread();
+    if (countdown == 0) countdown = interval; /* ultralib settimer.c semantics */
+    LIST_LOCK();
     for (int i = 0; i < SHIM_MAX_TIMERS; i++) {
         if (!g_timers[i].active) {
             g_timers[i].expire = osGetTime() + countdown;
             g_timers[i].interval = interval;
             g_timers[i].mq = (struct OSMesgQueue_s *) mq;
             g_timers[i].msg = msg;
+            g_timers[i].key = t;
             g_timers[i].active = 1;
+            LIST_UNLOCK();
             return 0;
         }
     }
+    LIST_UNLOCK();
 #ifdef TARGET_PS2
     printf("ps2time: out of timer slots\n");
 #endif
@@ -134,7 +149,15 @@ unsigned long long osSetTimer(void *t, unsigned long long countdown,
 }
 
 int osStopTimer(void *t) {
-    (void) t; /* Phase 1: timers are not individually cancellable via the
-                 game's OSTimer* (side-table key not tracked); callers see 0 */
-    return 0;
+    /* cancel every armed timer registered with this OSTimer* key */
+    int found = 0;
+    LIST_LOCK();
+    for (int i = 0; i < SHIM_MAX_TIMERS; i++) {
+        if (g_timers[i].active && g_timers[i].key == t) {
+            g_timers[i].active = 0;
+            found++;
+        }
+    }
+    LIST_UNLOCK();
+    return found;
 }

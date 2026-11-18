@@ -7,22 +7,23 @@
  * Semaphores: recv starts at 0 (messages available), send starts at msgCount
  * (free slots). Every osSendMesg signals recv, every osRecvMesg signals send,
  * which reproduces producer/consumer blocking without busy-waits.
- * An internal lock serializes the multi-step queue update.
+ * A per-queue lock (held only across the multi-step array update, never while
+ * blocking) serializes updates.
  *
  * HOST_TEST backend uses pthreads primitives with identical semantics.
+ * NOTE: the host tests only exercise this host backend — see REVIEW.md S15.
  */
 #include "os_shim_layout.h"
 
 #ifdef HOST_TEST
 #include <pthread.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t  recv_cv;
     pthread_cond_t  send_cv;
-    int             send_waiters;
-    int             recv_waiters;
 } QState;
 
 static QState *qstate(struct OSMesgQueue_s *q) {
@@ -55,9 +56,7 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
             pthread_mutex_unlock(&s->lock);
             return -1;
         }
-        s->send_waiters++;
         pthread_cond_wait(&s->send_cv, &s->lock);
-        s->send_waiters--;
     }
     q->msg[(q->first + q->validCount) % q->msgCount] = m;
     q->validCount++;
@@ -74,11 +73,11 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
             pthread_mutex_unlock(&s->lock);
             return -1;
         }
-        s->recv_waiters++;
         pthread_cond_wait(&s->recv_cv, &s->lock);
-        s->recv_waiters--;
     }
-    *m = q->msg[q->first];
+    if (m != NULL) {
+        *m = q->msg[q->first];
+    }
     q->first = (q->first + 1) % q->msgCount;
     q->validCount--;
     pthread_cond_broadcast(&s->send_cv);
@@ -87,10 +86,12 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
 }
 
 #else /* TARGET_PS2 build */
+#include <stdio.h>
 #include <kernel.h>
 
 /* Semaphores stored in mtqueue (recv) / fullqueue (send); a global lock
-   serializes the multi-step queue update. */
+   serializes the multi-step queue update. It is held only across the array
+   mutation, never while blocking. */
 static int g_qlock = -1;
 
 static int new_sema(int init) {
@@ -138,7 +139,19 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
         WaitSema(recv_sem);
     }
     WaitSema(g_qlock);
-    *m = q->msg[q->first];
+    if (q->validCount == 0) {
+        /* Token desync: the semaphore said a message was ready but the queue
+         * is empty. Never paper over this — the queue state is corrupt
+         * (usually memory overwritten by something else). Print the caller
+         * and halt (REVIEW.md D). */
+        printf("ps2mesg FATAL: token desync q=%p validCount=0 caller=%p caller2=%p\n",
+               (void *) q, __builtin_return_address(0), __builtin_return_address(1));
+        SignalSema(g_qlock);
+        for (;;) { /* halt visibly */ }
+    }
+    if (m != NULL) {
+        *m = q->msg[q->first];
+    }
     q->first = (q->first + 1) % q->msgCount;
     q->validCount--;
     SignalSema(g_qlock);

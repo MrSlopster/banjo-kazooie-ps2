@@ -4,6 +4,23 @@
 #include <ultra64.h>
 #include "enums.h"
 
+#ifdef TARGET_PS2
+/* [port] PS2: ROM symbols are u32 objects holding ROM file offsets
+ * (defined in src/ps2/rom_offsets.gen.c); RAM symbols stay u8[] */
+#define MAKE_OVERLAY_SEGMENT_EXTERNS(segname) \
+    extern u8 segname##_VRAM[]; \
+    extern u8 segname##_VRAM_END[]; \
+    extern u32 segname##_ROM_START; \
+    extern u32 segname##_ROM_END; \
+    extern u8 segname##_TEXT_START[]; \
+    extern u8 segname##_TEXT_END[]; \
+    extern u8 segname##_DATA_START[]; \
+    extern u8 segname##_DATA_END[]; \
+    extern u8 segname##_RODATA_START[]; \
+    extern u8 segname##_RODATA_END[]; \
+    extern u8 segname##_BSS_START[]; \
+    extern u8 segname##_BSS_END[];
+#else
 #define MAKE_OVERLAY_SEGMENT_EXTERNS(segname) \
     extern u8 segname##_VRAM[]; \
     extern u8 segname##_VRAM_END[]; \
@@ -17,12 +34,23 @@
     extern u8 segname##_RODATA_END[]; \
     extern u8 segname##_BSS_START[]; \
     extern u8 segname##_BSS_END[];
+#endif
+
+#ifdef TARGET_PS2
+/* [port] PS2: static initializers can't read the u32 ROM-offset objects;
+ * the map's rom fields are filled at runtime (overlaymanager.c). */
+#define ROMFIELD_START(segname) 0
+#define ROMFIELD_END(segname)   0
+#else
+#define ROMFIELD_START(segname) ((u32) segname##_ROM_START)
+#define ROMFIELD_END(segname)   ((u32) segname##_ROM_END)
+#endif
 
 #define MAKE_SEGMENT_ENTRY(segname, realname) \
-    {#realname, segname##_VRAM, segname##_VRAM_END, (u32) segname##_ROM_START, (u32) segname##_ROM_END, segname##_TEXT_START, segname##_TEXT_END, segname##_DATA_START, segname##_RODATA_END, segname##_BSS_START, segname##_BSS_END}
+    {#realname, segname##_VRAM, segname##_VRAM_END, ROMFIELD_START(segname), ROMFIELD_END(segname), segname##_TEXT_START, segname##_TEXT_END, segname##_DATA_START, segname##_RODATA_END, segname##_BSS_START, segname##_BSS_END}
 
 #define MAKE_DUMMY_SEGMENT_ENTRY(segname, realname) \
-    {#realname, segname##_VRAM, segname##_VRAM_END, (u32) segname##_ROM_START, (u32) segname##_ROM_END, NULL, NULL, NULL, NULL, NULL, NULL}
+    {#realname, segname##_VRAM, segname##_VRAM_END, ROMFIELD_START(segname), ROMFIELD_END(segname), NULL, NULL, NULL, NULL, NULL, NULL}
 
 struct overlay_address_map_s {
     char *name;

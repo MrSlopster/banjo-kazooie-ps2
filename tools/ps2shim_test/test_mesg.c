@@ -88,6 +88,15 @@ int main(void) {
     test_full_noblock();
     test_blocked_recv();
     test_blocked_send();
+    /* NULL receive: legal in libultra — consume without storing */
+    {
+        OSMesg m = (OSMesg) 0x77;
+        osSendMesg(&q, (OSMesg) 0x88, OS_MESG_NOBLOCK);
+        assert(osRecvMesg(&q, NULL, OS_MESG_NOBLOCK) == 0);
+        assert(osRecvMesg(&q, &m, OS_MESG_NOBLOCK) == -1); /* consumed */
+        assert(m == (OSMesg) 0x77); /* NULL recv must not touch m */
+        puts("ok: NULL recv consumes without storing");
+    }
     puts("ALL MESG TESTS PASS");
     return 0;
 }

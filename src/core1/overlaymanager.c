@@ -20,6 +20,27 @@ static struct overlay_address_map_s sOverlayAdressMap[] = {
 };
 
 static s32 sNumOverlays = sizeof(sOverlayAdressMap) / sizeof(sOverlayAdressMap[0]);
+
+#ifdef TARGET_PS2
+/* [port] PS2: fill the ROM-offset fields from the u32 objects (see header) */
+static void ps2_overlay_map_fill(void) {
+    sOverlayAdressMap[0].rom_start = core2_ROM_START;      sOverlayAdressMap[0].rom_end = core2_ROM_END;
+    sOverlayAdressMap[1].rom_start = emptyLvl_ROM_START;   sOverlayAdressMap[1].rom_end = emptyLvl_ROM_END;
+    sOverlayAdressMap[2].rom_start = CC_ROM_START;         sOverlayAdressMap[2].rom_end = CC_ROM_END;
+    sOverlayAdressMap[3].rom_start = MMM_ROM_START;        sOverlayAdressMap[3].rom_end = MMM_ROM_END;
+    sOverlayAdressMap[4].rom_start = GV_ROM_START;         sOverlayAdressMap[4].rom_end = GV_ROM_END;
+    sOverlayAdressMap[5].rom_start = TTC_ROM_START;        sOverlayAdressMap[5].rom_end = TTC_ROM_END;
+    sOverlayAdressMap[6].rom_start = MM_ROM_START;         sOverlayAdressMap[6].rom_end = MM_ROM_END;
+    sOverlayAdressMap[7].rom_start = BGS_ROM_START;        sOverlayAdressMap[7].rom_end = BGS_ROM_END;
+    sOverlayAdressMap[8].rom_start = RBB_ROM_START;        sOverlayAdressMap[8].rom_end = RBB_ROM_END;
+    sOverlayAdressMap[9].rom_start = FP_ROM_START;         sOverlayAdressMap[9].rom_end = FP_ROM_END;
+    sOverlayAdressMap[10].rom_start = CCW_ROM_START;       sOverlayAdressMap[10].rom_end = CCW_ROM_END;
+    sOverlayAdressMap[11].rom_start = SM_ROM_START;        sOverlayAdressMap[11].rom_end = SM_ROM_END;
+    sOverlayAdressMap[12].rom_start = cutscenes_ROM_START; sOverlayAdressMap[12].rom_end = cutscenes_ROM_END;
+    sOverlayAdressMap[13].rom_start = lair_ROM_START;      sOverlayAdressMap[13].rom_end = lair_ROM_END;
+    sOverlayAdressMap[14].rom_start = fight_ROM_START;     sOverlayAdressMap[14].rom_end = fight_ROM_END;
+}
+#endif
 static enum overlay_e sLoadedOverlay;
 
 static struct overlay_address_map_s *__overlayManager_getLargestOverlayAdressMap(void) {
@@ -80,8 +101,11 @@ bool overlayManager_isOverlayLoaded(enum overlay_e id) {
     return sLoadedOverlay == id;
 }
 
-bool overlayManager_load(enum overlay_e id) { 
+bool overlayManager_load(enum overlay_e id) {
     s32 rom_addr;
+#ifdef TARGET_PS2
+    ps2_overlay_map_fill(); /* [port] PS2 */
+#endif
     
     if (id == 0)
         return FALSE;
@@ -113,6 +137,9 @@ void overlayManager_clearLoadedId(void) {
 }
 
 void overlayManager_loadCore2(void) {
+#ifdef TARGET_PS2
+    ps2_overlay_map_fill(); /* [port] PS2 */
+#endif
     overlayManager_clearLoadedId();
     overlay_load(0, 
         core2_VRAM, core2_VRAM_END,
