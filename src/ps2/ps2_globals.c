@@ -28,6 +28,17 @@ unsigned int  gOverlayTable[32];         /* struct Overlay[15] = 15*2 u32 + slac
 unsigned short gFramebuffers[2][PS2_FB_W * PS2_FB_H] __attribute__((aligned(64)));
 unsigned char core1_VRAM[4];
 
+/* SNS base payloads: on N64 these lived at fixed RDRAM addresses
+ * (0x803FFF00 / 0x803A5C00, near gOverlayTable/gFramebuffers). On PS2 they
+ * get real 0x100-byte scratch — snspayload_init_new_payload writes
+ * magic + checksum into them. */
+static unsigned char ps2_sns_payload3[0x100] __attribute__((aligned(16)));
+static unsigned char ps2_sns_payload4[0x100] __attribute__((aligned(16)));
+
+unsigned char *ps2_sns_base_payload(int idx) {
+    return (idx == 3) ? ps2_sns_payload3 : ps2_sns_payload4;
+}
+
 /* libultra system-config globals (set by osInitialize; core1 also declares
  * tentative definitions, which merge with these under -fcommon) */
 int osTvType = 1;  /* OS_TV_NTSC */

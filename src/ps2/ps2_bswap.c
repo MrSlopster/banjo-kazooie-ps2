@@ -6,6 +6,7 @@
  * brought the data in (REVIEW.md A3).
  */
 #ifdef TARGET_PS2
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -53,10 +54,6 @@ static void visited_full_halt(void) {
 static void mark_visited(unsigned int off) {
     if (g_visited_n >= 4096) visited_full_halt();
     g_visited[g_visited_n++] = off;
-}
-
-static unsigned char *at(unsigned int off) {
-    return g_ctl_base + off;
 }
 
 static void fix_bank(unsigned int off);
@@ -250,6 +247,25 @@ void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size) {
     for (int i = 0; i < bank_count; i++) {
         unsigned int b = rd_be32(p + 4 + i * 4);
         if (b) { wr_le32(p + 4 + i * 4, b); fix_bank(b); }
+    }
+}
+
+/* ---- asset table fix-ups (byte-order.md) ---- */
+void ps2_fixup_AssetROMHead(void *head) {
+    uint32_t *p = (uint32_t *) head;
+    p[0] = __builtin_bswap32(p[0]); /* count */
+    p[1] = __builtin_bswap32(p[1]); /* unk4 */
+}
+
+void ps2_fixup_AssetFileMeta(void *metas, int count) {
+    unsigned char *p = (unsigned char *) metas;
+    for (int i = 0; i < count; i++) {
+        uint32_t *off = (uint32_t *) (p + i * 8);
+        uint16_t *a = (uint16_t *) (p + i * 8 + 4);
+        uint16_t *b = (uint16_t *) (p + i * 8 + 6);
+        *off = __builtin_bswap32(*off);
+        *a = __builtin_bswap16(*a);
+        *b = __builtin_bswap16(*b);
     }
 }
 #endif

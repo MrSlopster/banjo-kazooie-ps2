@@ -292,6 +292,16 @@ void thread5_handleSPEvent(void) {
     }
 
     if (sUnkFlag1 == UNKFLAG1_AUDIO_TASK) {
+#ifdef TARGET_PS2
+        /* [port] triage: audio reply send audit */
+        {
+            static s32 reply_audit;
+            if (++reply_audit <= 6 || reply_audit % 2000 == 0)
+                osSyncPrintf("[sp] audio reply send: ptr=%p mesg=%p\n",
+                             (void *) sActiveAudioTaskDataPtr->audio_mesg_queue,
+                             (void *) sActiveAudioTaskDataPtr->audio_mesg);
+        }
+#endif
         osSendMesg(sActiveAudioTaskDataPtr->audio_mesg_queue, sActiveAudioTaskDataPtr->audio_mesg, OS_MESG_NOBLOCK);
     }
 
