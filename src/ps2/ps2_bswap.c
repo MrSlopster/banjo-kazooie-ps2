@@ -111,6 +111,8 @@ static void fix_adpcmbook(unsigned int off) {
     }
 }
 
+static unsigned int g_albank_table; /* .tbl ROM offset, added to base by alBnkfNew on N64 */
+
 static void fix_wavetable(unsigned int off) {
     if (been_visited(off)) return;
     mark_visited(off);
@@ -119,7 +121,9 @@ static void fix_wavetable(unsigned int off) {
         return;
     }
     unsigned char *p = at(off);
-    wr_le32(p + 0, rd_be32(p + 0));                 /* base (offset into .tbl) */
+    /* base: BE value + .tbl ROM offset, stored LE — alBnkfNew's own
+     * `w->base += table` is [port]-skipped on PS2 (bnkf.c) */
+    wr_le32(p + 0, rd_be32(p + 0) + g_albank_table);
     wr_le32(p + 4, rd_be32(p + 4));                 /* len */
     unsigned char type = p[8];
     if (type == 0 /* AL_ADPCM_WAVE */) {
@@ -194,11 +198,12 @@ static void fix_bank(unsigned int off) {
     }
 }
 
-void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size) {
+void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size, unsigned int table) {
     unsigned char *p = (unsigned char *) ctl;
     int bank_count;
     g_ctl_base = (unsigned char *) ctl;
     g_ctl_size = ctl_size;
+    g_albank_table = table;
     g_visited_n = 0;
     if (ctl_size < 4) return;
     wr_le16(p + 0, rd_be16(p + 0));  /* revision */

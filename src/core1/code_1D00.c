@@ -344,8 +344,19 @@ void audioManagerThread_entry(void *arg) {
         if (audioManager_handleFrameMsg(audioManager.audio_info[sAudioInfoID % 3], sPrevFinishedAudioInfo)) {
             if (skip_handle_done_mesg == 0) {
                 osRecvMesg(&audioManager.audioReplyMsgQ, (OSMesg) &D_80275844, OS_MESG_BLOCK);
+#ifdef TARGET_PS2
+                /* [port] PS2: the sync dispatch can coalesce SP completions
+                 * (gfx task_data slots carry audio_mesg == NULL from bss).
+                 * Skip the done-handler for NULL replies instead of faulting
+                 * on the audio_info_ptr load. */
+                if (D_80275844 != NULL) {
+                    audioManager_handleDoneMsg(D_80275844->audio_info_ptr);
+                    sPrevFinishedAudioInfo = D_80275844->audio_info_ptr;
+                }
+#else
                 audioManager_handleDoneMsg(D_80275844->audio_info_ptr);
                 sPrevFinishedAudioInfo = D_80275844->audio_info_ptr;
+#endif
             } else {
                 skip_handle_done_mesg--;
             }

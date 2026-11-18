@@ -58,8 +58,19 @@ static const unsigned char *rom_ptr(unsigned int off) {
     return g_rom_swapped + off;
 }
 
+/* Normalize KSEG1 cart-window artifacts: PHYS_TO_K1(PI_DOM1_ADDR2|off)
+ * produces 0xB0xxxxxx; the real offset is the low 28 bits. */
+static unsigned int cart_normalize(unsigned int devaddr) {
+    if ((devaddr & 0xF0000000) == 0xA0000000 || (devaddr & 0xF0000000) == 0xB0000000)
+        return devaddr & 0x0FFFFFFF;
+    if ((devaddr & 0xF0000000) == 0x80000000 || (devaddr & 0xF0000000) == 0xC0000000)
+        return devaddr & 0x0FFFFFFF;
+    return devaddr;
+}
+
 /* devaddr = ROM file offset. OS_READ only (the game never writes to cart). */
 void osPiRawStartDma(int dir, unsigned int devaddr, void *dram_addr, unsigned int size) {
+    devaddr = cart_normalize(devaddr);
     if (dir != 0 /* OS_READ */) {
         printf("ps2pi: OS_WRITE DMA ignored (devaddr=0x%X size=%u)\n", devaddr, size);
         return;
@@ -76,6 +87,7 @@ unsigned int osPiGetStatus(void) { return 0; } /* never busy (sync DMA) */
 /* Reads one 32-bit word at devaddr. The image stays raw big-endian, so this
  * parses the BE word manually and returns the host-endian value. */
 int osPiReadIo(unsigned int devaddr, unsigned int *data) {
+    devaddr = cart_normalize(devaddr);
     const unsigned char *p = rom_ptr(devaddr);
     *data = ((unsigned int) p[0] << 24) | ((unsigned int) p[1] << 16)
           | ((unsigned int) p[2] << 8) | (unsigned int) p[3];
