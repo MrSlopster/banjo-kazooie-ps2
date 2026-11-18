@@ -28,9 +28,14 @@ int main(void) {
         extern unsigned int ps2_memset_blackbox(unsigned int slot);
     }
 
-    /* N64 boot thread priority is high (the game's own idle thread starts
-     * everything); 127 maps to PS2 priority 1 (highest). */
-    osCreateThread(boot_thread_obj, 1, func_80000450, NULL, NULL, 127);
+    /* [port] PS2: the boot thread runs all of boot synchronously (nothing else
+     * is started yet) and then EXITS — a thing N64 threads never do. At n64
+     * pri 127 it maps to EE pri 1, and even after ExitThread the kernel keeps
+     * a status-0 remnant that still round-robins at pri 1, starving every
+     * game thread below it (mainThread sat READY forever, boot wedged after
+     * thread5_create). Give it EE pri 120 (n64 8): highest at boot-time, but
+     * below every game thread once the real threads exist. Verified 2026-11-19. */
+    osCreateThread(boot_thread_obj, 1, func_80000450, NULL, NULL, 8);
     osStartThread(boot_thread_obj);
 
     for (;;) SleepThread();

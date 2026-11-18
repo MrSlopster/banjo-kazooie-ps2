@@ -47,7 +47,14 @@ static void thread_trampoline(unsigned int arg, void *func /* unused */) {
     struct ShimThread *t = (struct ShimThread *) (unsigned long) arg;
     t->entry(t->arg);
     /* N64 threads loop forever; if entry returns, exit cleanly. */
-    ExitDeleteThread();
+#ifdef TARGET_PS2
+    printf("[tramp] entry returned, exiting tid=%d\n", GetThreadId());
+#endif
+    /* [port] PS2: ExitDeleteThread left a status-0 zombie that kept getting
+     * scheduled at its old priority (starving everything below pri 1).
+     * ExitThread sets DORMANT — never scheduled again. Verified 2026-11-19. */
+    ExitThread();
+    for (;;) SleepThread(); /* unreachable if ExitThread worked */
 }
 
 static unsigned char g_stackspace[SHIM_MAX_THREADS][SHIM_STACK_SIZE]
@@ -76,6 +83,36 @@ void osCreateThread(void *t, int id, void (*entry)(void *), void *arg, void *sp,
     if (st->pri < 1) st->pri = 1;
     if (st->pri > 127) st->pri = 127;
     (void) id; /* debug id, unused */
+}
+
+/* [triage] dump all created shim threads' kernel state (deadlock evidence) */
+static const char *ths_name(int s) {
+    switch (s & 0x1f) {
+    case THS_RUN:         return "RUN";
+    case THS_READY:       return "READY";
+    case THS_WAIT:        return "WAIT";
+    case THS_SUSPEND:     return "SUSP";
+    case THS_WAITSUSPEND: return "WAITSUSP";
+    case THS_DORMANT:     return "DORMANT";
+    default:              return "?";
+    }
+}
+
+extern const char *ps2_sema_tag(int id);
+
+void ps2_dump_threads(void) {
+    extern volatile int g_t5_stage;
+    for (int i = 0; i < g_thread_count; i++) {
+        struct ShimThread *st = &g_threads[i];
+        if (st->tid < 0) { printf("[threads] slot %d NOT STARTED (entry=%p)\n", i, st->entry); continue; }
+        ee_thread_status_t stt;
+        int r = ReferThreadStatus(st->tid, &stt);
+        if (r < 0) { printf("[threads] slot %d tid=%d refer err %d\n", i, st->tid, r); continue; }
+        const char *tag = ps2_sema_tag((int) stt.waitId);
+        printf("[threads] slot %d tid=%d st=0x%x(%s) pri=%d/%d waitType=0x%x waitId=%d (%s) t5stage=%d\n",
+               i, st->tid, stt.status, ths_name(stt.status), stt.current_priority, stt.initial_priority,
+               stt.waitType, stt.waitId, tag ? tag : "-", g_t5_stage);
+    }
 }
 
 void osStartThread(void *t) {

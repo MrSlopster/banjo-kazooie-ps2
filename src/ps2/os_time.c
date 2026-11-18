@@ -102,6 +102,14 @@ static void *timer_thread(void *arg) {
                     printf("ps2time: timer mesg dropped (queue full)\n");
 #endif
                 }
+#ifdef TARGET_PS2
+            {   /* [triage] timer fire census */
+                static int fires;
+                if (++fires <= 6 || fires % 1000 == 0)
+                    printf("[time] fire #%d slot=%d mq=%p msg=%p\n", fires, i,
+                           (void *) t->mq, m);
+            }
+#endif
             }
         }
         LIST_UNLOCK();

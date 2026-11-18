@@ -28,7 +28,7 @@ void osDestroyThread(void *t);
 void osSetThreadPri(void *t, int pri);
 int  osGetThreadPri(void *t);
 
-#define OS_MESG_NOBLOCK 1
-#define OS_MESG_BLOCK   0
+#define OS_MESG_NOBLOCK 0
+#define OS_MESG_BLOCK   1
 
 #endif

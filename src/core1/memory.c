@@ -337,10 +337,83 @@ void func_80254C98(void){
     D_802765B0.unk0 = TRUE;
 }
 
+#ifdef TARGET_PS2
+/* [port] heap integrity watch: walk the hdr chain from gHeapBase[0]; verify
+ * every node lies inside the heap and that hdr.next->prev links back. Print
+ * the FIRST corruption with a malloc call counter so the emulog timeline
+ * brackets the corrupting write. */
+static u32 s_heap_mallocs;
+static u32 s_heap_bad;
+void ps2_heap_check(void) {
+    HeapHeader *n = &gHeapBase[0].hdr;
+    HeapHeader *prev = NULL;
+    int steps = 0;
+    u32 lo = (u32) gHeapBase;
+    u32 hi = (u32) &gHeapBase[LAST_HEAP_BLOCK] + sizeof(EmptyHeapBlock);
+    /* the tail sentinel's hdr.next legitimately points one past the array
+     * (== hi, aliased as D_8023DA00 on N64) — that ENDS the chain */
+    while (n != NULL && (u32) n != hi) {
+        if (steps++ > 30000) {
+            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): chain runs away after %d steps at %p\n",
+                             s_heap_mallocs, steps, (void *) n);
+            s_heap_bad++;
+            return;
+        }
+        if ((u32) n < lo || (u32) n >= hi) {
+            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): node %p out of heap (lo=%p hi=%p) prev=%p step=%d\n",
+                             s_heap_mallocs, (void *) n, (void *) lo, (void *) hi,
+                             (void *) prev, steps);
+            s_heap_bad++;
+            return;
+        }
+        if (n->next != NULL && (u32) n->next != hi && ((u32) n->next < lo || (u32) n->next >= hi)) {
+            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): node %p has out-of-heap next %p (step=%d)\n",
+                             s_heap_mallocs, (void *) n, (void *) n->next, steps);
+            s_heap_bad++;
+            return;
+        }
+        prev = n;
+        n = n->next;
+    }
+    /* free chain: gHeapBase[0].next_free .. tail sentinel (next_free==NULL) */
+    EmptyHeapBlock *f = gHeapBase->next_free;
+    EmptyHeapBlock *fprev = gHeapBase;
+    int fsteps = 0;
+    while (f != NULL) {
+        if (fsteps++ > 30000 || (u32) f < lo || (u32) f >= hi) {
+            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p bad (fsteps=%d lo=%p hi=%p)\n",
+                             s_heap_mallocs, (void *) f, fsteps, (void *) lo, (void *) hi);
+            s_heap_bad++;
+            return;
+        }
+        if (f->prev_free != fprev) {
+            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p prev_free=%p expected %p\n",
+                             s_heap_mallocs, (void *) f, (void *) f->prev_free, (void *) fprev);
+            s_heap_bad++;
+            return;
+        }
+        fprev = f;
+        f = f->next_free;
+    }
+}
+#endif
+
 void *bk_malloc(int size) {
     u32 capacity;
     EmptyHeapBlock *v1;
     EmptyHeapBlock *a0;
+
+#ifdef TARGET_PS2
+    s_heap_mallocs++;
+    if ((s_heap_mallocs & 0x7FF) == 0)
+        osSyncPrintf("[heap] ok #%u\n", s_heap_mallocs);
+    ps2_heap_check();
+#endif
 
     D_80283234 = D_802765B0.unk0;
     D_802765B0.unk0 = FALSE;

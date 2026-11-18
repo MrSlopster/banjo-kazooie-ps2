@@ -40,6 +40,10 @@ static s32 sUnkCounter4 = 0; // Unused counter, probably for debugging
 
 static u64 sYieldData[OS_YIELD_DATA_SIZE / sizeof(u64)];
 static u8 pad[0x20];
+#ifdef TARGET_PS2
+/* [port] PS2 triage: thread5 loop-position marker, read by ps2_dump_threads */
+volatile int g_t5_stage;
+#endif
 static OSMesgQueue sThread5MesgQueue;
 static OSMesg      sThread5MesgBuffer[20];
 static OSMesgQueue sThread5SyncMesgQueue;
@@ -331,7 +335,17 @@ void thread5_handleTask7Mesg(struct ucode_task_data_s *task_data) {
 }
 
 void thread5_handleAudioTimerEvent(void) {
-    osSendMesg(audioManager_getFrameMesgQueue(), NULL, OS_MESG_NOBLOCK);
+#ifdef TARGET_PS2
+    /* [port] triage: is the audio re-arm chain alive? */
+    {
+        static s32 at_runs;
+        if (++at_runs <= 6 || at_runs % 500 == 0)
+            osSyncPrintf("[t5audio] handler #%d\n", at_runs);
+    }
+#endif
+    /* [port] PS2: BLOCK — frame msgs drive the audio synthesis thread; a
+     * dropped frame msg stalls synthesis permanently */
+    osSendMesg(audioManager_getFrameMesgQueue(), NULL, OS_MESG_BLOCK);
     thread5_startNextAudioTask();
 }
 
@@ -489,10 +503,15 @@ void thread5_entry(void *arg) {
     OSMesg msg = NULL;
 #ifdef TARGET_PS2
     s32 t5loops = 0; /* [port] PS2 triage */
+#define T5_STAGE(v) (g_t5_stage = (v))
+#else
+#define T5_STAGE(v) ((void) 0)
 #endif
 
     while (TRUE) {
+        T5_STAGE(1); /* entering recv */
         osRecvMesg(&sThread5MesgQueue, &msg, OS_MESG_BLOCK);
+        T5_STAGE(2); /* got a message */
 #ifdef TARGET_PS2
         /* [port] triage: raw msg-value histogram (0..23). Gate behind
          * PS2_TRACE=1 — at unthrottled speed this print dominates timing. */
@@ -556,6 +575,7 @@ void thread5_entry(void *arg) {
                thread5_handleTask7Mesg((struct ucode_task_data_s *) msg);
             }
         }
+        T5_STAGE(3); /* dispatch complete */
     };
 }
 

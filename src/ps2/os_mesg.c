@@ -110,6 +110,8 @@ static void qlock_init(void) {
     g_qlock = new_sema(1);
 }
 
+static void note_q(struct OSMesgQueue_s *q, int recv_sem, int send_sem); /* [triage] registry below */
+
 void osCreateMesgQueue(struct OSMesgQueue_s *q, OSMesg *msgbuf, int count) {
     qlock_init();
     q->mtqueue = (void *) (long) new_sema(0);     /* recv: 0 messages */
@@ -118,12 +120,50 @@ void osCreateMesgQueue(struct OSMesgQueue_s *q, OSMesg *msgbuf, int count) {
     q->first = 0;
     q->msgCount = count;
     q->msg = msgbuf;
+    note_q(q, (int) (long) q->mtqueue, (int) (long) q->fullqueue);
 }
 
 static struct OSMesgQueue_s *g_trace_reply_q;
 void ps2_mesg_trace_reply_q(struct OSMesgQueue_s *q) { g_trace_reply_q = q; }
 static struct OSMesgQueue_s *g_trace_frame_q;
 void ps2_mesg_trace_frame_q(struct OSMesgQueue_s *q) { g_trace_frame_q = q; }
+
+/* [triage] queue/sema registry — consumed by ps2_dump_queues() so the
+ * thread-state dump can say WHICH queue a blocked thread is parked on. */
+#define PS2_QTRACE_MAX 40
+static struct { struct OSMesgQueue_s *q; int recv_sem, send_sem; } g_qtrace[PS2_QTRACE_MAX];
+static int g_qtrace_count;
+
+static void note_q(struct OSMesgQueue_s *q, int recv_sem, int send_sem) {
+    if (g_qtrace_count >= PS2_QTRACE_MAX) return;
+    g_qtrace[g_qtrace_count].q = q;
+    g_qtrace[g_qtrace_count].recv_sem = recv_sem;
+    g_qtrace[g_qtrace_count].send_sem = send_sem;
+    g_qtrace_count++;
+}
+
+/* Shared scratch so one printf per line works; dump prints one tag at a time. */
+const char *ps2_sema_tag(int id) {
+    static char buf[48];
+    if (id == g_qlock) return "qlock";
+    for (int i = 0; i < g_qtrace_count; i++) {
+        if (g_qtrace[i].recv_sem == id) { snprintf(buf, sizeof buf, "q=%p RECV side", (void *) g_qtrace[i].q); return buf; }
+        if (g_qtrace[i].send_sem == id) { snprintf(buf, sizeof buf, "q=%p SEND side", (void *) g_qtrace[i].q); return buf; }
+    }
+    return NULL;
+}
+
+void ps2_dump_queues(void) {
+    for (int i = 0; i < g_qtrace_count; i++) {
+        ee_sema_t rs, ss;
+        int rc = ReferSemaStatus(g_qtrace[i].recv_sem, &rs);
+        int sc = ReferSemaStatus(g_qtrace[i].send_sem, &ss);
+        printf("[queues] q=%p valid=%d/%d recv(s%d){cnt=%d wait=%d} send(s%d){cnt=%d wait=%d}\n",
+               (void *) g_qtrace[i].q, g_qtrace[i].q->validCount, g_qtrace[i].q->msgCount,
+               g_qtrace[i].recv_sem, rc < 0 ? -1 : rs.count, rc < 0 ? -1 : rs.wait_threads,
+               g_qtrace[i].send_sem, sc < 0 ? -1 : ss.count, sc < 0 ? -1 : ss.wait_threads);
+    }
+}
 
 int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
@@ -148,6 +188,15 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
     }
     if (PollSema(send_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
+        {   /* [triage] who is about to park on a full queue */
+            static int stall_prints;
+            if (stall_prints < 24) {
+                stall_prints++;
+                printf("[mesg] SEND stall q=%p valid=%d/%d caller=%p caller2=%p\n",
+                       (void *) q, q->validCount, q->msgCount,
+                       __builtin_return_address(0), __builtin_return_address(1));
+            }
+        }
         WaitSema(send_sem);
     }
     WaitSema(g_qlock);
@@ -165,6 +214,15 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
     if (trace_this && m) printf("[shim] replyQ recv enter m_out=%p\n", (void *) m);
     if (PollSema(recv_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
+        {   /* [triage] who is about to park on an empty queue */
+            static int rstall;
+            if (rstall < 24) {
+                rstall++;
+                printf("[mesg] RECV stall q=%p valid=%d caller=%p caller2=%p\n",
+                       (void *) q, q->validCount,
+                       __builtin_return_address(0), __builtin_return_address(1));
+            }
+        }
         WaitSema(recv_sem);
     }
     WaitSema(g_qlock);

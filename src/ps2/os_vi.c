@@ -103,6 +103,13 @@ static void retrace_entry(void *arg) {
             printf("[retrace] frame %d (vi_ev=%p ev7=%p)\n", retrace_count,
                    (void *) g_vi_event_queue, (void *) g_event_table[7].queue);
         }
+#ifdef TARGET_PS2
+        {   /* [triage] thread-state + queue dump every 120 frames */
+            extern void ps2_dump_threads(void);
+            extern void ps2_dump_queues(void);
+            if (retrace_count % 120 == 0) { ps2_dump_threads(); ps2_dump_queues(); }
+        }
+#endif
         /* [triage] print memset blackbox once when an out-of-range clear is recorded */
         if (ps2_memset_blackbox(3) == 0xDEADBE01) {
             if (g_blackbox_printed <= 2) {
@@ -180,8 +187,11 @@ void osSetEventMesg(int event, void *mq, OSMesg msg) {
 
 /* fire an event from other shims (Task 9 pads, Task 10 tasks) */
 void ps2_fire_event(int event) {
+    /* [port] PS2: OS_MESG_BLOCK — the retrace thread (highest priority)
+     * delivers SP/DP reliably; thread5 drains its queue every loop, so the
+     * block is short backpressure, never a drop (REVIEW round-2). */
     if (event >= 0 && event < SHIM_NUM_EVENTS && g_event_table[event].queue) {
-        osSendMesg(g_event_table[event].queue, g_event_table[event].msg, OS_MESG_NOBLOCK);
+        osSendMesg(g_event_table[event].queue, g_event_table[event].msg, OS_MESG_BLOCK);
     }
 }
 #endif
