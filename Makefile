@@ -487,7 +487,7 @@ ifeq ($(TARGET_PS2),1)
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
     $(PS2_INCLUDES)
-  PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(PS2SDK)/ee/startup/linkfile -Wl,--gc-sections \
+  PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(CURDIR)/ps2/linkfile -Wl,--gc-sections \
     -Wl,--allow-multiple-definition -Wl,-Map,$(PS2_BUILD_DIR)/banjo.map \
     -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
   PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
@@ -509,7 +509,7 @@ ifeq ($(TARGET_PS2),1)
   PS2_ROM_FILE ?= baserom.$(VERSION).z64
   $(PS2_BUILD_DIR)/bk_rom.s: $(PS2_ROM_FILE)
 	@mkdir -p $(dir $@)
-	printf '\t.section .rodata\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)"\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)"\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 

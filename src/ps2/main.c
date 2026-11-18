@@ -22,6 +22,17 @@ int main(void) {
         for (;;) SleepThread();
     }
 
+    {   /* [port] PS2: segment rule requires all game data below 0x01000000.
+         * Test _end_bss (end of game data), not _end (end of ROM). */
+        extern unsigned char gHeapBase[];
+        extern unsigned char _end_bss[];
+        if ((unsigned long) gHeapBase >= 0x01000000UL || (unsigned long) _end_bss >= 0x01000000UL) {
+            printf("BK-PS2 FATAL: game data above 0x01000000 (heap=%p end_bss=%p) — link order regressed\n",
+                   (void *) gHeapBase, (void *) _end_bss);
+            for (;;) SleepThread();
+        }
+    }
+
     osCreateMesgQueue(&boot_dummy_queue, boot_recv_buf, 4); /* exercise queue shim */
 
     {   /* [triage] periodic blackbox dump in case a fault stops the game thread */

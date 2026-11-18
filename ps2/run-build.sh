@@ -13,8 +13,13 @@ export PATH="$PS2DEV_TOOLCHAIN/ee/bin:$PS2DEV_TOOLCHAIN/iop/bin:$PS2DEV_TOOLCHAI
 [ -d "$PS2SDK" ] || { echo "ERROR: $PS2SDK missing — run ps2/setup-libs.sh first" >&2; exit 1; }
 
 # crt0.o and lib symlinks land outside the volume on SDK install; recreate them.
+# [port] PS2: crt0 is OURS (ps2/crt0.c clears _fbss.._end_bss only, so the
+# .bkrom cart image survives boot; pixels plan Task 1). Compile it like the
+# SDK does (EE_CFLAGS: -D_EE -G0) and install over the SDK's crt0.o.
 LIB=$PS2DEV_TOOLCHAIN/ee/mips64r5900el-ps2-elf/lib
-cp -f "$PS2SDK/ee/lib/crt0.o" "$LIB/crt0.o" 2>/dev/null || true
+CC_EE="$PS2DEV_TOOLCHAIN/ee/bin/mips64r5900el-ps2-elf-gcc"
+"$CC_EE" -D_EE -G0 -O2 -c -I"$PS2SDK/ee/include" -I/ps2sdk/src/ps2sdk-src/common/include \
+  ps2/crt0.c -o "$LIB/crt0.o"
 for l in libcglue libkernel libcdvd libpthreadglue libprofglue; do
   ln -sf "/ps2sdk/ps2sdk/ee/lib/$l.a" "$LIB/$l.a" 2>/dev/null || true
 done
