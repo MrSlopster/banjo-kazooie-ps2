@@ -118,12 +118,29 @@ void osCreateMesgQueue(struct OSMesgQueue_s *q, OSMesg *msgbuf, int count) {
 
 static struct OSMesgQueue_s *g_trace_reply_q;
 void ps2_mesg_trace_reply_q(struct OSMesgQueue_s *q) { g_trace_reply_q = q; }
+static struct OSMesgQueue_s *g_trace_frame_q;
+void ps2_mesg_trace_frame_q(struct OSMesgQueue_s *q) { g_trace_frame_q = q; }
 
 int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
+    if (q == g_trace_frame_q) {
+        static int fcnt;
+        if (++fcnt % 500 == 1) {
+            printf("[shim] frameQ send#%d m=%p caller=%p caller2=%p\n", fcnt, m,
+                   __builtin_return_address(0), __builtin_return_address(1));
+        }
+    }
     if (q == g_trace_reply_q) {
         printf("[shim] replyQ send m=%p caller=%p\n", m, __builtin_return_address(0));
+    }
+    if (m == NULL) { /* [triage] NULL-message send audit */
+        static unsigned long null_count;
+        if (++null_count % 100000 == 1) {
+            printf("[shim] NULL send #%lu q=%p caller=%p caller2=%p caller3=%p\n",
+                   null_count, (void *) q, __builtin_return_address(0),
+                   __builtin_return_address(1), __builtin_return_address(2));
+        }
     }
     if (PollSema(send_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;

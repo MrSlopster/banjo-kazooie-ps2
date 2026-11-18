@@ -288,7 +288,8 @@ void audioManager_create(void) {
     osCreateMesgQueue(&audioManager.audioFrameMsgQ, audioManager.audioFrameMsgBuf, 8);
 #ifdef TARGET_PS2
     osSyncPrintf("[audio] replyQ=%p frameQ=%p\n", &audioManager.audioReplyMsgQ, &audioManager.audioFrameMsgQ); /* [port] triage */
-    { extern void ps2_mesg_trace_reply_q(void *); ps2_mesg_trace_reply_q(&audioManager.audioReplyMsgQ); }
+    { extern void ps2_mesg_trace_reply_q(void *); ps2_mesg_trace_reply_q(&audioManager.audioReplyMsgQ);
+      extern void ps2_mesg_trace_frame_q(void *); ps2_mesg_trace_frame_q(&audioManager.audioFrameMsgQ); }
 #endif
 
     fsize = 44000.0f / FRAMERATE;

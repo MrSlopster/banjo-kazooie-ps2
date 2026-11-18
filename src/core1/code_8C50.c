@@ -293,16 +293,16 @@ void thread5_handleSPEvent(void) {
 
     if (sUnkFlag1 == UNKFLAG1_AUDIO_TASK) {
 #ifdef TARGET_PS2
-        /* [port] triage: audio reply send audit */
-        {
-            static s32 reply_audit;
-            if (++reply_audit <= 6 || reply_audit % 2000 == 0)
-                osSyncPrintf("[sp] audio reply send: ptr=%p mesg=%p\n",
-                             (void *) sActiveAudioTaskDataPtr->audio_mesg_queue,
-                             (void *) sActiveAudioTaskDataPtr->audio_mesg);
-        }
-#endif
+        /* [port] PS2: use BLOCK. On N64 the reply is consumed promptly by the
+         * audio thread; with our synchronous dispatch the audio thread drains
+         * replies at frame rate, so blocking here is correct backpressure.
+         * NOBLOCK silently dropped replies once the depth-8 queue filled,
+         * leaving the audio thread blocked on an empty reply queue forever
+         * (the audioFrameMsgQ flood + missing gfx starts). */
+        osSendMesg(sActiveAudioTaskDataPtr->audio_mesg_queue, sActiveAudioTaskDataPtr->audio_mesg, OS_MESG_BLOCK);
+#else
         osSendMesg(sActiveAudioTaskDataPtr->audio_mesg_queue, sActiveAudioTaskDataPtr->audio_mesg, OS_MESG_NOBLOCK);
+#endif
     }
 
     if ((sUnkFlag1 == UNKFLAG1_AUDIO_TASK) && sGfxTaskYielded) {
@@ -494,22 +494,19 @@ void thread5_entry(void *arg) {
     while (TRUE) {
         osRecvMesg(&sThread5MesgQueue, &msg, OS_MESG_BLOCK);
 #ifdef TARGET_PS2
-        /* [port] triage: message category census */
+        /* [port] triage: raw msg-value histogram (0..23) */
         {
-            static s32 c_sync, c_vi, c_dp, c_sp, c_aud, c_cont, c_task7, c_taskptr, c_other;
-            const char *which = 0;
-            if (msg == (OSMesg) 3) { c_sync++; which = "SYNC"; }
-            else if (msg == (OSMesg) 5) { c_vi++; which = "VI"; }
-            else if (msg == (OSMesg) 4) { c_dp++; which = "DP"; }
-            else if (msg == (OSMesg) 6) { c_sp++; which = "SP"; }
-            else if (msg == (OSMesg) 8) { c_aud++; which = "AUDTIMER"; }
-            else if (msg == (OSMesg) 9) { c_cont++; which = "CONTTIMER"; }
-            else if (msg == (OSMesg) 7) { c_task7++; which = "TASK7"; }
-            else if ((unsigned long) msg >= 100) { c_taskptr++; which = "TASKPTR"; }
-            else { c_other++; which = "OTHER"; }
-            if (++t5loops % 6000 == 1) {
-                osSyncPrintf("[t5] loops=%d SYNC=%d VI=%d DP=%d SP=%d AUD=%d CONT=%d T7=%d TASKPTR=%d OTHER=%d\n",
-                             t5loops, c_sync, c_vi, c_dp, c_sp, c_aud, c_cont, c_task7, c_taskptr, c_other);
+            static s32 hist[24];
+            int hv = -1;
+            if ((unsigned long) msg < 24) hv = (int) (unsigned long) msg;
+            else if ((unsigned long) msg >= 100) hv = 23; /* task ptr */
+            if (hv >= 0) {
+                hist[hv]++;
+                if (++t5loops % 60000 == 1) {
+                    osSyncPrintf("[t5] loops=%d hist:", t5loops);
+                    for (int i = 0; i < 24; i++) osSyncPrintf(" %d:%d", i, hist[i]);
+                    osSyncPrintf("\n");
+                }
             }
         }
 #endif
