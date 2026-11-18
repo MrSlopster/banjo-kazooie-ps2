@@ -59,6 +59,12 @@ bool snspayload_validate(struct SnsPayload *payload)
 
 struct SnsPayload *snspayload_find_payload_in_ram(void)
 {
+#ifdef TARGET_PS2
+    /* [port] PS2: this scans N64 RDRAM (0x80000000-0x80400080) byte-by-byte
+     * for a devkit debug payload. On the EE that address range is unmapped
+     * (TLB-miss storm) and the payload can never exist. Report absent. */
+    return NULL;
+#else
     struct SnsPayload *payload;
 
     for (payload = (struct SnsPayload *)0x80000000; payload < (struct SnsPayload *)0x80400080; payload++)
@@ -66,6 +72,7 @@ struct SnsPayload *snspayload_find_payload_in_ram(void)
             return payload;
 
     return NULL;
+#endif
 }
 
 s32 snspayload_contains_key(struct SnsPayload *payload, s32 key)
