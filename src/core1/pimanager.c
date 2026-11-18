@@ -31,16 +31,42 @@ void parallel_readDMA(void *vaddr, s32 devaddr, s32 size) {
     block_remainder = size % BLOCK_SIZE;
 
     for (i = 0; i < block_cnt; i++) {
+#ifdef TARGET_PS2
+        osPiStartDmaRaw(&sPiManagerDMAData.io_mesg, OS_MESG_PRI_NORMAL, OS_READ, devaddr, vaddr, BLOCK_SIZE, &sPiManagerDMAData.queue);
+#else
         osPiStartDma(&sPiManagerDMAData.io_mesg, OS_MESG_PRI_NORMAL, OS_READ, devaddr, vaddr, BLOCK_SIZE, &sPiManagerDMAData.queue);
+#endif
         osRecvMesg(&sPiManagerDMAData.queue, NULL, OS_MESG_BLOCK);
         devaddr += BLOCK_SIZE;
         vaddr = (u8 *) vaddr + BLOCK_SIZE;
     }
 
+#ifdef TARGET_PS2
+    /* [port] PS2: parallel_readDMA is now RAW in both DMA calls — the
+     * word-typed consumers of this function on N64 read CPU-native BE data,
+     * and a verbatim copy preserves exactly that byte order for byte-wise
+     * readers; word-typed readers need the swap, which ps2 consumers get
+     * from osPiStartDma (word-swap) instead. Byte-stream callers here
+     * (rarezip paths) require raw. See os_pi.c's convention note. */
+    osPiStartDmaRaw(&sPiManagerDMAData.io_mesg, OS_MESG_PRI_NORMAL, OS_READ, devaddr, vaddr, block_remainder, &sPiManagerDMAData.queue);
+#else
     osPiStartDma(&sPiManagerDMAData.io_mesg, OS_MESG_PRI_NORMAL, OS_READ, devaddr, vaddr, block_remainder, &sPiManagerDMAData.queue);
+#endif
     osRecvMesg(&sPiManagerDMAData.queue, NULL, OS_MESG_BLOCK);
     osInvalDCache(vaddr, size);
 }
+
+#ifdef TARGET_PS2
+/* [port] PS2: word-swapping variant for WORD-TYPED consumers (asset ROM
+ * headers/metadata read as u16/u32 fields). Byte-stream callers use the raw
+ * parallel_readDMA above. */
+void parallel_readDMAsw(void *vaddr, s32 devaddr, s32 size) {
+    osWritebackDCache(vaddr, size);
+    osPiStartDma(&sPiManagerDMAData.io_mesg, OS_MESG_PRI_NORMAL, OS_READ, devaddr, vaddr, size, &sPiManagerDMAData.queue);
+    osRecvMesg(&sPiManagerDMAData.queue, NULL, OS_MESG_BLOCK);
+    osInvalDCache(vaddr, size);
+}
+#endif
 
 void parallel_init(void) {
     osCreateMesgQueue(&sPiManagerDMAData.queue, &sPiManagerDMAData.mesg, 1);

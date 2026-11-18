@@ -29,6 +29,7 @@ struct ShimThread {
     void (*entry)(void *);
     void  *arg;
     int    pri;            /* PS2 priority */
+    int    suspended;      /* osStopThread'd (WakeupThread won't resume) */
 };
 
 static struct ShimThread g_threads[SHIM_MAX_THREADS];
@@ -81,7 +82,14 @@ void osStartThread(void *t) {
     struct ShimThread *st = find(t);
     if (!st) return;
     if (st->tid >= 0) {
-        WakeupThread(st->tid); /* N64 semantics: restart a stopped thread */
+        if (st->suspended) {
+            /* N64 osStartThread resumes a stopped thread — on the EE that is
+             * ResumeThread, NOT WakeupThread (which only clears sleep counts) */
+            st->suspended = 0;
+            ResumeThread(st->tid);
+        } else {
+            WakeupThread(st->tid);
+        }
         return;
     }
     ee_thread_t p;
@@ -108,6 +116,7 @@ void osStopThread(void *t) {
     struct ShimThread *st = find(t);
     if (st && st->tid >= 0) {
         SuspendThread(st->tid);
+        st->suspended = 1;
     }
 }
 

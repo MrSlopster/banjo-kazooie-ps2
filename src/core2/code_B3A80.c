@@ -280,7 +280,7 @@ void *assetcache_get(enum asset_e assetId) {
         uncompressed_file = bk_malloc(comp_size);
         compressed_file = uncompressed_file;
     }
-    parallel_readDMA(compressed_file, assetSectionRomMetaList[assetId].offset + D_80383CCC, sp3C);
+    parallel_readDMA(compressed_file, assetSectionRomMetaList[assetId].offset + D_80383CCC, sp3C); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if(assetSectionRomMetaList[assetId].compFlag & 0x0001){//decompress
         rarezip_inflate(compressed_file, uncompressed_file);
         bk_realloc(uncompressed_file, assetCacheCurrentSize);
@@ -299,7 +299,11 @@ void *assetcache_get(enum asset_e assetId) {
 }
 
 void func_8033BAB0(enum asset_e asset_id, s32 offset, s32 size, void *dst_ptr) {
+#ifdef TARGET_PS2
+    parallel_readDMAsw(dst_ptr, assetSectionRomMetaList[asset_id].offset + D_80383CCC + offset, size); /* [port] PS2: word-typed asset data */
+#else
     parallel_readDMA(dst_ptr, assetSectionRomMetaList[asset_id].offset + D_80383CCC + offset, size);
+#endif
 }
 
 void assetCache_resizeAsset(void *assetPtr, s32 size){
@@ -320,9 +324,17 @@ void assetCache_init(void){
     assetCacheLength = 0;
     assetSectionRomHeader = (AssetROMHead *)bk_malloc(sizeof(AssetROMHead));
     D_80383CC8 = (u32)assets_ROM_START;
+#ifdef TARGET_PS2
+    parallel_readDMAsw(assetSectionRomHeader, D_80383CC8, sizeof(AssetROMHead)); /* [port] PS2: word-typed struct */
+#else
     parallel_readDMA(assetSectionRomHeader, D_80383CC8, sizeof(AssetROMHead));
+#endif
     assetSectionRomMetaList = (AssetFileMeta *)bk_malloc(assetSectionRomHeader->count*sizeof(AssetFileMeta));
+#ifdef TARGET_PS2
+    parallel_readDMAsw(assetSectionRomMetaList, D_80383CC8 + sizeof(AssetROMHead),assetSectionRomHeader->count*sizeof(AssetFileMeta)); /* [port] PS2: word-typed struct */
+#else
     parallel_readDMA(assetSectionRomMetaList, D_80383CC8 + sizeof(AssetROMHead),assetSectionRomHeader->count*sizeof(AssetFileMeta));
+#endif
     D_80383CCC = D_80383CC8 + sizeof(AssetROMHead) + assetSectionRomHeader->count*sizeof(AssetFileMeta);
 }
 
@@ -413,7 +425,7 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
         }
     }
     comp_size = assetSectionRomMetaList[id].offset + D_80383CCC;
-    parallel_readDMA((void *)comp_ptr, comp_size, sp34);
+    parallel_readDMA((void *)comp_ptr, comp_size, sp34); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if (assetSectionRomMetaList[id].compFlag & 1) {
         rarezip_inflate(comp_ptr, dst);
         osWritebackDCache(dst, assetCacheCurrentSize);

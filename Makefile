@@ -121,6 +121,11 @@ BUILD_ROOT        := build
 BUILD_DIR         := $(BUILD_ROOT)/$(VERSION)
 ALL_ASSET_FILES   := $(shell find $(ASSET_ROOT) -type f -iname '*.*' 2> /dev/null)
 C_SRCS            := $(shell find $(SRC_ROOT) -type f -iname '*.c' 2> /dev/null)
+ifneq ($(TARGET_PS2),1)
+# [port] PS2 layer dirs are PS2-build-only; the native matching build must not
+# see them (they include ps2sdk headers and would fail under the N64 toolchain)
+C_SRCS            := $(filter-out $(SRC_ROOT)/ps2/% $(SRC_ROOT)/pc/% $(SRC_ROOT)/port/%,$(C_SRCS))
+endif
 BOOT_C_SRCS       := $(shell find $(SRC_ROOT)/boot -type f -iname '*.c' 2> /dev/null)
 ALL_ASM_SRCS      := $(filter-out $(ASM_ROOT)/$(NONMATCHINGS), $(shell find $(ASM_ROOT) -name $(NONMATCHINGS) -prune -o -iname '*.s' 2> /dev/null))
 ALL_BINS          := $(shell find $(BIN_ROOT) -type f -iname '*.bin' 2> /dev/null)
@@ -328,7 +333,12 @@ $(BUILD_DIR)/SPLAT_TIMESTAMP: decompressed.$(VERSION).yaml $(SYMBOL_ADDRS) $(DEC
 $(NEW_FILES) $(LD_SCRIPT) $(ALL_BINS) : $(BUILD_DIR)/SPLAT_TIMESTAMP
 	@:
 # Dummy target to make sure extraction happens before compilation, mainly for extracted asm
+ifeq ($(TARGET_PS2),1)
+# [port] PS2: no splat dependency — the embedded ROM feeds the game's own
+# boot/decompress path; asset extraction is native-build-only.
+else
 $(C_SRCS) $(ASM_SRCS) : | $(BUILD_DIR)/SPLAT_TIMESTAMP
+endif
 	@:
 
 # .bin -> .yaml
@@ -464,6 +474,7 @@ ifeq ($(TARGET_PS2),1)
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
   PS2_CFLAGS := -c -O2 -G0 -fcommon -fno-strict-aliasing -ffunction-sections -fdata-sections \
+    -MMD -MP \
     -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
     -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
@@ -475,6 +486,9 @@ ifeq ($(TARGET_PS2),1)
   PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
 
   PS2_OBJS := $(addprefix $(PS2_BUILD_DIR)/,$(PS2_C_SRCS:.c=.o))
+  PS2_DEPS := $(PS2_OBJS:.o=.d)
+
+  -include $(PS2_DEPS)
 
   $(PS2_BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)

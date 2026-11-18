@@ -28,7 +28,7 @@ void overlay_load(s32 id, u8 *ram_start, u8 *ram_end, u32 rom_start, u32 rom_end
         compressed_buffer = gHeapBase;
     }
 
-    parallel_readDMA(compressed_buffer, rom_start, rom_end - rom_start);
+    parallel_readDMA(compressed_buffer, rom_start, rom_end - rom_start); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     rarezip_uncompress(&compressed_buffer, &ram_start);
     crc1 = D_8027BF2C;
     crc2 = D_8027BF30;

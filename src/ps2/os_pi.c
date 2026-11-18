@@ -46,6 +46,9 @@ int ps2_rom_init(void) {
      * A swap-in-place here would double-swap the DMA path. */
     g_rom_swapped = (unsigned char *) bk_rom_data;
     printf("ps2rom: %u bytes (raw BE image) at %p\n", g_rom_size, g_rom_swapped);
+    if (g_rom_size != 16777216u) {
+        printf("ps2rom: WARNING — retail us.v10 ROM is 16777216 bytes; image is %u (wrong dump or truncation)\n", g_rom_size);
+    }
     return 0;
 }
 
@@ -94,13 +97,25 @@ int osPiStartDma(void *mq, int pri, int dir, unsigned int devaddr,
                  void *dram_addr, unsigned int size, void *retmq) {
     (void) mq; (void) pri;
     osPiRawStartDma(dir, devaddr, dram_addr, size);
-    /* osPiStartDma (asset paths): word-swap into RDRAM so word-typed
-     * consumers (audio tables etc.) read host order — emulator convention.
-     * The byte-stream rarezip path uses osPiRawStartDma instead. */
+    /* word-typed consumers (audio tables, asset structs) read host order —
+     * emulator convention; byte-stream paths use osPiStartDmaRaw instead. */
     wordswap32(dram_addr, size);
     if (retmq != 0) {
         extern int osSendMesg(struct OSMesgQueue_s * q, void *m, int flags);
         /* real libultra posts the caller's OSIoMesg back to retmq on completion */
+        osSendMesg((struct OSMesgQueue_s *) retmq, (void *) mq, 1 /* NOBLOCK */);
+    }
+    return 0;
+}
+
+/* [port] PS2: raw (verbatim) variant for BYTE-STREAM consumers — same call
+ * shape as osPiStartDma but no word-swap (rarezip-compressed streams). */
+int osPiStartDmaRaw(void *mq, int pri, int dir, unsigned int devaddr,
+                    void *dram_addr, unsigned int size, void *retmq) {
+    (void) mq; (void) pri;
+    osPiRawStartDma(dir, devaddr, dram_addr, size);
+    if (retmq != 0) {
+        extern int osSendMesg(struct OSMesgQueue_s * q, void *m, int flags);
         osSendMesg((struct OSMesgQueue_s *) retmq, (void *) mq, 1 /* NOBLOCK */);
     }
     return 0;

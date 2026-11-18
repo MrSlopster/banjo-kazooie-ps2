@@ -48,12 +48,21 @@ void func_80000450(void *arg) {
            gChecksumsCore1.text_checksum1, gChecksumsCore1.text_checksum2,
            gChecksumsCore1.data_checksum1, gChecksumsCore1.data_checksum2);
     {
-        /* [port] Verify against the CRCs Rare stored in the ROM at
-         * crc_ROM_START (boot=+0, core1=+8 text, +16 data; see checksums.h). */
+        /* [port] PS2: verify against the CRCs Rare stored in the ROM at
+         * crc_ROM_START (boot=+0, core1 text=+8, data=+16; see checksums.h).
+         * Mismatch = wrong/truncated baserom — halt cleanly, do not proceed. */
         unsigned int rom_crc[6];
         for (int i = 0; i < 6; i++) osPiReadIo((u32) crc_ROM_START + i * 4, (u32 *) &rom_crc[i]);
         osSyncPrintf("[port] ROM CRCs : text %08X/%08X data %08X/%08X (boot %08X/%08X)\n",
                rom_crc[2], rom_crc[3], rom_crc[4], rom_crc[5], rom_crc[0], rom_crc[1]);
+        if (gChecksumsCore1.text_checksum1 != (s32) rom_crc[2]
+            || gChecksumsCore1.text_checksum2 != (s32) rom_crc[3]
+            || gChecksumsCore1.data_checksum1 != (s32) rom_crc[4]
+            || gChecksumsCore1.data_checksum2 != (s32) rom_crc[5]) {
+            osSyncPrintf("[port] FATAL: computed core1 CRCs do not match the ROM's stored checksums —\n");
+            osSyncPrintf("[port]        baserom is wrong or truncated. Halting.\n");
+            for (;;) { /* halt visibly, keep the console alive */ }
+        }
     }
 
     (&core1_main)(arg);
