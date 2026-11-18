@@ -487,7 +487,7 @@ ifeq ($(TARGET_PS2),1)
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
     $(PS2_INCLUDES)
   PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(PS2SDK)/ee/startup/linkfile -Wl,--gc-sections \
-    -Wl,--allow-multiple-definition \
+    -Wl,--allow-multiple-definition -Wl,-Map,$(PS2_BUILD_DIR)/banjo.map \
     -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
   PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
 

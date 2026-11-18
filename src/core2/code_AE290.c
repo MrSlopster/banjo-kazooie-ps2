@@ -28,7 +28,11 @@ void sfxInstruments_init(void) {
     osWritebackDCache(bnk_f, size);
     osPiStartDma(audioManager_getExtraDMAMesg(), OS_MESG_PRI_NORMAL, OS_READ, (u32)soundfont1ctl_ROM_START, bnk_f, size, audioManager_getDMANotifyMesgQueue());
     osRecvMesg(audioManager_getDMANotifyMesgQueue(), NULL, OS_MESG_BLOCK);
-
+#ifdef TARGET_PS2
+    /* [port] PS2: raw DMA left the .ctl big-endian; convert the structure
+     * tree in place before alBnkfNew relocates it (byte-order.md) */
+    { extern void ps2_fixup_ALBankFile(void *, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size); }
+#endif
     alBnkfNew(bnk_f, soundfont1tbl_ROM_START);
     bnk = bnk_f->bankArray[0];
     inst = bnk->instArray[0];

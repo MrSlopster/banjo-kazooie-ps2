@@ -230,6 +230,10 @@ void musicInstruments_init(void) {
     osWritebackDCacheAll();
     osPiStartDma(audioManager_getExtraDMAMesg(), OS_MESG_PRI_NORMAL, OS_READ, (u32)soundfont2ctl_ROM_START, bnk_f, size, audioManager_getDMANotifyMesgQueue());
     osRecvMesg(audioManager_getDMANotifyMesgQueue(), NULL, OS_MESG_BLOCK);
+#ifdef TARGET_PS2
+    /* [port] PS2: raw DMA left the .ctl big-endian; convert before alBnkfNew */
+    { extern void ps2_fixup_ALBankFile(void *, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size); }
+#endif
 
     sNumMIDIAssets = COMUSIC_NUM_TRACKS;
     sMIDIAssets = (MidiBin **) bk_malloc(sNumMIDIAssets * sizeof(MidiBin *));
