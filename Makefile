@@ -482,6 +482,7 @@ ifeq ($(TARGET_PS2),1)
   PS2_CFLAGS := -c -O2 -G0 -fcommon -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -MMD -MP \
     -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
+    -DPS2_TRACE=0 \
     -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \

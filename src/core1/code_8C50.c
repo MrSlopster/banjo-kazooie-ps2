@@ -494,7 +494,9 @@ void thread5_entry(void *arg) {
     while (TRUE) {
         osRecvMesg(&sThread5MesgQueue, &msg, OS_MESG_BLOCK);
 #ifdef TARGET_PS2
-        /* [port] triage: raw msg-value histogram (0..23) */
+        /* [port] triage: raw msg-value histogram (0..23). Gate behind
+         * PS2_TRACE=1 — at unthrottled speed this print dominates timing. */
+#if PS2_TRACE
         {
             static s32 hist[24];
             int hv = -1;
@@ -509,6 +511,7 @@ void thread5_entry(void *arg) {
                 }
             }
         }
+#endif
 #endif
         thread5_checkAndExecutePreNMI();
 

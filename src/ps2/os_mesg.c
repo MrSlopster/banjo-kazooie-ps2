@@ -98,7 +98,11 @@ static int new_sema(int init) {
     ee_sema_t p;
     p.count = init; p.max_count = 1 << 20; p.init_count = init;
     p.wait_threads = 0; p.attr = 0; p.option = 0;
-    return CreateSema(&p);
+    int id = CreateSema(&p);
+    if (id < 0) { /* [port] REVIEW: fail-visible — kernel sema exhaustion */
+        printf("[shim] FATAL: CreateSema failed (%d)\n", id);
+    }
+    return id;
 }
 
 static void qlock_init(void) {
