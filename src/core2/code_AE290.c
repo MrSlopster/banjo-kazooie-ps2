@@ -31,7 +31,7 @@ void sfxInstruments_init(void) {
 #ifdef TARGET_PS2
     /* [port] PS2: raw DMA left the .ctl big-endian; convert the structure
      * tree in place before alBnkfNew relocates it (byte-order.md) */
-    { extern void ps2_fixup_ALBankFile(void *, unsigned int, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size, (unsigned int) soundfont1tbl_ROM_START); }
+    { extern void ps2_fixup_ALBankFile(void *, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size); }
 #endif
     alBnkfNew(bnk_f, soundfont1tbl_ROM_START);
     bnk = bnk_f->bankArray[0];

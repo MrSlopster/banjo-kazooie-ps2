@@ -90,6 +90,8 @@ void osSpTaskStartGo(void *task) {
             printf("ps2sp: audio task #%d, data_size=%u (mixer wiring: Phase 3)\n",
                    g_aud_tasks, t->data_size << 3);
         }
+        ps2_sp_pending_sp(); /* [port] REVIEW R2-1: audio completion must reach
+                                thread5 or sUnkFlag1 stays AUDIO_TASK forever */
     } else {
         printf("ps2sp: UNKNOWN task type %u (data_size=%u)\n", t->type, t->data_size << 3);
         ps2_sp_pending_sp();

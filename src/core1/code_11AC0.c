@@ -232,7 +232,7 @@ void musicInstruments_init(void) {
     osRecvMesg(audioManager_getDMANotifyMesgQueue(), NULL, OS_MESG_BLOCK);
 #ifdef TARGET_PS2
     /* [port] PS2: raw DMA left the .ctl big-endian; convert before alBnkfNew */
-    { extern void ps2_fixup_ALBankFile(void *, unsigned int, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size, (unsigned int) soundfont2tbl_ROM_START); }
+    { extern void ps2_fixup_ALBankFile(void *, unsigned int); ps2_fixup_ALBankFile(bnk_f, (unsigned int) size); }
 #endif
 
     sNumMIDIAssets = COMUSIC_NUM_TRACKS;

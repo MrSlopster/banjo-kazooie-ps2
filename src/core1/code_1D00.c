@@ -344,19 +344,8 @@ void audioManagerThread_entry(void *arg) {
         if (audioManager_handleFrameMsg(audioManager.audio_info[sAudioInfoID % 3], sPrevFinishedAudioInfo)) {
             if (skip_handle_done_mesg == 0) {
                 osRecvMesg(&audioManager.audioReplyMsgQ, (OSMesg) &D_80275844, OS_MESG_BLOCK);
-#ifdef TARGET_PS2
-                /* [port] PS2: the sync dispatch can coalesce SP completions
-                 * (gfx task_data slots carry audio_mesg == NULL from bss).
-                 * Skip the done-handler for NULL replies instead of faulting
-                 * on the audio_info_ptr load. */
-                if (D_80275844 != NULL) {
-                    audioManager_handleDoneMsg(D_80275844->audio_info_ptr);
-                    sPrevFinishedAudioInfo = D_80275844->audio_info_ptr;
-                }
-#else
                 audioManager_handleDoneMsg(D_80275844->audio_info_ptr);
                 sPrevFinishedAudioInfo = D_80275844->audio_info_ptr;
-#endif
             } else {
                 skip_handle_done_mesg--;
             }
@@ -370,14 +359,16 @@ void audioManager_func_8023FFAC(void) {
 
 void audioManager_func_8023FFD4(s32 arg0, s32 arg1, s32 arg2) {}
 
-static s32 s_frame_dbg_count;
+#ifdef TARGET_PS2
+static s32 s_frame_dbg_count; /* [port] triage */
+#define PS2_FRAME_TRACE() do { if (++s_frame_dbg_count % 2000 == 1) \
+    osSyncPrintf("[frame] #%d prev=%p\n", s_frame_dbg_count, (void *) prev_info); } while (0)
+#else
+#define PS2_FRAME_TRACE() ((void) 0)
+#endif
 bool audioManager_handleFrameMsg(AudioInfo *info, AudioInfo *prev_info){
     s16 *outbuffer;
-#ifdef TARGET_PS2
-    s_frame_dbg_count++;
-    if (s_frame_dbg_count % 2000 == 1)
-        osSyncPrintf("[frame] #%d prev=%p\n", s_frame_dbg_count, (void *) prev_info);
-#endif
+    PS2_FRAME_TRACE();
     Acmd *command_list_end;
     s32 command_list_len;
     s32 ret;

@@ -28,31 +28,57 @@ static void wr_le16(unsigned char *p, uint16_t v) {
     p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF;
 }
 
+/* ---- ALBankFile (.ctl) fix-up (REVIEW.md A3 / byte-order.md) ----
+ * Converts every multi-byte field of the .ctl tree in place, before
+ * alBnkfNew relocates offsets to pointers (which then works with native
+ * LE arithmetic). Every node type tracks visits: banks, instruments, sounds,
+ * wavetables, envelopes, keymaps, loops and books are commonly SHARED, and
+ * a second conversion would read back as the original big-endian data
+ * (REVIEW.md R2-4). A full visited table halts loudly instead of silently
+ * half-converting. */
 static unsigned char *g_ctl_base;
 static unsigned int g_ctl_size;
-/* visited offsets (linear list; ctl trees are small) */
-static unsigned int g_visited[2048];
+static unsigned int g_visited[4096];
 static int g_visited_n;
 
 static int been_visited(unsigned int off) {
     for (int i = 0; i < g_visited_n; i++) if (g_visited[i] == off) return 1;
     return 0;
 }
+/* [port] REVIEW R2-4: halt instead of continuing with a half-converted tree */
+static void visited_full_halt(void) {
+    printf("[ps2bswap] FATAL: visited table full — bank tree too large. Halting.\n");
+    for (;;) SleepThread();
+}
 static void mark_visited(unsigned int off) {
-    if (g_visited_n < 2048) g_visited[g_visited_n++] = off;
+    if (g_visited_n >= 4096) visited_full_halt();
+    g_visited[g_visited_n++] = off;
 }
 
-/* forward decls (offsets are relative to the ctl base) */
+static unsigned char *at(unsigned int off) {
+    return g_ctl_base + off;
+}
+
 static void fix_bank(unsigned int off);
 static void fix_instrument(unsigned int off);
 static void fix_sound(unsigned int off);
 static void fix_wavetable(unsigned int off);
+static void fix_envelope(unsigned int off);
+static void fix_adpcmloop(unsigned int off);
+static void fix_adpcmbook(unsigned int off);
+static void fix_rawloop(unsigned int off);
 
 static unsigned char *at(unsigned int off) {
     return g_ctl_base + off;
 }
 
 static void fix_envelope(unsigned int off) {
+    if (been_visited(off)) return;
+    mark_visited(off);
+    if (off + 16 > g_ctl_size) {
+        printf("[ps2bswap] FATAL: envelope at %u out of range\n", off);
+        for (;;) SleepThread();
+    }
     unsigned char *p = at(off);
     wr_le32(p + 0, rd_be32(p + 0));  /* attackTime */
     wr_le32(p + 4, rd_be32(p + 4));  /* decayTime */
@@ -60,25 +86,37 @@ static void fix_envelope(unsigned int off) {
 }
 
 static void fix_keymap(unsigned int off) {
+    if (been_visited(off)) return;
+    mark_visited(off);
     (void) off; /* all u8 */
 }
 
 static void fix_adpcmloop(unsigned int off) {
-    if (off + 12 > g_ctl_size) {
-        printf("[ps2bswap] adpcmloop offset out of range: %u\n", off);
-        return;
+    if (been_visited(off)) return;
+    mark_visited(off);
+    /* ALADPCMloop: start/end/count u32 + ADPCM_STATE state (s16[16] of
+     * precomputed loop-start predictor values — REAL bank data,
+     * REVIEW.md R2-3). Total 12 + 32 = 44 bytes. */
+    if (off + 44 > g_ctl_size) {
+        printf("[ps2bswap] FATAL: adpcmloop at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
-    wr_le32(p + 0, rd_be32(p + 0));  /* start */
-    wr_le32(p + 4, rd_be32(p + 4));  /* end */
-    wr_le32(p + 8, rd_be32(p + 8));  /* count */
-    /* state[16] is runtime workspace, left alone */
+    wr_le32(p + 0, rd_be32(p + 0));
+    wr_le32(p + 4, rd_be32(p + 4));
+    wr_le32(p + 8, rd_be32(p + 8));
+    for (int i = 0; i < 16; i++) {
+        uint16_t v = rd_be16(p + 12 + i * 2);
+        wr_le16(p + 12 + i * 2, v);
+    }
 }
 
 static void fix_rawloop(unsigned int off) {
+    if (been_visited(off)) return;
+    mark_visited(off);
     if (off + 12 > g_ctl_size) {
-        printf("[ps2bswap] rawloop offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: rawloop at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
     wr_le32(p + 0, rd_be32(p + 0));
@@ -87,20 +125,22 @@ static void fix_rawloop(unsigned int off) {
 }
 
 static void fix_adpcmbook(unsigned int off) {
+    if (been_visited(off)) return;
+    mark_visited(off);
     if (off + 8 > g_ctl_size) {
-        printf("[ps2bswap] book offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: book at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
     int order = (int) rd_be32(p + 0);
     int npredictors = (int) rd_be32(p + 4);
     if (order < 1 || order > 16 || npredictors < 1 || npredictors > 64) {
-        printf("[ps2bswap] book at %u: insane order/predictors %d/%d\n", off, order, npredictors);
-        return;
+        printf("[ps2bswap] FATAL: book at %u insane order/npred %d/%d\n", off, order, npredictors);
+        for (;;) SleepThread();
     }
     if (off + 8 + order * npredictors * 16 > g_ctl_size) {
-        printf("[ps2bswap] book at %u overruns file (order=%d npred=%d)\n", off, order, npredictors);
-        return;
+        printf("[ps2bswap] FATAL: book at %u overruns file\n", off);
+        for (;;) SleepThread();
     }
     wr_le32(p + 0, (uint32_t) order);
     wr_le32(p + 4, (uint32_t) npredictors);
@@ -111,19 +151,17 @@ static void fix_adpcmbook(unsigned int off) {
     }
 }
 
-static unsigned int g_albank_table; /* .tbl ROM offset, added to base by alBnkfNew on N64 */
-
 static void fix_wavetable(unsigned int off) {
     if (been_visited(off)) return;
     mark_visited(off);
     if (off + 16 > g_ctl_size) {
-        printf("[ps2bswap] wavetable offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: wavetable at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
-    /* base: BE value + .tbl ROM offset, stored LE — alBnkfNew's own
-     * `w->base += table` is [port]-skipped on PS2 (bnkf.c) */
-    wr_le32(p + 0, rd_be32(p + 0) + g_albank_table);
+    /* base: convert BE->LE only. The unmodified alBnkfNew then adds the
+     * .tbl offset with native arithmetic, which is correct on LE. */
+    wr_le32(p + 0, rd_be32(p + 0));
     wr_le32(p + 4, rd_be32(p + 4));                 /* len */
     unsigned char type = p[8];
     if (type == 0 /* AL_ADPCM_WAVE */) {
@@ -142,8 +180,8 @@ static void fix_sound(unsigned int off) {
     if (been_visited(off)) return;
     mark_visited(off);
     if (off + 16 > g_ctl_size) {
-        printf("[ps2bswap] sound offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: sound at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
     unsigned int env = rd_be32(p + 0);
@@ -158,16 +196,16 @@ static void fix_instrument(unsigned int off) {
     if (been_visited(off)) return;
     mark_visited(off);
     if (off + 16 > g_ctl_size) {
-        printf("[ps2bswap] instrument offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: instrument at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
     int sound_count = (int) rd_be16(p + 14);
     wr_le16(p + 12, rd_be16(p + 12)); /* bendRange */
     wr_le16(p + 14, (uint16_t) sound_count);
-    if (sound_count > 512) { /* fail-visible: garbage tree */
-        printf("[ps2bswap] instrument at %u: insane soundCount %d\n", off, sound_count);
-        return;
+    if (sound_count > 512) {
+        printf("[ps2bswap] FATAL: instrument at %u insane soundCount %d\n", off, sound_count);
+        for (;;) SleepThread();
     }
     for (int i = 0; i < sound_count; i++) {
         unsigned int snd = rd_be32(p + 16 + i * 4);
@@ -179,17 +217,17 @@ static void fix_bank(unsigned int off) {
     if (been_visited(off)) return;
     mark_visited(off);
     if (off + 12 > g_ctl_size) {
-        printf("[ps2bswap] bank offset out of range: %u\n", off);
-        return;
+        printf("[ps2bswap] FATAL: bank at %u out of range\n", off);
+        for (;;) SleepThread();
     }
     unsigned char *p = at(off);
     int inst_count = (int) rd_be16(p + 0);
     wr_le16(p + 0, (uint16_t) inst_count);
-    if (inst_count > 128) {
-        printf("[ps2bswap] bank at %u: insane instCount %d\n", off, inst_count);
-        return;
-    }
     wr_le32(p + 4, rd_be32(p + 4));  /* sampleRate */
+    if (inst_count > 128) {
+        printf("[ps2bswap] FATAL: bank at %u insane instCount %d\n", off, inst_count);
+        for (;;) SleepThread();
+    }
     unsigned int perc = rd_be32(p + 8);
     if (perc) { wr_le32(p + 8, perc); fix_instrument(perc); }
     for (int i = 0; i < inst_count; i++) {
@@ -198,12 +236,11 @@ static void fix_bank(unsigned int off) {
     }
 }
 
-void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size, unsigned int table) {
+void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size) {
     unsigned char *p = (unsigned char *) ctl;
     int bank_count;
     g_ctl_base = (unsigned char *) ctl;
     g_ctl_size = ctl_size;
-    g_albank_table = table;
     g_visited_n = 0;
     if (ctl_size < 4) return;
     wr_le16(p + 0, rd_be16(p + 0));  /* revision */
@@ -213,36 +250,6 @@ void ps2_fixup_ALBankFile(void *ctl, unsigned int ctl_size, unsigned int table) 
     for (int i = 0; i < bank_count; i++) {
         unsigned int b = rd_be32(p + 4 + i * 4);
         if (b) { wr_le32(p + 4 + i * 4, b); fix_bank(b); }
-    }
-}
-
-static inline uint32_t ps2_bswap32(uint32_t v) {
-    return __builtin_bswap32(v);
-}
-
-static inline uint16_t ps2_bswap16(uint16_t v) {
-    return __builtin_bswap16(v);
-}
-
-/* AssetROMHead { u32 count; u32 unk4; } — both pure u32 */
-void ps2_fixup_AssetROMHead(void *head, int count_entries) {
-    uint32_t *p = (uint32_t *) head;
-    p[0] = ps2_bswap32(p[0]); /* count */
-    p[1] = ps2_bswap32(p[1]); /* unk4 */
-}
-
-/* AssetFileMeta { u32 offset; s16 compFlag; s16 unk6; } — swap the u32 and
- * the u16 pair as a unit (the two u16s trade slots under no fix-up). */
-void ps2_fixup_AssetFileMeta(void *metas, int count) {
-    unsigned char *p = (unsigned char *) metas;
-    int i;
-    for (i = 0; i < count; i++) {
-        uint32_t *off = (uint32_t *) (p + i * 8);
-        uint16_t *a = (uint16_t *) (p + i * 8 + 4);
-        uint16_t *b = (uint16_t *) (p + i * 8 + 6);
-        *off = ps2_bswap32(*off);
-        *a = ps2_bswap16(*a);
-        *b = ps2_bswap16(*b);
     }
 }
 #endif
