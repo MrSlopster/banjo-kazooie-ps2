@@ -92,6 +92,13 @@ static void retrace_entry(void *arg) {
         if (g_event_table[7 /* OS_EVENT_VI */].queue) {
             osSendMesg(g_event_table[7].queue, g_event_table[7].msg, OS_MESG_NOBLOCK);
         }
+        {   /* [port] PS2: deliver deferred task-completion events (os_sp.c),
+             * one message per completed task */
+            extern int ps2_sp_take_pending_sp(void);
+            extern int ps2_sp_take_pending_dp(void);
+            while (ps2_sp_take_pending_sp()) ps2_fire_event(4);
+            while (ps2_sp_take_pending_dp()) ps2_fire_event(9);
+        }
         if (retrace_count % 60 == 1) {
             printf("[retrace] frame %d (vi_ev=%p ev7=%p)\n", retrace_count,
                    (void *) g_vi_event_queue, (void *) g_event_table[7].queue);

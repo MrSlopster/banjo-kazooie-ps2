@@ -69,7 +69,19 @@ void thread5_startNextAudioTask(void);
 
 void thread5_sendTaskToQueue(OSMesg msg) {
     static bool clear_freeze = TRUE;
-    
+#ifdef TARGET_PS2
+    /* [port] triage: count per-type task submissions */
+    static s32 n_audio, n_gfx1, n_gfx2, n_fb, n_ev;
+    if ((unsigned long) msg >= 100) {
+        s32 tt = ((struct ucode_task_data_s *) msg)->task_type;
+        if (tt == 0) n_audio++; else if (tt == 7) n_fb++; else n_gfx1++;
+        if ((n_audio + n_gfx1 + n_fb) % 6000 == 1)
+            osSyncPrintf("[t5q] audio=%d gfx=%d fb=%d\n", n_audio, n_gfx1, n_fb);
+    } else {
+        n_ev++;
+        if (n_ev % 6000 == 1) osSyncPrintf("[t5q] ev msg=%d count=%d\n", (s32) (long) msg, n_ev);
+    }
+#endif
     osSendMesg(&sThread5MesgQueue, msg, OS_MESG_BLOCK);
     
     if (msg == (OSMesg) THREAD5_MESSAGE_EVENT_SYNC) {
@@ -472,8 +484,23 @@ void thread5_entry(void *arg) {
     while (TRUE) {
         osRecvMesg(&sThread5MesgQueue, &msg, OS_MESG_BLOCK);
 #ifdef TARGET_PS2
-        if (++t5loops % 60 == 1) {
-            osSyncPrintf("[t5] loop %d msg=%p q=%p\n", t5loops, msg, &sThread5MesgQueue);
+        /* [port] triage: message category census */
+        {
+            static s32 c_sync, c_vi, c_dp, c_sp, c_aud, c_cont, c_task7, c_taskptr, c_other;
+            const char *which = 0;
+            if (msg == (OSMesg) 3) { c_sync++; which = "SYNC"; }
+            else if (msg == (OSMesg) 5) { c_vi++; which = "VI"; }
+            else if (msg == (OSMesg) 4) { c_dp++; which = "DP"; }
+            else if (msg == (OSMesg) 6) { c_sp++; which = "SP"; }
+            else if (msg == (OSMesg) 8) { c_aud++; which = "AUDTIMER"; }
+            else if (msg == (OSMesg) 9) { c_cont++; which = "CONTTIMER"; }
+            else if (msg == (OSMesg) 7) { c_task7++; which = "TASK7"; }
+            else if ((unsigned long) msg >= 100) { c_taskptr++; which = "TASKPTR"; }
+            else { c_other++; which = "OTHER"; }
+            if (++t5loops % 6000 == 1) {
+                osSyncPrintf("[t5] loops=%d SYNC=%d VI=%d DP=%d SP=%d AUD=%d CONT=%d T7=%d TASKPTR=%d OTHER=%d\n",
+                             t5loops, c_sync, c_vi, c_dp, c_sp, c_aud, c_cont, c_task7, c_taskptr, c_other);
+            }
         }
 #endif
         thread5_checkAndExecutePreNMI();

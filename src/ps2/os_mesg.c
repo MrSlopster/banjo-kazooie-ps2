@@ -116,9 +116,15 @@ void osCreateMesgQueue(struct OSMesgQueue_s *q, OSMesg *msgbuf, int count) {
     q->msg = msgbuf;
 }
 
+static struct OSMesgQueue_s *g_trace_reply_q;
+void ps2_mesg_trace_reply_q(struct OSMesgQueue_s *q) { g_trace_reply_q = q; }
+
 int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
+    if (q == g_trace_reply_q) {
+        printf("[shim] replyQ send m=%p caller=%p\n", m, __builtin_return_address(0));
+    }
     if (PollSema(send_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
         WaitSema(send_sem);
@@ -134,6 +140,8 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
 int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
+    int trace_this = (q == g_trace_reply_q);
+    if (trace_this && m) printf("[shim] replyQ recv enter m_out=%p\n", (void *) m);
     if (PollSema(recv_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
         WaitSema(recv_sem);
@@ -151,6 +159,7 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
     }
     if (m != NULL) {
         *m = q->msg[q->first];
+        if (trace_this) printf("[shim] replyQ recv got %p validCount->%d\n", (void *) *m, q->validCount);
     }
     q->first = (q->first + 1) % q->msgCount;
     q->validCount--;

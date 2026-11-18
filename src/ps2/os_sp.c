@@ -39,6 +39,19 @@ struct OSTask_t_shim {
 
 void ps2_fire_event(int event);
 
+/* [port] PS2: the decomp's scheduler expects task-completion events to arrive
+ * ASYNCHRONOUSLY (on N64 the RSP finishes after StartGo returns; sUnkFlag1 is
+ * set before the event can be observed). Our dispatch is synchronous, so
+ * firing SP/DP inline races the caller's sUnkFlag1 bookkeeping. Instead,
+ * record the completion here and let the retrace thread (os_vi.c) deliver it
+ * on its next frame — async order preserved, no game code touched. */
+static int g_pending_sp, g_pending_dp; /* COUNTS: N tasks completed since last flush */
+
+void ps2_sp_pending_sp(void) { g_pending_sp++; }
+void ps2_sp_pending_dp(void) { g_pending_dp++; }
+int ps2_sp_take_pending_sp(void) { int v = g_pending_sp; if (g_pending_sp) g_pending_sp--; return v; }
+int ps2_sp_take_pending_dp(void) { int v = g_pending_dp; if (g_pending_dp) g_pending_dp--; return v; }
+
 /* opcode histogram for the gfx DL walk (Phase-1 signal) */
 static unsigned int g_dl_opcodes[256];
 static unsigned long long g_dl_words_total;
@@ -69,22 +82,17 @@ void osSpTaskStartGo(void *task) {
             }
             printf("\n");
         }
-        ps2_fire_event(4); /* OS_EVENT_SP — task done */
-        /* [port] PS2: the Phase-1 "renderer" consumes the DL synchronously, so
-         * the RDP full-sync (OS_EVENT_DP) also completes immediately. Without
-         * it thread5's frame pipeline stalls after the first gfx task
-         * (REVIEW.md B1). */
-        ps2_fire_event(9); /* OS_EVENT_DP */
+        ps2_sp_pending_sp();
+        ps2_sp_pending_dp(); /* Phase-1 renderer consumes the DL synchronously: RDP sync is immediate */
     } else if (t->type == M_AUDTASK) {
         g_aud_tasks++;
         if (g_aud_tasks % 60 == 0) {
             printf("ps2sp: audio task #%d, data_size=%u (mixer wiring: Phase 3)\n",
                    g_aud_tasks, t->data_size << 3);
         }
-        ps2_fire_event(4);
     } else {
         printf("ps2sp: UNKNOWN task type %u (data_size=%u)\n", t->type, t->data_size << 3);
-        ps2_fire_event(4);
+        ps2_sp_pending_sp();
     }
 }
 

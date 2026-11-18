@@ -286,6 +286,10 @@ void audioManager_create(void) {
     osCreateMesgQueue(&audioDMANotifyMsgQ, audioDMANotifyMsgBuf, 3000 / FRAMERATE);
     osCreateMesgQueue(&audioManager.audioReplyMsgQ, audioManager.audioReplyMsgBuf, 8);
     osCreateMesgQueue(&audioManager.audioFrameMsgQ, audioManager.audioFrameMsgBuf, 8);
+#ifdef TARGET_PS2
+    osSyncPrintf("[audio] replyQ=%p frameQ=%p\n", &audioManager.audioReplyMsgQ, &audioManager.audioFrameMsgQ); /* [port] triage */
+    { extern void ps2_mesg_trace_reply_q(void *); ps2_mesg_trace_reply_q(&audioManager.audioReplyMsgQ); }
+#endif
 
     fsize = 44000.0f / FRAMERATE;
     sFrameSize = fsize;
@@ -355,8 +359,14 @@ void audioManager_func_8023FFAC(void) {
 
 void audioManager_func_8023FFD4(s32 arg0, s32 arg1, s32 arg2) {}
 
+static s32 s_frame_dbg_count;
 bool audioManager_handleFrameMsg(AudioInfo *info, AudioInfo *prev_info){
     s16 *outbuffer;
+#ifdef TARGET_PS2
+    s_frame_dbg_count++;
+    if (s_frame_dbg_count % 2000 == 1)
+        osSyncPrintf("[frame] #%d prev=%p\n", s_frame_dbg_count, (void *) prev_info);
+#endif
     Acmd *command_list_end;
     s32 command_list_len;
     s32 ret;
