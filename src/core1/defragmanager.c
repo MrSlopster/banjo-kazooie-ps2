@@ -46,9 +46,24 @@ void defragthread_entry(void *arg) {
     do {
         osRecvMesg(&sDefragThreadResumeSyncQueue, NULL, OS_MESG_BLOCK);
         if (sDefragThreadPauseSyncQueue.validCount == 0) {
+#ifdef TARGET_PS2
+            /* [port] PS2: game_defrag() MOVES live allocations (per-subsystem
+             * defrag). On N64 the frame-swap handshake parked mainThread in
+             * the vsync drain, so this ran while nobody else touched the
+             * heap; with our scheduler the window doesn't park anyone and
+             * the defrag thread (raised to DEFRAGMANAGER_THREAD_PRI_HIGH)
+             * ran concurrently with asset loads and audio synthesis,
+             * truncating the heap free list -> NULL stores in
+             * _heap_defragEmptyBlock/bk_malloc (pixels plan Task 4, boot
+             * gate: zero TLB faults after [init] done). Disable until a
+             * heap lock exists; heap compaction is deferred. */
+            defrag_flag = 0;
+            (void) defrag_flag;
+#else
             do {
                 defrag_flag = game_defrag();
             } while ((sDefragThreadPauseSyncQueue.validCount == 0) && defrag_flag);
+#endif
         }
         osRecvMesg(&sDefragThreadPauseSyncQueue, NULL, OS_MESG_BLOCK);
     } while(TRUE);

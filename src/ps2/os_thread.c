@@ -100,6 +100,120 @@ static const char *ths_name(int s) {
 
 extern const char *ps2_sema_tag(int id);
 
+/* ---- [triage] TLB fault capture (pixels plan Task 2) ----
+ * The kernel dispatches exceptions through a per-cause handler table; the
+ * ps2sdk getter (getkernel.c) locates it via GetSyscallHandler(13). We save
+ * the TLBL/TLBS entries, point them at a minimal k0/k1-only asm stub that
+ * snapshots EPC/BadVAddr/sp/ra + a few GPRs into a static frame, then
+ * tail-jumps to the saved handler so default recovery keeps working. The
+ * retrace thread (user context) polls the frame and prints it — printf from
+ * the stub itself would clobber the faulting context. */
+volatile unsigned long long ps2_fault_frame_buf[10];
+volatile int g_fault_count = 0;
+
+__asm__(
+    ".text\n"
+    ".globl ps2_fault_stub\n"
+    "ps2_fault_stub:\n"
+    "    .set noat\n"
+    "    la    $26, ps2_fault_frame_buf\n"   /* k0 = frame buffer */
+    "    mfc0  $27, $14\n"                    /* k1 = EPC (faulting pc) */
+    "    sd    $27, 0($26)\n"
+    "    mfc0  $27, $8\n"                     /* k1 = BadVAddr */
+    "    sd    $27, 8($26)\n"
+    "    sd    $29, 16($26)\n"                /* sp */
+    "    sd    $31, 24($26)\n"                /* ra */
+    "    sd    $2, 32($26)\n"                 /* v0 */
+    "    sd    $4, 40($26)\n"                 /* a0 */
+    "    sd    $8, 48($26)\n"                 /* t0 */
+    "    sd    $9, 56($26)\n"                 /* t1 */
+    "    sd    $13, 64($26)\n"                /* t5 */
+    "    mfc0  $27, $13\n"                    /* k1 = Cause */
+    "    sd    $27, 72($26)\n"
+    "    la    $26, g_fault_count\n"
+    "    lw    $27, 0($26)\n"
+    "    addiu $27, $27, 1\n"
+    "    sw    $27, 0($26)\n"
+    "    mfc0  $27, $13\n"                    /* excCode = Cause bits 7:2 */
+    "    srl   $27, $27, 2\n"
+    "    andi  $27, $27, 0x1f\n"
+    "    li    $1, 3\n"
+    "    beq   $27, $1, chain_tlbs\n"
+    "    nop\n"
+    "    la    $26, ps2_fault_saved_tlbl\n"
+    "    j     chain_go\n"
+    "    nop\n"
+    "chain_tlbs:\n"
+    "    la    $26, ps2_fault_saved_tlbs\n"
+    "chain_go:\n"
+    "    lw    $26, 0($26)\n"
+    "    jr    $26\n"
+    "    nop\n"
+    ".set at\n"
+);
+void ps2_fault_stub(void);
+volatile unsigned long ps2_fault_saved_tlbl;
+volatile unsigned long ps2_fault_saved_tlbs;
+volatile unsigned long long ps2_huff_sig_last = 0xdeadbeef;
+volatile unsigned long long ps2_huff_sig_t = 0;
+
+static const char *thread_role(int tid) {
+    static const char *names[] = {"boot", "init", "main", "retrace", "viMgr",
+                                  "thread5", "joy", "timer", "audio"};
+    for (int i = 0; i < g_thread_count; i++) {
+        if (g_threads[i].tid == tid) {
+            return (i < (int)(sizeof(names) / sizeof(names[0]))) ? names[i] : "shim";
+        }
+    }
+    return "kernel-or-crt0";
+}
+
+/* per-thread stack ranges for the fault report */
+void ps2_dump_thread_stacks(void) {
+    for (int i = 0; i < g_thread_count; i++) {
+        if (g_threads[i].tid < 0) continue;
+        ee_thread_status_t st;
+        if (ReferThreadStatus(g_threads[i].tid, &st) >= 0) {
+            printf("[fault] slot %d tid %d role=%s stack %p..%p\n", i, g_threads[i].tid,
+                   thread_role(g_threads[i].tid), st.stack,
+                   (char *) st.stack + st.stack_size);
+        }
+    }
+}
+
+void ps2_fault_capture_install(void) {
+    /* same table harvest as ps2sdk's GetExceptionHandler (getkernel.c):
+       syscall 13 = SetVTLBRefillHandler, whose code embeds the table address */
+    u32 addr = (u32) GetSyscallHandler(13);
+    u16 lo16 = ((vu32 *) addr)[0x20 / 4];
+    u16 hi16 = ((vu32 *) addr)[0x14 / 4];
+    u32 table_addr = ((u32) hi16 << 16) | lo16;
+    volatile u32 *table = (volatile u32 *) table_addr;
+    ps2_fault_saved_tlbl = table[2]; /* excCode 2 = TLBL */
+    ps2_fault_saved_tlbs = table[3]; /* excCode 3 = TLBS */
+    DIntr();
+    table[2] = (u32) (unsigned long) &ps2_fault_stub;
+    table[3] = (u32) (unsigned long) &ps2_fault_stub;
+    EIntr();
+    printf("[fault] capture installed (table %p, saved tlbl=%p tlbs=%p)\n",
+           (void *) table_addr, (void *) ps2_fault_saved_tlbl, (void *) ps2_fault_saved_tlbs);
+}
+
+void ps2_fault_report_if_any(void) {
+    static int printed = 0;
+    if (!g_fault_count || printed) return;
+    printed = 1;
+    printf("[fault] FIRST FAULT: pc=%llx badva=%llx sp=%llx ra=%llx v0=%llx a0=%llx t0=%llx t1=%llx t5=%llx cause=%llx entries=%d\n",
+           ps2_fault_frame_buf[0], ps2_fault_frame_buf[1], ps2_fault_frame_buf[2],
+           ps2_fault_frame_buf[3], ps2_fault_frame_buf[4], ps2_fault_frame_buf[5],
+           ps2_fault_frame_buf[6], ps2_fault_frame_buf[7], ps2_fault_frame_buf[8],
+           ps2_fault_frame_buf[9], g_fault_count);
+    printf("[fault] faulting thread tid=%d role=%s\n", GetThreadId(), thread_role(GetThreadId()));
+    ps2_dump_thread_stacks();
+}
+
+/* ---- end TLB fault capture ---- */
+
 void ps2_dump_threads(void) {
     extern volatile int g_t5_stage;
     for (int i = 0; i < g_thread_count; i++) {

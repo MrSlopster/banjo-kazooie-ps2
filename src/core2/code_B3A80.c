@@ -282,6 +282,14 @@ void *assetcache_get(enum asset_e assetId) {
     }
     parallel_readDMA(compressed_file, assetSectionRomMetaList[assetId].offset + D_80383CCC, sp3C); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if(assetSectionRomMetaList[assetId].compFlag & 0x0001){//decompress
+#ifdef TARGET_PS2
+        {   /* [triage] pixels plan Task 2: call-site capture (first 12 + every 200th) */
+            static int dbg_n;
+            if (++dbg_n <= 12 || dbg_n % 200 == 0)
+                osSyncPrintf("[asset] inflate#%d id=%d src=%p dst=%p uncomp=%u\n", dbg_n, assetId,
+                             (void *) compressed_file, (void *) uncompressed_file, uncomp_size);
+        }
+#endif
         rarezip_inflate(compressed_file, uncompressed_file);
         bk_realloc(uncompressed_file, assetCacheCurrentSize);
         osWritebackDCache(uncompressed_file, assetCacheCurrentSize);
@@ -422,6 +430,14 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
     comp_size = assetSectionRomMetaList[id].offset + D_80383CCC;
     parallel_readDMA((void *)comp_ptr, comp_size, sp34); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if (assetSectionRomMetaList[id].compFlag & 1) {
+#ifdef TARGET_PS2
+        {   /* [triage] pixels plan Task 2: call-site capture (second site) */
+            static int dbg_n2;
+            if (++dbg_n2 <= 12 || dbg_n2 % 200 == 0)
+                osSyncPrintf("[asset2] inflate#%d id=%d src=%p dst=%p\n", dbg_n2, id,
+                             (void *) comp_ptr, (void *) dst);
+        }
+#endif
         rarezip_inflate(comp_ptr, dst);
         osWritebackDCache(dst, assetCacheCurrentSize);
         if (sp2B == 2) {

@@ -33,6 +33,11 @@ int main(void) {
         }
     }
 
+    {   /* [triage] pixels plan Task 2: TLB fault capture */
+        extern void ps2_fault_capture_install(void);
+        ps2_fault_capture_install();
+    }
+
     osCreateMesgQueue(&boot_dummy_queue, boot_recv_buf, 4); /* exercise queue shim */
 
     {   /* [triage] periodic blackbox dump in case a fault stops the game thread */
