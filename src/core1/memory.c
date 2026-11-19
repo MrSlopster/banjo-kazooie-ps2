@@ -459,6 +459,9 @@ void *bk_malloc(int size) {
 
     heap_requested_size = __heap_align((size > 0 )? size : 1); 
     if(!(v1 = func_80254B84(0))){ //remove stall cache ptrs
+#ifdef TARGET_PS2
+        osSyncPrintf("[bk_malloc] FLUSH CASCADE size=%d m#%u\n", size, s_heap_mallocs); /* [triage] */
+#endif
         D_80283234 = NULL;
         func_803306C8(2);
         if(!func_80254B84(0))

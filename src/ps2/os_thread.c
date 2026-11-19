@@ -60,6 +60,7 @@ static void thread_trampoline(unsigned int arg, void *func /* unused */) {
 static unsigned char g_stackspace[SHIM_MAX_THREADS][SHIM_STACK_SIZE]
     __attribute__((aligned(16)));
 static unsigned long g_main_gp; /* main's $gp, needed by -G0 global access */
+void *ps2_get_main_gp(void) { return (void *) g_main_gp; } /* [triage] */
 
 __attribute__((constructor)) static void capture_gp(void) {
     __asm__ volatile("move %0, $gp" : "=r"(g_main_gp));

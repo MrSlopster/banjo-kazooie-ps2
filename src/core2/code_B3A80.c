@@ -230,6 +230,19 @@ void assetcache_func_8033B788(void) {
 }
 
 void *assetcache_get(enum asset_e assetId) {
+#ifdef TARGET_PS2
+    {   /* [triage] pixels Task 4: gp-corruption detector — a thread whose $gp
+         * is not main's gp produces wild global reads (fault class observed) */
+        register void *gp_now;
+        __asm__ __volatile__("move %0, $gp" : "=r"(gp_now));
+        extern void *ps2_get_main_gp(void);
+        void *want = ps2_get_main_gp();
+        if (gp_now != want) {
+            osSyncPrintf("[gp] MISMATCH tid=%d gp=%p want=%p — asset id path corrupted\n",
+                         (s32) GetThreadId(), gp_now, want);
+        }
+    }
+#endif
     s32 comp_size;//sp_44
     s32 i;
     volatile s32 sp3C; //sp3C
@@ -257,6 +270,25 @@ void *assetcache_get(enum asset_e assetId) {
 
     if(assetSectionRomMetaList[assetId].compFlag & 0x0001){//compressed
         func_8033BAB0(assetId, 0, 0x10, &D_80383CB0);
+#ifdef TARGET_PS2
+        {   /* [triage] pixels Task 4: header-vs-ROM probe for the faulting asset window */
+            static int hdr_n;
+            if (++hdr_n <= 8) {
+                unsigned char *rom_base; extern unsigned char bk_rom_data[];
+                u32 rom_off = assetSectionRomMetaList[assetId].offset + D_80383CCC;
+                rom_base = bk_rom_data + rom_off;
+                osSyncPrintf("[hdr] #%d id=%d metaOff=%u flag=%x hdr=[%02x %02x %02x %02x %02x %02x %02x %02x] rom=[%02x %02x %02x %02x %02x %02x %02x %02x] size=%u\n",
+                             hdr_n, assetId, rom_off, assetSectionRomMetaList[assetId].compFlag,
+                             ((unsigned char *) &D_80383CB0)[0], ((unsigned char *) &D_80383CB0)[1],
+                             ((unsigned char *) &D_80383CB0)[2], ((unsigned char *) &D_80383CB0)[3],
+                             ((unsigned char *) &D_80383CB0)[4], ((unsigned char *) &D_80383CB0)[5],
+                             ((unsigned char *) &D_80383CB0)[6], ((unsigned char *) &D_80383CB0)[7],
+                             rom_base[0], rom_base[1], rom_base[2], rom_base[3],
+                             rom_base[4], rom_base[5], rom_base[6], rom_base[7],
+                             rarezip_get_uncompressed_size(&D_80383CB0));
+            }
+        }
+#endif
         assetCacheCurrentSize = rarezip_get_uncompressed_size(&D_80383CB0);
         uncomp_size = assetCacheCurrentSize;
         if(uncomp_size & 0xF){

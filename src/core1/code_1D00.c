@@ -264,7 +264,9 @@ void audioManager_setupSeqp(ALSeqpConfig *config) {
 }
 
 void audioManager_init(void) {
+    osSyncPrintf("[audioinit] alloc heap (%d)\n", (s32) AUDIO_HEAP_SIZE); /* [triage] */
     sALHeapBuffer = bk_malloc(AUDIO_HEAP_SIZE);
+    osSyncPrintf("[audioinit] heap at %p\n", (void *) sALHeapBuffer); /* [triage] */
     bzero(sALHeapBuffer, AUDIO_HEAP_SIZE);
     alHeapInit(&sALHeapInfo, sALHeapBuffer, AUDIO_HEAP_SIZE);
 #if VERSION == VERSION_USA_1_0
