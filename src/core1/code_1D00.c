@@ -366,8 +366,11 @@ void audioManager_func_8023FFAC(void) {
 
 void audioManager_func_8023FFD4(s32 arg0, s32 arg1, s32 arg2) {}
 
+static s32 s_frame_dbg_count; /* KEEP unconditional: native BSS layout must
+     * stay byte-stable — removing it shifts every later BSS address, and the
+     * native code references BSS via absolute immediates, so the matching
+     * ROM check breaks (found via bisect: 842dc666 regression). */
 #ifdef TARGET_PS2
-static s32 s_frame_dbg_count; /* [port] triage */
 #define PS2_FRAME_TRACE() do { if (++s_frame_dbg_count % 2000 == 1) \
     osSyncPrintf("[frame] #%d prev=%p\n", s_frame_dbg_count, (void *) prev_info); } while (0)
 #else
