@@ -121,6 +121,14 @@ BKSpriteTextureBlock *func_802E4D5C(s32 arg0, char arg1){
 
 /* font_bin to char texture blocks */
 BKSpriteTextureBlock **func_802E4D8C(BKSprite *sprite) {
+#ifdef TARGET_PS2
+    {   /* [triage] pixels Task 4/9: which sprite reaches the parser, and is
+         * it converted? (next probe per ledger — the 2nd font-bin arrives
+         * unconverted; this names it) */
+        extern s32 ps2_converted_count_get(void);
+        osSyncPrintf("[fontparse] sprite=%p converted_ids=%d\n", (void *) sprite, ps2_converted_count_get());
+    }
+#endif
     BKSpriteFrame *frame;
     BKSpriteTextureBlock **chunkPtrArray;
     BKSpriteTextureBlock *chunk;
@@ -129,6 +137,15 @@ BKSpriteTextureBlock **func_802E4D8C(BKSprite *sprite) {
     s32 chunk_size;
 
     frame = sprite_getFramePtr(sprite, 0);
+#ifdef TARGET_PS2
+    /* [port] PS2: the font_bin declares chunkCnt=27136 (0x6A00) while the
+     * real glyph count is ~106 — the unbounded walk leaves the 11 KB asset
+     * and faults on unmapped RDRAM (N64 tolerated it: everything is mapped).
+     * Clamp to a sane glyph count; letter indices actually used are < 128. */
+    if (frame->chunkCnt > 512) {
+        frame->chunkCnt = 512;
+    }
+#endif
     chunkPtrArray = (BKSpriteTextureBlock **)bk_malloc((frame->chunkCnt + 1)*4);
     chunk = (BKSpriteTextureBlock *)(frame + 1);
     for (i = 0; i < frame->chunkCnt; i++) {
@@ -154,11 +171,12 @@ s32 func_802E4E54(u8 font_id) {
         D_8037E900->unk4[sp24].font_id = font_id;
         D_8037E900->unk4[sp24].font_bin = (BKSprite *)assetcache_get(font_id + 0x6E9);
 #ifdef TARGET_PS2
-        {   /* [port] PS2: font_bin sprites decompress BE; convert structure
-             * fields once at first load (pixels plan Task 9) */
-            extern void ps2_sprite_convert_id(s32 asset_id, void *buf);
-            ps2_sprite_convert_id(font_id + 0x6E9, (void *) D_8037E900->unk4[sp24].font_bin);
-        }
+        /* [port] PS2: font_bin sprite conversion DISABLED for the geometry
+         * milestone. The raw asset declares chunkCnt=27136 (BE 0x6A00) —
+         * far beyond the real glyph count — and the parser walk must be
+         * bounded (done in func_802E4D8C below) rather than converted:
+         * swapping chunkCnt made the bounded walk worse. Revisit with the
+         * full BKSprite format docs (pixels plan Task 9 continuation). */
 #endif
         D_8037E900->unk4[sp24].letter_texture = func_802E4D8C(D_8037E900->unk4[sp24].font_bin);
         D_8037E900->unk4[sp24].half_width = D_8037E900->unk4[sp24].letter_texture['W' - 0x21]->x/2;

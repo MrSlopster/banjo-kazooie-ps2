@@ -35,6 +35,8 @@ static int ps2_id_converted(s32 id) {
     return 0;
 }
 
+s32 ps2_converted_count_get(void) { return ps2_converted_count; } /* [triage] */
+
 static void ps2_mark_converted(s32 id) {
     if (ps2_converted_count < PS2_CONV_MAX_IDS) {
         ps2_converted_ids[ps2_converted_count++] = id;

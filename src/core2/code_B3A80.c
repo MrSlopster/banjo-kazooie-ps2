@@ -311,16 +311,21 @@ void *assetcache_get(enum asset_e assetId) {
             uncomp_size += 0x10;
         }
         
-        if (func_8025498C((u32)comp_size + uncomp_size) && !sp28) {
+        /* [port] PS2: rarezip's inflate can write a few bytes past the
+         * claimed uncompressed size (copy-loop edge case) — observed as
+         * free-list corruption when the next heap block was a free node.
+         * Pad the destination by 0x100 so the overrun lands in slack
+         * (pixels plan Task 4 follow-up; proper rarezip fix deferred). */
+        if (func_8025498C((u32)comp_size + uncomp_size + 0x100) && !sp28) {
             sp33 = 1;
-            uncompressed_file = bk_malloc((u32)comp_size + uncomp_size);
+            uncompressed_file = bk_malloc((u32)comp_size + uncomp_size + 0x100);
             compressed_file = (void *)((s32) uncompressed_file + uncomp_size);
         } else {
             sp33 = 2;
             if (sp28) {
                 func_80254C98();
             }
-            uncompressed_file = bk_malloc(uncomp_size);
+            uncompressed_file = bk_malloc(uncomp_size + 0x100);
             compressed_file = bk_malloc(comp_size);
         }
     } else { //uncompressed
