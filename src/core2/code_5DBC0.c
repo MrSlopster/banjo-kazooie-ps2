@@ -153,6 +153,13 @@ s32 func_802E4E54(u8 font_id) {
         }
         D_8037E900->unk4[sp24].font_id = font_id;
         D_8037E900->unk4[sp24].font_bin = (BKSprite *)assetcache_get(font_id + 0x6E9);
+#ifdef TARGET_PS2
+        {   /* [port] PS2: font_bin sprites decompress BE; convert structure
+             * fields once at first load (pixels plan Task 9) */
+            extern void ps2_sprite_convert_id(s32 asset_id, void *buf);
+            ps2_sprite_convert_id(font_id + 0x6E9, (void *) D_8037E900->unk4[sp24].font_bin);
+        }
+#endif
         D_8037E900->unk4[sp24].letter_texture = func_802E4D8C(D_8037E900->unk4[sp24].font_bin);
         D_8037E900->unk4[sp24].half_width = D_8037E900->unk4[sp24].letter_texture['W' - 0x21]->x/2;
         D_8037E900->unk4[sp24].height = D_8037E900->unk4[sp24].letter_texture['W' - 0x21]->y;

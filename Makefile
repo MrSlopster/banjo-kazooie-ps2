@@ -475,6 +475,8 @@ ifeq ($(TARGET_PS2),1)
   # names — drop the boot copies (boot calls the core1 ones) to avoid
   # multiple-definition link errors.
   PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c,$(PS2_C_SRCS))
+  # src/ps2/*.c are already in $(C_SRCS) for PS2 builds (the ps2/pc/port
+  # filter-out is native-only); the find picks up new shim files automatically.
 
   PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
