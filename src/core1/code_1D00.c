@@ -375,11 +375,12 @@ static s32 s_frame_dbg_count; /* [port] triage */
 #endif
 bool audioManager_handleFrameMsg(AudioInfo *info, AudioInfo *prev_info){
     s16 *outbuffer;
-    PS2_FRAME_TRACE();
     Acmd *command_list_end;
     s32 command_list_len;
     s32 ret;
     f32 pad;
+
+    PS2_FRAME_TRACE(); /* [triage] after declarations: native compiler is C89 */
 
 #if VERSION == VERSION_USA_1_0
     ret = 0;
