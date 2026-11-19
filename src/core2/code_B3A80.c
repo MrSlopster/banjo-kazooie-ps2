@@ -15,8 +15,20 @@ s32 assetCacheCurrentSize = 0;
 
 
 /* .bss */
+#ifdef TARGET_PS2
+/* [port] PS2: D_80383CB0 is a 16-byte rarezip-header buffer — func_8033BAB0
+ * DMAs 0x10 bytes into it on every asset read. The decomp's s32 label
+ * under-sized it, and the packed PS2 BSS put D_80383CCC just 4 bytes later,
+ * so EVERY header DMA overwrote D_80383CCC and the front of
+ * assetCacheAssetIdList with stream bytes: D_80383CCC (asset data base)
+ * became garbage (0x59AC4044), all header reads returned the same stale
+ * 9280-byte size, and every inflate overran its allocation. Size it to the
+ * N64 spacing (0x1C from D_80383CB0 to D_80383CCC). Pixels plan Task 4. */
+u8 D_80383CB0[0x1C];
+#else
 s32 D_80383CB0;
 u8 pad_80383CB8[0x8];
+#endif
 AssetROMHead *assetSectionRomHeader;
 AssetFileMeta *assetSectionRomMetaList;
 u32 D_80383CC8;
@@ -271,7 +283,8 @@ void *assetcache_get(enum asset_e assetId) {
     if(assetSectionRomMetaList[assetId].compFlag & 0x0001){//compressed
         func_8033BAB0(assetId, 0, 0x10, &D_80383CB0);
 #ifdef TARGET_PS2
-        {   /* [triage] pixels Task 4: header-vs-ROM probe for the faulting asset window */
+        #if PS2_TRACE /* [triage] gated: print flood drove the print-buffer realloc storm */
+{   /* [triage] pixels Task 4: header-vs-ROM probe for the faulting asset window */
             static int hdr_n;
             if (++hdr_n <= 8) {
                 unsigned char *rom_base; extern unsigned char bk_rom_data[];
@@ -289,6 +302,8 @@ void *assetcache_get(enum asset_e assetId) {
             }
         }
 #endif
+#endif
+
         assetCacheCurrentSize = rarezip_get_uncompressed_size(&D_80383CB0);
         uncomp_size = assetCacheCurrentSize;
         if(uncomp_size & 0xF){
@@ -315,6 +330,7 @@ void *assetcache_get(enum asset_e assetId) {
     parallel_readDMA(compressed_file, assetSectionRomMetaList[assetId].offset + D_80383CCC, sp3C); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if(assetSectionRomMetaList[assetId].compFlag & 0x0001){//decompress
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
         {   /* [triage] pixels plan Task 2: call-site capture (first 12 + every 200th) */
             static int dbg_n;
             if (++dbg_n <= 12 || dbg_n % 200 == 0)
@@ -322,7 +338,45 @@ void *assetcache_get(enum asset_e assetId) {
                              (void *) compressed_file, (void *) uncompressed_file, uncomp_size);
         }
 #endif
+#endif
+
+        u32 wp_before = D_8027BF1C;
         rarezip_inflate(compressed_file, uncompressed_file);
+#ifdef TARGET_PS2
+        {   /* [triage] pixels Task 4: overrun detector — window-position delta
+             * (bytes written by this inflate) vs the header-claimed size that
+             * sized the allocation */
+            u32 written = D_8027BF1C - wp_before;
+            if (written != (u32) assetCacheCurrentSize) {
+                osSyncPrintf("[overrun] id=%d wrote=%u claimed=%u DELTA=%d\n",
+                             assetId, written, assetCacheCurrentSize,
+                             (s32) written - (s32) assetCacheCurrentSize);
+            }
+            if (assetId == 5412) {
+                u8 *q = (u8 *) uncompressed_file;
+                for (i = 0; i < assetCacheCurrentSize; i += 32) {
+                    printf("[dump5412] %04x:", i);
+                    for (u32 j = i; j < i + 32 && j < (u32) assetCacheCurrentSize; j++) printf(" %02x", q[j]);
+                    printf("\n");
+                }
+            }
+        }
+#ifdef PS2_TRACE
+        {   /* [triage] pixels Task 3: byte-exact gate — checksum vs zlib
+             * reference computed offline (sum + xor32) */
+            u32 sum = 0, xorv = 0, i;
+            u8 *p = (u8 *) uncompressed_file;
+            for (i = 0; i < assetCacheCurrentSize; i++) sum += p[i];
+            for (i = 0; i + 4 <= assetCacheCurrentSize; i += 4)
+                xorv ^= *(u32 *) (p + i);
+            osSyncPrintf("[exact] id=%d size=%u sum=%08x xor=%08x first=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
+                         assetId, assetCacheCurrentSize, sum, xorv,
+                         p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],
+                         p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15]);
+        }
+#endif
+#endif
+
         bk_realloc(uncompressed_file, assetCacheCurrentSize);
         osWritebackDCache(uncompressed_file, assetCacheCurrentSize);
         if (sp33 == 2) {
@@ -371,6 +425,23 @@ void assetCache_init(void){
     { extern void ps2_fixup_AssetFileMeta(void *, int); ps2_fixup_AssetFileMeta(assetSectionRomMetaList, (int)assetSectionRomHeader->count); }
 #endif
     D_80383CCC = D_80383CC8 + sizeof(AssetROMHead) + assetSectionRomHeader->count*sizeof(AssetFileMeta);
+#ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
+    {   /* [triage] pixels Task 4: meta table integrity vs ROM */
+        extern unsigned char bk_rom_data[];
+        u32 rom_meta = D_80383CC8 + sizeof(AssetROMHead);
+        u32 n = assetSectionRomHeader->count;
+        u32 bad = 0; u32 i;
+        for (i = 0; i < n * sizeof(AssetFileMeta); i++) {
+            if (((unsigned char *) assetSectionRomMetaList)[i] != bk_rom_data[rom_meta + i]) { bad++; }
+        }
+        osSyncPrintf("[meta] count=%u bytes=%u mismatched=%u entry1771={off=%u flag=%d}\n",
+                     n, n * (u32) sizeof(AssetFileMeta), bad,
+                     assetSectionRomMetaList[1771].offset, assetSectionRomMetaList[1771].compFlag);
+    }
+#endif
+#endif
+
 }
 
 s32 asset_getCompressedSize(enum asset_e arg0){
@@ -463,6 +534,7 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
     parallel_readDMA((void *)comp_ptr, comp_size, sp34); /* [port] PS2: raw byte-order DMA (see pimanager.c) */
     if (assetSectionRomMetaList[id].compFlag & 1) {
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
         {   /* [triage] pixels plan Task 2: call-site capture (second site) */
             static int dbg_n2;
             if (++dbg_n2 <= 12 || dbg_n2 % 200 == 0)
@@ -470,6 +542,8 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
                              (void *) comp_ptr, (void *) dst);
         }
 #endif
+#endif
+
         rarezip_inflate(comp_ptr, dst);
         osWritebackDCache(dst, assetCacheCurrentSize);
         if (sp2B == 2) {

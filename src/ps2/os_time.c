@@ -103,12 +103,14 @@ static void *timer_thread(void *arg) {
 #endif
                 }
 #ifdef TARGET_PS2
+#if PS2_TRACE
             {   /* [triage] timer fire census */
                 static int fires;
                 if (++fires <= 6 || fires % 1000 == 0)
                     printf("[time] fire #%d slot=%d mq=%p msg=%p\n", fires, i,
                            (void *) t->mq, m);
             }
+#endif
 #endif
             }
         }

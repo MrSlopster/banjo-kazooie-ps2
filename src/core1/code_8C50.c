@@ -338,9 +338,11 @@ void thread5_handleAudioTimerEvent(void) {
 #ifdef TARGET_PS2
     /* [port] triage: is the audio re-arm chain alive? */
     {
+#if PS2_TRACE
         static s32 at_runs;
         if (++at_runs <= 6 || at_runs % 500 == 0)
             osSyncPrintf("[t5audio] handler #%d\n", at_runs);
+#endif
     }
 #endif
     /* [port] PS2: BLOCK — frame msgs drive the audio synthesis thread; a

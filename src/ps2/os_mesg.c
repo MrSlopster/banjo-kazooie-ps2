@@ -168,6 +168,7 @@ void ps2_dump_queues(void) {
 int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
+#if PS2_TRACE /* gated */
     if (q == g_trace_frame_q) {
         static int fcnt;
         if (++fcnt % 500 == 1) {
@@ -175,9 +176,14 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
                    __builtin_return_address(0), __builtin_return_address(1));
         }
     }
+#endif
+#if PS2_TRACE /* gated */
     if (q == g_trace_reply_q) {
         printf("[shim] replyQ send m=%p caller=%p\n", m, __builtin_return_address(0));
     }
+
+#endif
+#if PS2_TRACE /* gated */
     if (m == NULL) { /* [triage] NULL-message send audit */
         static unsigned long null_count;
         if (++null_count % 100000 == 1) {
@@ -186,6 +192,7 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
                    __builtin_return_address(1), __builtin_return_address(2));
         }
     }
+#endif
     if (PollSema(send_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
         {   /* [triage] who is about to park on a full queue */
@@ -211,7 +218,9 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
     int trace_this = (q == g_trace_reply_q);
+#if PS2_TRACE
     if (trace_this && m) printf("[shim] replyQ recv enter m_out=%p\n", (void *) m);
+#endif
     if (PollSema(recv_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
         {   /* [triage] who is about to park on an empty queue */
@@ -238,7 +247,9 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
     }
     if (m != NULL) {
         *m = q->msg[q->first];
+#if PS2_TRACE
         if (trace_this) printf("[shim] replyQ recv got %p validCount->%d\n", (void *) *m, q->validCount);
+#endif
     }
     q->first = (q->first + 1) % q->msgCount;
     q->validCount--;

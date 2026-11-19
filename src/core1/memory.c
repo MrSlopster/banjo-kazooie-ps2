@@ -90,6 +90,7 @@ int func_80254490(int arg0){
 
 void _heap_defragEmptyBlock(EmptyHeapBlock * arg0){
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
     {   /* [triage] pixels Task 4: danger shape — a node whose hdr.next is
          * EMPTY-marked but whose own next_free is NULL mid-list */
         EmptyHeapBlock *nx = (EmptyHeapBlock *) arg0->hdr.next;
@@ -100,6 +101,8 @@ void _heap_defragEmptyBlock(EmptyHeapBlock * arg0){
         }
     }
 #endif
+#endif
+
     EmptyHeapBlock * defrag_ptr = NULL;
     if(arg0->hdr.next->unkC_7 == HEAP_BLOCK_EMPTY){ //absorb next block
         defrag_ptr = arg0;
@@ -233,11 +236,14 @@ void heap_init(void){
 
 void *func_8025484C(s32 size){
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
     {   /* [triage] pixels Task 4: heap-split boundary math capture */
         u32 pad = ALIGN((u32)&gHeapBase[1] + 0x100, 0x100) - (u32)&gHeapBase[1] - sizeof(EmptyHeapBlock);
         osSyncPrintf("[split] 5484C: pad=%u\n", pad);
     }
 #endif
+#endif
+
     D_802765B4 = bk_malloc(ALIGN((u32)&gHeapBase[1] + 0x100, 0x100)  - (u32)&gHeapBase[1] - sizeof(EmptyHeapBlock));
     return bk_malloc(0x80);
 }
@@ -245,11 +251,14 @@ void *func_8025484C(s32 size){
 void *func_80254898(s32 arg0){
     s32 gap = ((s32)&gHeapBase[LAST_HEAP_BLOCK] - (s32)gHeapBase[LAST_HEAP_BLOCK].prev_free) - 0x2FF;
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
     {   /* [triage] pixels Task 4: tail-pad math — NEGATIVE gap = corrupts the tail */
         osSyncPrintf("[split] 54898: gap=%d tail=%p prev_free=%p\n", gap,
                      (void *) &gHeapBase[LAST_HEAP_BLOCK], (void *) gHeapBase[LAST_HEAP_BLOCK].prev_free);
     }
 #endif
+#endif
+
     void * sp1C = bk_malloc(ALIGN(((u32)&gHeapBase[LAST_HEAP_BLOCK] - (u32)gHeapBase[LAST_HEAP_BLOCK].prev_free) - 0x2FF, 0x100) + - sizeof(EmptyHeapBlock));
     void * sp18 = bk_malloc(0x80);
     bk_free(sp1C);
@@ -409,16 +418,18 @@ void ps2_heap_check(void) {
     int fsteps = 0;
     while (f != NULL) {
         if (fsteps++ > 30000 || (u32) f < lo || (u32) f >= hi) {
-            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
-                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p bad (fsteps=%d lo=%p hi=%p)\n",
-                             s_heap_mallocs, (void *) f, fsteps, (void *) lo, (void *) hi);
+            if (s_heap_bad < 6 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p bad (fsteps=%d lo=%p hi=%p caller=%p req=%u)\n",
+                             s_heap_mallocs, (void *) f, fsteps, (void *) lo, (void *) hi,
+                             __builtin_return_address(1), heap_requested_size);
             s_heap_bad++;
             return;
         }
         if (f->prev_free != fprev) {
-            if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
-                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p prev_free=%p expected %p\n",
-                             s_heap_mallocs, (void *) f, (void *) f->prev_free, (void *) fprev);
+            if (s_heap_bad < 6 || s_heap_bad % 500 == 0)
+                osSyncPrintf("[heap] CORRUPT(m #%u): free node %p prev_free=%p expected %p (caller=%p req=%u)\n",
+                             s_heap_mallocs, (void *) f, (void *) f->prev_free, (void *) fprev,
+                             __builtin_return_address(1), heap_requested_size);
             s_heap_bad++;
             return;
         }
@@ -430,9 +441,10 @@ void ps2_heap_check(void) {
      * (walk above stops early) — that is the corruption shape that makes
      * _heap_defragEmptyBlock store through NULL. */
     if (fprev != &gHeapBase[LAST_HEAP_BLOCK]) {
-        if (s_heap_bad < 3 || s_heap_bad % 500 == 0)
-            osSyncPrintf("[heap] CORRUPT(m #%u): free list truncated — ends at %p, not tail %p\n",
-                         s_heap_mallocs, (void *) fprev, (void *) &gHeapBase[LAST_HEAP_BLOCK]);
+        if (s_heap_bad < 6 || s_heap_bad % 500 == 0)
+            osSyncPrintf("[heap] CORRUPT(m #%u): free list truncated — ends at %p, not tail %p (caller=%p size=%d req=%u)\n",
+                         s_heap_mallocs, (void *) fprev, (void *) &gHeapBase[LAST_HEAP_BLOCK],
+                         __builtin_return_address(1), (s32) heap_requested_size, heap_requested_size);
         s_heap_bad++;
         return;
     }
@@ -460,7 +472,10 @@ void *bk_malloc(int size) {
     heap_requested_size = __heap_align((size > 0 )? size : 1); 
     if(!(v1 = func_80254B84(0))){ //remove stall cache ptrs
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
         osSyncPrintf("[bk_malloc] FLUSH CASCADE size=%d m#%u\n", size, s_heap_mallocs); /* [triage] */
+#endif
+
 #endif
         D_80283234 = NULL;
         func_803306C8(2);
@@ -585,9 +600,10 @@ void bk_free(void *ptr) {
     
     if(ptr){
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
         {   /* [triage] pixels Task 4: free trace in the failing window */
             extern u32 s_heap_mallocs_;
-            if (s_heap_mallocs_ >= 35 && s_heap_mallocs_ <= 52) {
+            if (s_heap_mallocs_ >= 55 && s_heap_mallocs_ <= 75) {
                 HeapHeader *sp_ = (HeapHeader *) ptr - 1;
                 EmptyHeapBlock *nx = (EmptyHeapBlock *) sp_->next;
                 osSyncPrintf("[free] m#%u ptr=%p hdr.next=%p nx.unk=%u nx.nf=%p nx.pf=%p\n",
@@ -596,6 +612,8 @@ void bk_free(void *ptr) {
             }
         }
 #endif
+#endif
+
         sPtr = (HeapHeader *) ptr - 1;
         heap_occupiedBytes =  heap_occupiedBytes - (u32)((u8*)sPtr->next - (u8*)ptr) - sizeof(HeapHeader);
         
@@ -690,13 +708,16 @@ void *bk_realloc(void *ptr, int new_size) {
     D_8027659C = ptr;
     emptySeg = (EmptyHeapBlock*) sPtr->next;
 #ifdef TARGET_PS2
+#if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
     {   /* [triage] realloc decision trace */
         extern u32 s_heap_mallocs_;
-        if (s_heap_mallocs_ >= 35 && s_heap_mallocs_ <= 52)
+        if (s_heap_mallocs_ >= 55 && s_heap_mallocs_ <= 75)
             osSyncPrintf("[realloc] m#%u ptr=%p shrink? next=%p unk=%u new=%d\n", s_heap_mallocs_,
                          ptr, (void *) emptySeg, emptySeg->hdr.unkC_7, new_size);
     }
 #endif
+#endif
+
     if( emptySeg->hdr.unkC_7 == HEAP_BLOCK_EMPTY
         && !((u32)((u8*)emptySeg->hdr.next - (u8*)sPtr) - 0x10 < new_size)
     ){//combine current heap segment with the next one (if next one is free).

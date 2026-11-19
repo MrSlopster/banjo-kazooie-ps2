@@ -114,21 +114,8 @@ static void retrace_entry(void *arg) {
             extern void ps2_fault_report_if_any(void);
             ps2_fault_report_if_any();
         }
-        {   /* [triage] pixels Task 4: rarezip workspace change-watch.
-             * gGlobalHuffTable (0x4000) is rarezip's only scratch; if its
-             * first words change OUTSIDE an inflate window, something
-             * overruns into it. */
-            extern volatile unsigned long long ps2_huff_sig_last;
-            extern volatile unsigned long long ps2_huff_sig_t;
-            volatile unsigned long long *ws = (volatile unsigned long long *) 0x807180ULL;
-            unsigned long long sig = ws[0] ^ ws[1] ^ ws[2] ^ ws[3] ^ ws[0x7FF];
-            if (sig != ps2_huff_sig_last) {
-                printf("[huff] workspace changed at t=%.2f retrace=%d (sig %llx -> %llx)\n",
-                       retrace_count / 60.0, retrace_count, ps2_huff_sig_last, sig);
-                ps2_huff_sig_last = sig;
-            }
-            ps2_huff_sig_t = sig;
-        }
+        /* [triage] pixels Task 4: huff-workspace watch REMOVED — question
+         * answered (workspace changes only during inflates). */
 #endif
         /* [triage] print memset blackbox once when an out-of-range clear is recorded */
         if (ps2_memset_blackbox(3) == 0xDEADBE01) {

@@ -418,6 +418,17 @@ void print_resetBoldFontTexture(void){
 }
 
 void print_init(void){
+#ifdef TARGET_PS2
+    /* [port] PS2: print_init parses BKSprite assets whose header fields are
+     * big-endian; the sprite conversion (pixels plan Task 9) hasn't landed,
+     * so sprite_getFramePtr walks garbage chunk pointers and faults. The
+     * on-screen debug font is unused for the geometry milestone (osSyncPrintf
+     * renders via the shim's vprintf). Bypass the font parsing; the draw
+     * path guards on NULL sFonts below. */
+    { s32 k; for (k = 0; k < FONTS_4_MAX; k++) { print_sFonts[k] = NULL; } }
+    print_sCurrentFont = NULL;
+    return;
+#endif
     s32 i, j;
     s32 length;
     int found;
@@ -492,6 +503,14 @@ void printbuffer_defrag(void){
 
 //returns the pixel data and type for a given letter
 BKSpriteTextureBlock *print_getBoldFontLetterSprite(s32 letterId, s32 *fontType){
+#ifdef TARGET_PS2
+    /* [port] PS2: fonts unparseable until sprite conversion (Task 9) —
+     * print_init bypass left sFonts NULL; report an empty glyph. */
+    if (print_sFonts[print_sCurrentFont] == NULL) {
+        *fontType = 0;
+        return NULL;
+    }
+#endif
     if(print_sCurrentFont != FONTS_1_BOLD_NUMBERS || (print_sCurrentFont == FONTS_1_BOLD_NUMBERS && letterId < 0xA)){
         *fontType = print_sFontSpriteAssets[print_sCurrentFont]->type;
         return print_sFonts[print_sCurrentFont][letterId].sprite;
@@ -512,6 +531,9 @@ BKSpriteTextureBlock *print_getBoldFontLetterSprite(s32 letterId, s32 *fontType)
 
 //returns the letter's palette
 void *print_getCurrentFontPalette(u8 letterId){
+#ifdef TARGET_PS2
+    if (print_sFonts[print_sCurrentFont] == NULL) return NULL; /* [port] Task 9 */
+#endif
     return  print_sFonts[print_sCurrentFont][letterId].palette;
 }
 
