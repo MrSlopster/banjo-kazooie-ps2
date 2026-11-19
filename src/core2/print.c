@@ -376,6 +376,12 @@ void print_free(void){
 }
 
 void print_clearPrintBufferStrings(void){
+#ifdef TARGET_PS2
+    /* [port] PS2: print_init is bypassed until the Task 9 sprite conversion
+     * lands — print_sPrintBuffer is NULL and the whole print subsystem must
+     * no-op (R1 C1: the draw/push/clear paths dereference it otherwise). */
+    if (print_sPrintBuffer == NULL) return;
+#endif
     s32 i;
     for(i = 0; i < PRINT_BUFFER_COUNT; i++){
         print_sPrintBuffer[i].string = NULL;
@@ -383,6 +389,12 @@ void print_clearPrintBufferStrings(void){
 }
 
 void print_setBoldFontTexture(s32 textureId){
+#ifdef TARGET_PS2
+    /* [port] PS2: bypass until Task 9 sprite conversion — this re-parses BE
+     * sprite assets and writes into the NULL print buffer (R1 C1). */
+    (void) textureId;
+    return;
+#endif
     s32 tmp_a2;
     tmp_a2 = func_802546E4(print_sFontSpriteAssets[FONT_SPRITE_ASSETS_1_BOLD_FONT_NUMBERS_ALPHAMASK]);
     if(tmp_a2 & 0xF)
@@ -701,6 +713,7 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
     }
     else{//L802F5C08
         letter_sprite = print_getBoldFontLetterSprite(letter_id, &font_type);
+        if (letter_sprite == NULL) return; /* [port] PS2: fonts bypassed (Task 9) */
         if (print_sShakyModeEnabled != 0) {
                x += randf2(-2.0f, 2.0f);
                y += randf2(-2.0f, 2.0f);
@@ -831,7 +844,8 @@ f32 print_calculateLetterXPos(u8 letter, f32* xPtr, f32 *yPtr, f32 scale){
             width = maxFontLetterWidths[print_sCurrentFont];
         }
         else{
-            width = print_getBoldFontLetterSprite(letter_id, &font_type)->x;
+            BKSpriteTextureBlock *fl = print_getBoldFontLetterSprite(letter_id, &font_type);
+            width = (fl != NULL) ? fl->x : 0; /* [port] PS2: fonts bypassed (Task 9) */
         }
     }
     width += (x_offset - 4);
@@ -848,6 +862,10 @@ void printbuffer_draw(Gfx **gfx, Mtx **mtx, Vtx **vtx) {
     f32 _y;
     f32 width;
 
+#ifdef TARGET_PS2
+    /* [port] PS2: print subsystem bypassed (Task 9) — nothing to draw */
+    if (print_sPrintBuffer == NULL) return;
+#endif
     gSPDisplayList((*gfx)++, D_80369238);
     for(print_sCurrentPtr = print_sPrintBuffer; print_sCurrentPtr < print_sPrintBuffer + PRINT_BUFFER_COUNT; print_sCurrentPtr++){
         if (print_sCurrentPtr->string != 0) {
@@ -907,6 +925,11 @@ void printbuffer_draw(Gfx **gfx, Mtx **mtx, Vtx **vtx) {
 
 //adds a new string to the print buffer and updates string buffer end ptr
 void _printbuffer_push_new(s32 x, s32 y, u8 * string) {
+#ifdef TARGET_PS2
+    /* [port] PS2: print subsystem bypassed (Task 9) — drop strings */
+    (void) x; (void) y; (void) string;
+    return;
+#endif
     for(print_sCurrentPtr = print_sPrintBuffer; print_sCurrentPtr < print_sPrintBuffer + PRINT_BUFFER_COUNT && print_sCurrentPtr->string; print_sCurrentPtr++) {
     }
     if (print_sCurrentPtr == print_sPrintBuffer + PRINT_BUFFER_COUNT) {

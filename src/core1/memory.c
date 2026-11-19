@@ -249,7 +249,9 @@ void *func_8025484C(s32 size){
 }
 
 void *func_80254898(s32 arg0){
-    s32 gap = ((s32)&gHeapBase[LAST_HEAP_BLOCK] - (s32)gHeapBase[LAST_HEAP_BLOCK].prev_free) - 0x2FF;
+#ifdef TARGET_PS2
+    s32 gap = ((s32)&gHeapBase[LAST_HEAP_BLOCK] - (s32)gHeapBase[LAST_HEAP_BLOCK].prev_free) - 0x2FF; /* [triage] */
+#endif
 #ifdef TARGET_PS2
 #if PS2_TRACE /* gated: print flood drove the print-buffer realloc storm */
     {   /* [triage] pixels Task 4: tail-pad math — NEGATIVE gap = corrupts the tail */

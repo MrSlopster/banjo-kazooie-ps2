@@ -352,6 +352,7 @@ void *assetcache_get(enum asset_e assetId) {
                              assetId, written, assetCacheCurrentSize,
                              (s32) written - (s32) assetCacheCurrentSize);
             }
+#if PS2_TRACE
             if (assetId == 5412) {
                 u8 *q = (u8 *) uncompressed_file;
                 for (i = 0; i < assetCacheCurrentSize; i += 32) {
@@ -360,6 +361,7 @@ void *assetcache_get(enum asset_e assetId) {
                     printf("\n");
                 }
             }
+#endif
         }
 #ifdef PS2_TRACE
         {   /* [triage] pixels Task 3: byte-exact gate — checksum vs zlib

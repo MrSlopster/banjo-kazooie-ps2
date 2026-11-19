@@ -121,25 +121,8 @@ static void ps2_convert_sprite_fields(u8 *base) {
  * already-converted data back) */
 void ps2_sprite_convert_id(s32 asset_id, void *buf) {
     if (buf == NULL || ps2_id_converted(asset_id)) return;
-    {   /* [triage] pre-conversion raw dump: header + frame region */
-        s16 fc = *(s16 *) buf;
-        u32 o0 = *(u32 *) ((u8 *) buf + 16);
-        u8 *fr = (u8 *) buf + 16 + fc * 4 + o0;
-        printf("[sprdump] id=%d base=%p hdr:", asset_id, buf);
-        for (int k = 0; k < 16; k++) printf(" %02x", ((u8 *) buf)[k]);
-        printf("\n[sprdump] frame(off=%u) pre :", o0);
-        for (int k = 0; k < 48; k++) printf(" %02x", fr[k]);
-        printf("\n");
-    }
     ps2_convert_sprite_fields((u8 *) buf);
-    {   /* [triage] post-conversion */
-        s16 fc = *(s16 *) buf;
-        u32 o0 = *(u32 *) ((u8 *) buf + 16);
-        u8 *fr = (u8 *) buf + 16 + fc * 4 + o0;
-        printf("[sprdump] frame post:");
-        for (int k = 0; k < 48; k++) printf(" %02x", fr[k]);
-        printf("\n");
-    }
+
     ps2_mark_converted(asset_id);
     if (ps2_converted_count <= 6) {
         s16 frameCnt = *(s16 *) buf;

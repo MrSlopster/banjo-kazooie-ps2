@@ -138,8 +138,8 @@ __asm__(
     "    mfc0  $27, $13\n"                    /* excCode = Cause bits 7:2 */
     "    srl   $27, $27, 2\n"
     "    andi  $27, $27, 0x1f\n"
-    "    li    $1, 3\n"
-    "    beq   $27, $1, chain_tlbs\n"
+    "    addiu $27, $27, -3\n"
+    "    beq   $27, $0, chain_tlbs\n"        /* R1 I1: no $at use in exception context */
     "    nop\n"
     "    la    $26, ps2_fault_saved_tlbl\n"
     "    j     chain_go\n"
