@@ -803,9 +803,6 @@ static inline void draw_triangles_col(float buf_vbo[], const size_t buf_vbo_num_
             extern int ps2_gfx_flat_shading;
             if (ps2_gfx_flat_shading) {
                 u32 r0 = c0.rgba & 0x00FFFFFFu, r1 = c1.rgba & 0x00FFFFFFu, r2 = c2.rgba & 0x00FFFFFFu;
-                if (r0 == 0) r0 = 0x00606060u;   /* visible floor */
-                if (r1 == 0) r1 = 0x00606060u;
-                if (r2 == 0) r2 = 0x00606060u;
                 c0.rgba = r0 | 0x80000000u;
                 c1.rgba = r1 | 0x80000000u;
                 c2.rgba = r2 | 0x80000000u;

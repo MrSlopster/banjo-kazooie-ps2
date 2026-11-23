@@ -322,3 +322,13 @@ while the vertex shade carries real colour (`cn=0,212,255,255` etc.). PS2 now
 prefers the shade when PRIM is black and the shade is not. Screenshot: the model
 draws as cyan/blue vertical faces with a gradient over the grey overlay — i.e.
 per-vertex colours reach the GS.
+
+### Removed the zero-RGB grey floor (it was greying the game's black letterbox)
+With the PRIM->SHADE fallback supplying real model colours, the grey floor only
+affected genuinely black prims — i.e. it painted BK's black letterbox/curtain
+grey and washed out the whole scene. Removed from both gfx_pc and the rapi (the
+opaque-alpha rule stays: BK's vertex alpha is 0 by design).
+
+Result (screenshot): black background, two perspective-shaded bars with a
+per-vertex blue/cyan gradient — animated. That is the pipeline doing real work:
+perspective transform, per-vertex colour interpolation, correct clear.

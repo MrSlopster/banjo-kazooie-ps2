@@ -1271,12 +1271,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             {   /* [port] PS2: applies to the FLAT and TEXTURED paths alike — BK's
                  * vertex alpha is normally 0 (the combiner takes alpha from the
                  * texture), so without this every prim blends to nothing. */
-                if (out.rgba == 0) {
-                    out.r = 0x60;
-                    out.g = 0x60;
-                    out.b = 0x60;
-                    out.a = GFX_ALPHA_ONE;
-                } else if (out.a == 0) {
+                if (out.a == 0) {
                     /* BK's vertex alpha is often 0 in the source data: the
                      * combiner supplies alpha from the texture. With textures
                      * off that makes every prim fully transparent (opaque
