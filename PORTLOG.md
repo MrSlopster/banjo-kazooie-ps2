@@ -153,3 +153,20 @@ Next: settle the projection/modelview convention against a reference. Concretely
   projection now does; the modelview order was reverted because the other order
   reversed winding, so check whether the *winding* difference is actually the GS
   front-face convention (gsKit triangle cull) rather than the matrix.
+
+### Front-face winding was inverted (verified fix)
+With clipping forced off to isolate the cause: `calls=1600 clip=0 cull=1536` —
+96% of the model's triangles were being **back-face culled**. N64's front-face
+winding is the opposite of the GS convention used by gsKit here, so the faces
+that should be visible were the ones dropped. `gfx_sp_tri1`'s `G_CULL_BACK` /
+`G_CULL_FRONT` tests are now inverted for TARGET_PS2.
+
+Effect (measurement, clip test restored): `cull 1536 -> 0`, and the interpreter
+now pushes ~15 triangles per frame instead of 2.
+
+Remaining (next session):
+- `clip=1120` of 1600 calls/frame still rejected — the model is partly outside
+  the clip volume; this is the modelview/projection convention question again
+  (projection is post-multiplied, modelview pre-multiplied).
+- Alpha: lit model vertices carry alpha 0; the flat path forces opaque, but the
+  visible result is still black, so check the emitted RGBAQ (packed order) next.

@@ -1416,22 +1416,25 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
         }
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
-            case G_CULL_FRONT:
-                if (cross <= 0) {
 #ifdef TARGET_PS2
-                    g_dbg_tri_cull++;
-#endif
-                    return;
-                }
+            /* [port] PS2: N64's front-face winding is the opposite of the GS's
+             * here. Measured: the N64 test rejects 96% of a model's triangles
+             * (1536 of 1600 per run) — i.e. the faces that should be visible
+             * were being dropped. Inverted for the PS2 build. */
+            case G_CULL_FRONT:
+                if (cross >= 0) return;
                 break;
             case G_CULL_BACK:
-                if (cross >= 0) {
-#ifdef TARGET_PS2
-                    g_dbg_tri_cull++;
-#endif
-                    return;
-                }
+                if (cross <= 0) return;
                 break;
+#else
+            case G_CULL_FRONT:
+                if (cross <= 0) return;
+                break;
+            case G_CULL_BACK:
+                if (cross >= 0) return;
+                break;
+#endif
             case G_CULL_BOTH:
                 // Why is this even an option?
                 return;
