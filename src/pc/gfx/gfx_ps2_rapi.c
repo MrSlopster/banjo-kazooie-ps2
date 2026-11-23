@@ -172,6 +172,18 @@ static void gfx_ps2_load_shader(struct ShaderProgram *new_prg) {
 static struct ShaderProgram *gfx_ps2_create_and_load_new_shader(uint32_t shader_id) {
     struct CCFeatures ccf;
     gfx_cc_get_features(shader_id, &ccf);
+#ifdef TARGET_PS2
+    {   /* [port] PS2 flat-shading milestone mirror (see ps2_gfx_flat_shading in
+         * gfx_pc.c): no textures, at least one colour input, so the vertex
+         * layout and the draw path agree with gfx_pc's flat path. */
+        extern int ps2_gfx_flat_shading;
+        if (ps2_gfx_flat_shading) {
+            ccf.used_textures[0] = false;
+            ccf.used_textures[1] = false;
+            if (ccf.num_inputs < 1) ccf.num_inputs = 1;
+        }
+    }
+#endif
 
     struct ShaderProgram *prg = &shader_program_pool[shader_program_pool_size++];
     prg->shader_id = shader_id;
@@ -1003,6 +1015,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     const bool zge = z_test && z_decal;
     draw_update_env(a_test, z_test + zge + 1, cur_shader->use_fog);
+
 
     if (cur_shader->used_textures[0]) {
         draw_set_clamp(cur_tex[0]->clamp_s, cur_tex[0]->clamp_t);

@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include "os_shim_layout.h"
 
+/* PR/os_cont.h CONT_TYPE_NORMAL (the shim TU does not include <ultra64.h>) */
+#define CONT_TYPE_NORMAL 0x0005
+
 /* ---- osCont (os_cont.h) ----
  * OSContStatus { u8 status; u8 type; u8 errno; } — we cannot include the
  * header, so zero-fill 3 bytes per controller (type/status 0 = "not
@@ -15,9 +18,23 @@
  * Real padman data lands in Phase 3. */
 
 int osContInit(void *mq, unsigned char *pattern, void *status_arr) {
+    /* [port] PS2: report ONE standard N64 pad in channel 0.
+     * Reporting "no pads" makes BK spawn its no-controller overlay, which is
+     * drawn with text/sprites we cannot render yet — the game then sits on an
+     * invisible overlay forever (this was the black screen). Input values stay
+     * zero (sticks centred, no buttons) until padman lands; the game only needs
+     * a pad to exist to run the intro/file-select path.
+     *
+     * OSContStatus is { u16 type; u8 status; u8 errno; } = 4 bytes per pad. */
+    unsigned char *st = (unsigned char *) status_arr;
     (void) mq;
-    if (status_arr) memset(status_arr, 0, 4 * 3); /* 4 controllers, 3 bytes each */
-    if (pattern) *pattern = 0;
+    if (st) {
+        memset(st, 0, 4 * 4);
+        st[0] = CONT_TYPE_NORMAL & 0xFF;  /* type lo */
+        st[1] = CONT_TYPE_NORMAL >> 8;    /* type hi */
+        /* status 0, errno 0 => pad present, no error */
+    }
+    if (pattern) *pattern = 0x01;         /* bit 0: channel 1 has a controller */
     return 0;
 }
 

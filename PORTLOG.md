@@ -63,3 +63,25 @@
   the texture is not ready.
 - Native ROM gate: sha1 `1fe1632098865f639e22c11b9a81ee8f29c75d7a` (verified
   after all changes).
+
+### Flat-shading path (textures deferred) + controller presence
+- `ps2_gfx_flat_shading` (gfx_pc.c, mirrored in gfx_ps2_rapi.c): drops texture
+  state, forces one colour input per vertex, resolves `CC_TEXELn` to the vertex
+  colour and picks `DRAW_COL0[_FOG]`. Both sides must agree or the vertex layout
+  desynchronises — that is why the flag is consulted in both files.
+- Verified with a throw-away "draw every batch white" probe: the untextured
+  gouraud prim path **does** present (screen filled grey), so GS init, viewport
+  transform and prim emission are correct. The textured path does not present,
+  confirming the texture/TMEM phase is the blocker for textured draws.
+- `os_cont.c`: reported "no pads" so BK spawned its no-controller overlay, whose
+  text is invisible on PS2 (print subsystem bypassed) — the game then sat on an
+  invisible overlay. Report one standard N64 pad in channel 0 (still zero input
+  until padman lands). Also fixed the status-array size (OSContStatus is 4 bytes,
+  not 3).
+- Projection `G_MTX_MUL` is post-multiplied (N64 GU order) — the only matrix
+  change kept; it turns the model vertex's `w` from negative (behind the eye)
+  to positive. Modelview keeps gfx_pc's pre-multiply order: the N64 order was
+  tried and reverses triangle winding (back-face culling then rejects the
+  model), so the convention question is still open.
+- Still not visible: ~50 triangle calls/frame, ~1150 clipped, 2 pushed. Next
+  steps: settle matrix convention, then the texture/TMEM path.

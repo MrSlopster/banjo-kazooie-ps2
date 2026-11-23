@@ -211,6 +211,17 @@ static float buf_vbo[MAX_BUFFERED * (26 * 3)] __attribute__((__aligned__(16))); 
 static size_t buf_vbo_len;
 static size_t buf_vbo_num_tris;
 
+#ifdef TARGET_PS2
+/* [port] PS2 pixels milestone: TEXTURES ARE NOT CONVERTED YET. Texels load
+ * big-endian, so every textured draw samples garbage and the GS shows
+ * nothing. Until the texture/TMEM phase lands, render FLAT: drop texture
+ * state, force one colour input per vertex, and resolve TEXELn to the vertex
+ * colour. The rapi mirrors this in gfx_ps2_create_and_load_new_shader so both
+ * sides agree on the vertex layout. Set to 0 only together with the texture
+ * conversion. */
+int ps2_gfx_flat_shading = 1;
+#endif
+
 static struct GfxWindowManagerAPI *gfx_wapi;
 static struct GfxRenderingAPI *gfx_rapi;
 
@@ -813,6 +824,10 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], matrix, sizeof(matrix));
         } else {
+            /* [port] PS2: modelview keeps gfx_pc's pre-multiply order — the
+             * N64 post-multiply order was tried and reverses the winding
+             * (backface culling then rejects the model), so it is not settled
+             * yet. See the projection case, which is post-multiplied. */
             gfx_matrix_mul(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1]);
         }
         rsp.lights_changed = 1;
@@ -1058,9 +1073,17 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 
     struct ColorCombiner *comb = gfx_pick_combiner(&use_fog, &use_alpha);
     gfx_rapi->shader_get_info(rendering_state.shader_program, &num_inputs, used_textures);
+#ifdef TARGET_PS2
+    /* flat shading still needs one colour per vertex, even for combiners that
+     * are pure texture (num_inputs == 0) */
+    if (ps2_gfx_flat_shading && num_inputs < 1) num_inputs = 1;
+#endif
 
     const bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
-    const bool use_texture = gfx_update_textures(used_textures, linear_filter);
+    bool use_texture = gfx_update_textures(used_textures, linear_filter);
+#ifdef TARGET_PS2
+    if (ps2_gfx_flat_shading) use_texture = false;
+#endif
 
     uint32_t tex_width = (rdp.texture_tile.lrs - rdp.texture_tile.uls + 4) >> 2;
     uint32_t tex_height = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
@@ -1146,6 +1169,14 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                     case CC_ENV:
                         color = &rdp.env_color;
                         break;
+#ifdef TARGET_PS2
+                    /* [port] PS2 flat shading: texel sources resolve to the
+                     * vertex colour (lit or unlit) instead of black. */
+                    case CC_TEXEL0:
+                    case CC_TEXEL1:
+                        color = &v_arr[i]->color;
+                        break;
+#endif
                     case CC_LOD:
                     {
                         float distance_frac = (v1->w - 3000.0f) / 3000.0f;
@@ -1162,9 +1193,23 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                 }
 #ifndef GFX_PACK_COLORS
                 if (k == 0) {
-                    buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->r);
-                    buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->g);
-                    buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->b);
+#ifdef TARGET_PS2
+                    /* [port] PS2 flat-shading milestone: lighting inputs are
+                     * not converted yet, so lit geometry resolves to pure
+                     * black. Substitute a mid grey ONLY when the shade is
+                     * exactly black, so silhouettes are visible; real colours
+                     * pass through untouched. Remove with the lighting/colour
+                     * conversion. */
+                    if (ps2_gfx_flat_shading && color->r == 0 && color->g == 0 && color->b == 0) {
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(0x60);
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(0x60);
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(0x60);
+                    } else {
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->r);
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->g);
+                        buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(color->b);
+                    }
+#endif
                 } else {
                     if (use_fog && color == &v_arr[i]->color) {
                         // Shade alpha is 100% for fog
