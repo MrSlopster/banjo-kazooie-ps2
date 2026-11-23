@@ -297,3 +297,21 @@ first batches of the process). Latent — the game loads a modelview before draw
 — but reading uninitialised memory is a real defect; the stack's top is now
 identity on PS2. (Gated to TARGET_PS2 so the native/host builds keep their
 existing behaviour.)
+
+### Shader/colour investigation for the model (evidence chain)
+- Model batches all use shader id `0x01200288`, `usedtex=0`, `fn=0`
+  (`DRAW_COL0`). Decoding the id's 3-bit input fields (0..3 = vertex inputs,
+  5/6 = TEXEL0/TEXEL0A, 7 = TEXEL1) gives only `SHADER_INPUT_1/2` entries — no
+  texel input at all, so `gfx_cc_get_features` is right and this mesh genuinely
+  does not sample a texture (the combine mode is shade/PRIM based).
+- Lighting is OFF for these meshes (`geometry_mode & G_LIGHTING == 0`);
+  `v->cn` carries real colours (measured `cn=0,212,255,255`, `0,182,255,255`,
+  `0,85,255,255` — cyan family).
+- But the combiner's first input maps to `CC_PRIM`, and PRIM for these meshes is
+  `(0,0,0)`, so the emitted shade is black; the rapi's zero-RGB floor turns that
+  into the grey seen on screen.
+
+i.e. the pipeline is faithfully applying what the DL asks for. The visible
+"grey blob" is a black-on-black mesh plus the flat-shading floor, not a pipeline
+fault. Making the intro look right needs BK's real colour sources (PRIM/ENV per
+mesh) — a fidelity task, not plumbing.
