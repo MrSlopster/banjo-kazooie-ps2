@@ -280,3 +280,12 @@ Remaining texture work is therefore narrower than assumed: verify the textured
 meshes' appearance (PSM CT32 upload + palette/index formats) and the per-tile
 texture selection when two textures alternate. Audio sequences and the triage
 cleanup are still open.
+
+### CORRECTION: no texel swap is needed — gfx_pc already converts textures
+`gfx_pc` imports every texture format itself and reads the cart bytes with
+explicit big-endian loads (`col16 = (addr[2i] << 8) | addr[2i+1]`), then hands the
+rapi host-order data via `upload_texture()` / `upload_texture_ext(...)`. The
+upload-time byte swap added earlier would therefore have corrupted already
+converted texels. Removed (`ps2_gfx_tex_swap` deleted). This also means the CI4/
+CI8 palette path needs no work: `import_texture_ci*` expands the u16 palette with
+the same explicit BE loads.
