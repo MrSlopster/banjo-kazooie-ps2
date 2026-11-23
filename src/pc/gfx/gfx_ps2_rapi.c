@@ -287,6 +287,31 @@ static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height
     tex_cache_ptr += aligned_size;
 
     memcpy(last_tex->tex.Mem, buf, in_size);
+
+#ifdef TARGET_PS2
+    /* [port] PS2 texture phase: cart texels are big-endian. The GS's CT16 /
+     * CT32 component layouts match the N64 RGBA5551 / RGBA8888 layouts, so a
+     * pure byte-order reversal per texel is enough. Index formats (CI4/CI8)
+     * carry byte indices and are left alone; their palettes are handled where
+     * they are expanded. */
+    {
+        extern int ps2_gfx_tex_swap;
+        if (ps2_gfx_tex_swap) {
+            uint8_t *p = (uint8_t *) last_tex->tex.Mem;
+            if (last_tex->tex.PSM == GS_PSM_CT16) {
+                for (uint32_t i = 0; i + 1 < in_size; i += 2) {
+                    uint8_t a = p[i]; p[i] = p[i + 1]; p[i + 1] = a;
+                }
+            } else if (last_tex->tex.PSM == GS_PSM_CT32) {
+                for (uint32_t i = 0; i + 3 < in_size; i += 4) {
+                    uint8_t a = p[i], b = p[i + 1];
+                    p[i] = p[i + 3]; p[i + 1] = p[i + 2];
+                    p[i + 2] = b;    p[i + 3] = a;
+                }
+            }
+        }
+    }
+#endif
 }
 
 static void gfx_ps2_upload_texture(const uint8_t *rgba32_buf, int width, int height) {

@@ -219,3 +219,22 @@ state stays 3/NORMAL, so the game loop and the renderer are both live.
 Consequence: the "pixels" milestone is met in substance — animated geometry is
 drawn through the full pipeline. Open questions are quality ones: framing
 (magnification) and textures (which would make the shapes recognisable).
+
+### Texture phase started: texel byte-order swap + measured textured path
+`gfx_ps2_upload_texture_ext` now reverses texel byte order after the copy
+(`ps2_gfx_tex_swap`, separate from `ps2_gfx_flat_shading`):
+- CT16 (RGBA5551): swap each 16-bit halfword — the GS CT16 component layout
+  matches N64 RGBA5551, so byte order is the only difference;
+- CT32 (RGBA8888): swap each 32-bit word;
+- CI4/CI8 indices are bytes and are left alone (palette expansion is where the
+  u16 palette needs the same treatment).
+
+Measured with `ps2_gfx_flat_shading = 0` (textures on): the frame now contains a
+small cyan textured element (a 2D/HUD sprite) instead of nothing — the textured
+draw path is alive. The large model silhouette disappears, because with textures
+on the model goes through the textured combiners again and hits the unconverted
+alpha/lighting inputs.
+
+So the ordering is confirmed: finish the colour/alpha path for *textured*
+combiners before turning flat shading off globally. Flat stays ON (known-good
+visible state); the swap is in place and independent.
