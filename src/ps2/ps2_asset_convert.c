@@ -106,9 +106,10 @@ static void ps2_convert_sprite_fields(u8 *base) {
          * frame + sizeof(BKSpriteFrame) = frame+20. CI8 frames carry a
          * 256-entry RGBA16 palette (0x200) at ALIGN8(frame+20) first — GPU
          * data, left BE (deferred). */
-        for (int k = 8; k < 10; k++) {
-            fp[k] = ps2_swap16(fp[k]); /* unk10, unk12 */
-        }
+        /* NOTE: unk10/unk12 (fp[8],fp[9]) were already swapped by the
+         * k=0..9 header loop above — do NOT swap them a second time (a
+         * double swap leaves them big-endian; byte-diff caught exactly
+         * base+0x28..0x2b). */
         u8 *chunk = frame + 20;
         if (has_palette) {
             while ((u32) chunk % 8) chunk++;
@@ -130,12 +131,40 @@ static void ps2_convert_sprite_fields(u8 *base) {
     }
 }
 
+/* [port] N-3.3 follow-up: convert-on-render — every BKSprite consumer
+ * funnels through spriteRender_drawWithSegment; sprites arriving via any
+ * load path (asset cache, print's font textures, level sprites) convert
+ * here on first sight. Pointer-keyed registry: asset-cache sprites are
+ * long-lived and the defrag is disabled, so pointers are stable. */
+#define PS2_CONV_PTRS 1024
+static void *ps2_converted_ptrs[PS2_CONV_PTRS];
+static s32 ps2_converted_ptr_count = 0;
+static u8 ps2_conv_ptr_full_warned = 0;
+
+void ps2_sprite_convert_ptr(void *buf) {
+    if (buf == NULL) return;
+    for (int i = 0; i < ps2_converted_ptr_count; i++) {
+        if (ps2_converted_ptrs[i] == buf) return;
+    }
+    ps2_convert_sprite_fields((u8 *) buf);
+    if (ps2_converted_ptr_count < PS2_CONV_PTRS) {
+        ps2_converted_ptrs[ps2_converted_ptr_count++] = buf;
+    } else if (!ps2_conv_ptr_full_warned) {
+        /* fail-visible: an unregistered pointer would be converted again on
+         * every frame, flipping its fields back to BE. Never silent. */
+        ps2_conv_ptr_full_warned = 1;
+        osSyncPrintf("[conv] FATAL: pointer registry full (%d)\n", PS2_CONV_PTRS);
+    }
+}
+
 /* convert-if-needed, keyed by the cache asset id (first load only — cache
  * hits return the same pointer, and a repeat conversion would flip the
- * already-converted data back) */
+ * already-converted data back). Routes through convert_ptr so the pointer
+ * registry also learns this buffer: a later render of the same sprite must
+ * not convert it a second time. */
 void ps2_sprite_convert_id(s32 asset_id, void *buf) {
     if (buf == NULL || ps2_id_converted(asset_id)) return;
-    ps2_convert_sprite_fields((u8 *) buf);
+    ps2_sprite_convert_ptr(buf);
 
     ps2_mark_converted(asset_id);
     if (ps2_converted_count <= 4) { /* [triage] N-3.3: post-conversion dump */

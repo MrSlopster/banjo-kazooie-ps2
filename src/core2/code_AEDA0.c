@@ -213,6 +213,13 @@ void spriteRender_draw(Gfx **gfx, Vtx **vtx, BKSprite *sp, u32 frame){
 }
 
 void spriteRender_drawWithSegment(Gfx **gfx, Vtx **vtx, BKSprite *sprite, u32 frame, u32 segment) {
+#ifdef TARGET_PS2
+    {   /* [port] PS2: BKSprite structure fields are big-endian from the cart;
+         * convert once on first render (pointer registry inside). */
+        extern void ps2_sprite_convert_ptr(void *buf);
+        ps2_sprite_convert_ptr(sprite);
+    }
+#endif
     s32 ix;
     s32 pixel_size_nibbles; //sp1C0
     s32 sp1BC;
