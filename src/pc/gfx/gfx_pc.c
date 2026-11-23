@@ -219,7 +219,7 @@ static size_t buf_vbo_num_tris;
  * colour. The rapi mirrors this in gfx_ps2_create_and_load_new_shader so both
  * sides agree on the vertex layout. Set to 0 only together with the texture
  * conversion. */
-int ps2_gfx_flat_shading = 1;
+int ps2_gfx_flat_shading = 0;
 #endif
 
 static struct GfxWindowManagerAPI *gfx_wapi;

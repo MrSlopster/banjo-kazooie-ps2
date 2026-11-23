@@ -338,3 +338,29 @@ Cumulative rejects over a run: L=549 R=1131 B=435 T=1014 FAR=830 NEAR=885 of
 1024. Spread across all six planes with no near-plane dominance, so the ~70%
 rejection rate is the large cutscene geometry extending past the frustum, not a
 transform defect. The perspective/vertex path is behaving correctly.
+
+### Reference-emulation harness (ground truth for "actual game visuals")
+An N64 core is available locally, so the ROM can be run as the reference:
+
+    retroarch -L /usr/lib/libretro/mupen64plus_next_libretro.so build/us.v10/banjo.us.v10.z64
+    grim -g "<retroarch window rect>" ref.png          # capture
+
+First reference frame: **the Rareware logo** — gold rounded badge with the R and
+"RAREWARE", on a bright blue-white gradient background with sparkles.
+
+PS2 vs reference at the same point in the intro:
+
+| element | reference | PS2 |
+|---|---|---|
+| background | bright blue-white gradient, full screen | **black** (quad missing/dark) |
+| badge | ~40% of frame height, centred | two cyan bars spanning full height (≈10x too large, centre clipped) |
+| badge colour | gold with texture | cyan flat |
+| sparkles | many | none |
+
+Transform measurements at that moment (triage, removed):
+- `nvtx=25 pos=0,0,0 scale=1.000 ob0=-65,-91,-154` — identity modelview, vertex at z=-154
+- `nvtx=16 pos=0,0,-300 scale=0.214 -> 1.346` (animated) — the scaling element
+- `nvtx=12 pos=16000,14660,16311` — distant object (sky/sparkles)
+
+So the pipeline works, but three visual defects are now precisely characterised:
+background quad not drawn/dark, badge scale ~10x too large, colours/textures wrong.
