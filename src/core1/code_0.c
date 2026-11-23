@@ -1,4 +1,5 @@
 #include <ultra64.h>
+#include <core2/gsworld.h>
 #include <PRinternal/macros.h>
 #include <PRinternal/viint.h>
 #include "core1/core1.h"
@@ -285,8 +286,9 @@ void mainLoop(void) {
             {   /* [triage] is mainLoop ticking, and what does game_update see? */
                 static unsigned int n;
                 if ((n++ & 0x3F) == 0) {
-                    osSyncPrintf("[main] tick=%u state=%d timer=%d mode=%d\n",
-                                 n, D_8027A130, gGlobalTimer, (int) getGameMode());
+                    osSyncPrintf("[main] tick=%u state=%d timer=%d mode=%d map=%d\n",
+                                 n, D_8027A130, gGlobalTimer, (int) getGameMode(),
+                                 (int) gsworld_getMap());
                 }
             }
 #endif
