@@ -1,0 +1,65 @@
+
+## 2026-11-23 — frame loop unblocked, renderer wired, model bins converted
+
+### Frame-loop blockers (in order found)
+1. **`ChangeThreadPriority(current, lower)` wedges the EE ready queue.** Main
+   lowers itself to n64 pri 20 every frame (`viMgr_func_8024BFD8` tail); after
+   the call the thread sits THS_READY and is never scheduled (observed with both
+   `ChangeThreadPriority` and `iChangeThreadPriority`; five threads parked READY
+   forever). Stopgap in `osSetThreadPri`: honour raises, ignore lowers on the
+   current thread (main blocks on the frame handshake every frame, so lower
+   priorities still run). Revisit with a kernel-safe requeue.
+2. **Defrag resume/pause handshake deadlocks** once the defrag thread's priority
+   is changed (same wedge). `game_defrag()` was already disabled on PS2, so the
+   handshake carries no information: `defragthread_resume/pause/setPriority`
+   are no-ops on PS2.
+3. With both fixed, `game_init` completes and the loop runs **30 fps**
+   (`FPS: 30 VPS: 60`), gfx tasks are submitted
+   (`addF3DEXTaskData #1 words=168`) and dispatched.
+
+### Byte order
+- `src/core2/file.c`: the `File` stream is the single read path for map/level
+  bins; `file_getWord/getShort/getFloat` now swap on read (mode-2 only, never
+  in place). Only `FILE_MODE_2_FROM_ASSET` has callers in this game.
+- `osVirtualToPhysical` masked K0/KSEG1/uncached aliases to physical (was
+  identity, so K0 pointers reached display lists).
+- `OS_K0_TO_PHYSICAL` / `PHYS_TO_K0` & friends are identity under TARGET_PS2
+  (R4300.h, os_convert.h): on the EE pointers are already physical;
+  `OS_K0_TO_PHYSICAL(ptr)` was producing `0x80xxxxxx` in every `gSPMatrix` /
+  `gSPSegment`, which the segment resolver then rejected.
+- **`sinf`/`cosf` were broken**: libultra's implementations build their double
+  constants as `{u32 hi, u32 lo}` union initialisers, i.e. big-endian bit
+  patterns. On the LE EE they become denormals and the functions return
+  garbage (`cosf` -> FLT_MAX, `sinf` -> -inf). That collapsed the projection
+  matrix to zero (`mf[0][0] = mf[1][1] = 0`) and clipped every triangle. The
+  PS2 build now excludes `gu/sinf.c cosf.c sins.c coss.c` and uses newlib libm.
+- Model bins: `ps2_model_convert()` (ps2_asset_convert.c) converts header,
+  geo command stream (all 17 command types), gfx list, vertex list, texture
+  list, unk14 list, collision, mesh, camera-area and animation lists in place at
+  first load. Texel bytes and the animation vertex/texture lists are still BE
+  (deferred; no CPU reader yet).
+
+### Renderer
+- Task 7: 16-entry segment table + `G_MW_SEGMENT`; `seg_addr` = plain below
+  16 MiB else `seg = (addr>>24)&0xF`, `base + (addr&0xFFFFFF)`, range-checked
+  against 32 MiB, NULL + rate-limited print on failure.
+- Task 5: `walk_gfx_dl` uses `w0 >> 24`, 8-byte steps, `data_size` in bytes.
+- `gfx_run_dl`: added `G_RDPPIPESYNC/G_RDPTILESYNC/G_RDPLOADSYNC/G_RDPFULLSYNC`
+  (no-ops) and `G_SETBLENDCOLOR` (BK-only), plus a rate-limited `default:` so an
+  unmapped opcode is never silent.
+- Task 10: `osSpTaskStartGo` runs `gfx_start_frame(); gfx_run(DL); gfx_end_frame()`.
+- Projection MUL now post-multiplies (`P = P*M`, N64 GU order); modelview MUL
+  keeps gfx_pc's pre-multiply order (flipping it reverses winding and backface
+  culling).
+
+### Status
+- **Pixels path proven**: an unconditional `gsKit_prim_sprite` drawn just before
+  `gsKit_queue_exec` renders on screen (magenta patch), so GS init, queue exec
+  and flip are all correct.
+- Game content is still black: 18 tris/frame are pushed (`tris=18 draws=2`) but
+  nothing reaches the screen, even with vertex colors forced to magenta. The
+  remaining suspect is the texture/TMEM path (texel bytes are still BE and the
+  rapi draws every batch as a textured prim). Next: flat-shaded fallback when
+  the texture is not ready.
+- Native ROM gate: sha1 `1fe1632098865f639e22c11b9a81ee8f29c75d7a` (verified
+  after all changes).

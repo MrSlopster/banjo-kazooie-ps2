@@ -393,11 +393,29 @@ void *assetcache_get(enum asset_e assetId) {
 #endif
 #endif
 
+#ifdef TARGET_PS2
+        osSyncPrintf("[ld] pre-realloc id=%d size=%u ptr=%p\n", assetId, assetCacheCurrentSize, (void *) uncompressed_file);
+#endif
         bk_realloc(uncompressed_file, assetCacheCurrentSize);
+#ifdef TARGET_PS2
+        osSyncPrintf("[ld] post-realloc id=%d\n", assetId);
+#endif
         osWritebackDCache(uncompressed_file, assetCacheCurrentSize);
+#ifdef TARGET_PS2
+        {   /* [port] PS2 pixels plan Task 9: model bins are big-endian on the
+             * cart; the LE EE reads their offsets/counts/vertices directly, so
+             * convert ONCE here — this runs only when a fresh decompress fills
+             * a NEW cache slot (a cache hit returns early above). */
+            extern int ps2_model_convert(void *buf, u32 size);
+            ps2_model_convert(uncompressed_file, (u32) assetCacheCurrentSize);
+        }
+#endif
         if (sp33 == 2) {
             bk_free(compressed_file);
         }
+#ifdef TARGET_PS2
+        osSyncPrintf("[ld] post-free id=%d\n", assetId);
+#endif
     }
     assetCacheCurrentIndex = assetCacheLength;
     assetCacheDependencyCount[assetCacheLength] = 1;

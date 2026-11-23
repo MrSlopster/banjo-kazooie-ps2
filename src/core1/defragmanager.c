@@ -22,6 +22,25 @@ void defragthread_free(void) {
     osDestroyThread(&sDefragThread);
 }
 
+#ifdef TARGET_PS2
+/* [port] PS2 STOPGAP: the defrag thread performs no work here (game_defrag()
+ * is disabled below — see the comment in defragthread_entry), so the
+ * resume/pause handshake carries no information. It also cannot be honoured:
+ * a priority change on another thread leaves it READY but never scheduled
+ * (see osSetThreadPri), so the defrag thread would never drain the pause
+ * message and viMgr_func_8024BFD8 deadlocks on the second frame. Drop the
+ * handshake instead of deadlocking; re-enable together with game_defrag()
+ * and a heap lock. */
+void defragthread_resume(void) {
+}
+
+void defragthread_pause(void) {
+}
+
+void defragthread_setPriority(OSPri pri) {
+    (void) pri;
+}
+#else
 void defragthread_resume(void) {
     if (func_8023E000() == 3) {
         osSendMesg(&sDefragThreadResumeSyncQueue, NULL, OS_MESG_BLOCK);
@@ -39,6 +58,7 @@ void defragthread_setPriority(OSPri pri) {
         osSetThreadPri(&sDefragThread, pri);
     }
 }
+#endif
 
 void defragthread_entry(void *arg) {
     s32 defrag_flag;

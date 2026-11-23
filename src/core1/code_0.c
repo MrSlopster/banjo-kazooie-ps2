@@ -103,6 +103,9 @@ void func_8023DA9C(s32 next_state) {
     }
 
     func_8023DA74();
+#ifdef TARGET_PS2
+    { static unsigned int s_A; if ((s_A++ & 0x1F) == 0) osSyncPrintf("[ml] A=%u\n", s_A); }
+#endif
     D_8027A130 = next_state;
     
     if (D_8027A130 == 3) {
@@ -206,6 +209,12 @@ void mainLoop(void) {
     u16 tmp;
     u16 rgba;
     s32 offset;
+#ifdef TARGET_PS2
+    {   /* [triage] mainLoop entry/step trace */
+        static unsigned int ml;
+        if ((ml++ & 0x1F) == 0) osSyncPrintf("[ml] enter=%u\n", ml);
+    }
+#endif
 
     if ((globalTimer_getTime() & 0x7F) == 0x11) {
         sns_write_payload_over_heap();
@@ -222,8 +231,14 @@ void mainLoop(void) {
     }
 
     sDisableInput = FALSE;
+#ifdef TARGET_PS2
+    { static unsigned int s_B; if ((s_B++ & 0x1F) == 0) osSyncPrintf("[ml] B=%u\n", s_B); }
+#endif
 
     baMotor_80250C08();
+#ifdef TARGET_PS2
+    { static unsigned int s_C; if ((s_C++ & 0x1F) == 0) osSyncPrintf("[ml] C=%u\n", s_C); }
+#endif
 
 #if ANTI_TAMPER
     if (!mapSpecificFlags_validateCRC1()) {
@@ -242,12 +257,39 @@ void mainLoop(void) {
 
         case 3:
             func_80255524();
+#ifdef TARGET_PS2
+            { static unsigned int c1; if ((c1++ & 0x1F) == 0) osSyncPrintf("[c3] heapfree=%u\n", c1); }
+#endif
             func_80255ACC();
+#ifdef TARGET_PS2
+            { static unsigned int c2; if ((c2++ & 0x1F) == 0) osSyncPrintf("[c3] 55ACC=%u\n", c2); }
+#endif
             spawnQueue_func_802C3A18();
+#ifdef TARGET_PS2
+            { static unsigned int c3; if ((c3++ & 0x1F) == 0) osSyncPrintf("[c3] spawnq=%u\n", c3); }
+#endif
             if (game_update()) {
+#ifdef TARGET_PS2
+                { static unsigned int c4; if ((c4++ & 0x1F) == 0) osSyncPrintf("[c3] update=%u\n", c4); }
+#endif
                 game_draw(FALSE);
+#ifdef TARGET_PS2
+                { static unsigned int c5; if ((c5++ & 0x1F) == 0) osSyncPrintf("[c3] draw=%u\n", c5); }
+#endif
             }
             spawnQueue_flush();
+#ifdef TARGET_PS2
+            { static unsigned int c6; if ((c6++ & 0x1F) == 0) osSyncPrintf("[c3] flush=%u\n", c6); }
+#endif
+#ifdef TARGET_PS2
+            {   /* [triage] is mainLoop ticking, and what does game_update see? */
+                static unsigned int n;
+                if ((n++ & 0x3F) == 0) {
+                    osSyncPrintf("[main] tick=%u state=%d timer=%d mode=%d\n",
+                                 n, D_8027A130, gGlobalTimer, (int) getGameMode());
+                }
+            }
+#endif
             break;
     }
 

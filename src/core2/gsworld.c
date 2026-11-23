@@ -196,10 +196,25 @@ void gsworld_set(enum map_e map, s32 exit, bool reload) {
     sGsWorldData.map = map;
     sGsWorldData.exit = exit;
     leveloverlay_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d leveloverlay_init();\n", 1);
+#endif
     gsworld_setEnableUpdate(TRUE);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d gsworld_setEnableUpdate(\n", 2);
+#endif
     gsworld_setEnableDraw(TRUE);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d gsworld_setEnableDraw(TR\n", 3);
+#endif
     func_802D2CB8();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802D2CB8();\n", 4);
+#endif
     core1_7090_alloc();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d core1_7090_alloc();\n", 5);
+#endif
     if (gsworld_getMap() == MAP_8E_GL_FURNACE_FUN) {
         func_8038E7C4();
     }
@@ -207,64 +222,223 @@ void gsworld_set(enum map_e map, s32 exit, bool reload) {
         musicTrack_load(core2_9B650_getMusicTrackFromMap(sGsWorldData.map));
     }
     func_80320B84();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80320B84();\n", 6);
+#endif
     AnimTextureListCache_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d AnimTextureListCache_ini\n", 7);
+#endif
     func_8034C97C();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8034C97C();\n", 8);
+#endif
     mapModel_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d mapModel_init();\n", 9);
+#endif
     func_8031B718();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8031B718();\n", 10);
+#endif
     playerModel_set();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d playerModel_set();\n", 11);
+#endif
     if (!func_802E4A08()) {
         itemPrint_init();
     }
     dialogBin_initialize();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d dialogBin_initialize();\n", 12);
+#endif
     spawnQueue_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d spawnQueue_init();\n", 13);
+#endif
     func_803329AC();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_803329AC();\n", 14);
+#endif
     lensflare_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d lensflare_init();\n", 15);
+#endif
     func_80323190();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80323190();\n", 16);
+#endif
     func_80332894();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80332894();\n", 17);
+#endif
     func_803305AC();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_803305AC();\n", 18);
+#endif
     func_8031F9E8();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8031F9E8();\n", 19);
+#endif
     func_80323230();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80323230();\n", 20);
+#endif
     commonParticleType_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d commonParticleType_init(\n", 21);
+#endif
     animcommoncache_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d animcommoncache_init();\n", 22);
+#endif
     animsprite_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d animsprite_init();\n", 23);
+#endif
     func_80344C50();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80344C50();\n", 24);
+#endif
     func_8033F9C0();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8033F9C0();\n", 25);
+#endif
     ncCameraNodeList_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d ncCameraNodeList_init();\n", 26);
+#endif
     nccamera_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d nccamera_init();\n", 27);
+#endif
     partEmitMgr_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d partEmitMgr_init();\n", 28);
+#endif
     pem_setAllInactive();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d pem_setAllInactive();\n", 29);
+#endif
     pem_initDependencies();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d pem_initDependencies();\n", 30);
+#endif
     func_802F7D30();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802F7D30();\n", 31);
+#endif
     propModelList_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d propModelList_init();\n", 32);
+#endif
     lighting_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d lighting_init();\n", 33);
+#endif
     sky_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d sky_reset();\n", 34);
+#endif
     func_803343D0();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_803343D0();\n", 35);
+#endif
     cubeList_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d cubeList_init();\n", 36);
+#endif
     func_802FA69C();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802FA69C();\n", 37);
+#endif
     commonParticle_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d commonParticle_init();\n", 38);
+#endif
     if (!reload) {
         gsworld_load(map);
     }
     func_80305990(0);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80305990(0);\n", 39);
+#endif
     func_8030C740();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8030C740();\n", 40);
+#endif
     gcdialog_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d gcdialog_init();\n", 41);
+#endif
     mapSpecificFlags_clearAll();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d mapSpecificFlags_clearAl\n", 42);
+#endif
     func_803411B0();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_803411B0();\n", 43);
+#endif
     spawnQueue_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d spawnQueue_reset();\n", 44);
+#endif
     leveloverlay_initCallback_NotFP();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d leveloverlay_initCallbac\n", 45);
+#endif
     player_spawnAtMapExit();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d player_spawnAtMapExit();\n", 46);
+#endif
     leveloverlay_initCallback_OnlyFP();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d leveloverlay_initCallbac\n", 47);
+#endif
     func_80323120();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80323120();\n", 48);
+#endif
     func_803223AC();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_803223AC();\n", 49);
+#endif
     bundle_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d bundle_reset();\n", 50);
+#endif
     func_8034F774();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_8034F774();\n", 51);
+#endif
     func_80350174();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80350174();\n", 52);
+#endif
     gcparade_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d gcparade_init();\n", 53);
+#endif
     func_80351998();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80351998();\n", 54);
+#endif
     func_802BC2CC(sGsWorldData.exit);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802BC2CC(sGsWorldDa\n", 55);
+#endif
     func_802D63D4();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802D63D4();\n", 56);
+#endif
     func_80255A04();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_80255A04();\n", 57);
+#endif
     func_802D6948();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gs] %d func_802D6948();\n", 58);
+#endif
     if (!func_802E4A08()) {
         print_resetBoldFontTexture();
     }
@@ -412,6 +586,13 @@ void gsworld_load(enum map_e map_id) {
     f = file_openMap(map_id);
 
     while (!file_isNextByteExpected(f, GS_WORLD_START_INDICATOR_0_END)) {
+#ifdef TARGET_PS2
+        {   /* [triage] level parser progress */
+            static int n;
+            if (n++ < 24) osSyncPrintf("[gl] it=%d cur=%p end=%p next=%02x\n", n,
+                                       f->current_ptr, f->end_ptr, (int) *(u8 *) f->current_ptr);
+        }
+#endif
         if (file_isNextByteExpected(f, GS_WORLD_START_INDICATOR_2_UNUSED)) {
             /* NO OP */
         } else if (file_isNextByteExpected(f, GS_WORLD_START_INDICATOR_1_CUBES)) {

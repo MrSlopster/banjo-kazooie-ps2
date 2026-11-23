@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,7 +185,7 @@ static struct RDP {
     uint32_t other_mode_l, other_mode_h;
     uint32_t combine_mode;
     
-    union RGBA env_color, prim_color, fog_color, fill_color;
+    union RGBA env_color, prim_color, fog_color, fill_color, blend_color;
     struct XYWidthHeight viewport, scissor;
     bool viewport_or_scissor_changed;
     void *z_buf_address;
@@ -232,9 +233,31 @@ static unsigned long get_time(void) {
     return 0;
 }
 
+static unsigned int g_dbg_tris_total, g_dbg_draws_total;
+unsigned int ps2_gfx_take_tris(unsigned int *draws) { unsigned int v = g_dbg_tris_total; g_dbg_tris_total = 0; if (draws) { *draws = g_dbg_draws_total; g_dbg_draws_total = 0; } return v; }
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
         int num = buf_vbo_num_tris;
+#ifdef TARGET_PS2
+        {   /* [triage] screen-space bbox of the queued triangle batch */
+            static unsigned int fcnt;
+            if (fcnt++ < 10) {
+                float x0 = buf_vbo[0], y0 = buf_vbo[1];
+                float x1 = buf_vbo[26], y1 = buf_vbo[27];
+                float x2 = buf_vbo[52], y2 = buf_vbo[53];
+                printf("[flush] tris=%d v=%.2f,%.2f %.2f,%.2f %.2f,%.2f | vp=%.1f,%.1f %.1fx%.1f sc=%.1f,%.1f %.1fx%.1f dim=%ux%u\n",
+                       num, (double) x0, (double) y0, (double) x1, (double) y1, (double) x2, (double) y2,
+                       (double) rdp.viewport.x, (double) rdp.viewport.y,
+                       (double) rdp.viewport.width, (double) rdp.viewport.height,
+                       (double) rdp.scissor.x, (double) rdp.scissor.y,
+                       (double) rdp.scissor.width, (double) rdp.scissor.height,
+                       (unsigned) gfx_current_dimensions.width, (unsigned) gfx_current_dimensions.height);
+            }
+        }
+#endif
+        g_dbg_tris_total += (unsigned int) num;
+        g_dbg_draws_total += 1;
         unsigned long t0 = get_time();
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
@@ -759,10 +782,28 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
 #endif
     
     if (parameters & G_MTX_PROJECTION) {
+#ifdef TARGET_PS2
+        {   /* [triage] projection sanity: 4 diagonal terms + translation */
+            static int shown;
+            if (shown < 3) {
+                shown++;
+                printf("[mtx] addr=%p i0=%08x i1=%08x f0=%08x f1=%08x proj %f %f %f %f | %f %f %f %f | %f %f %f %f | %f %f %f %f\n",
+                       (void *) addr,
+                       (unsigned) ((u16 *) addr)[0] << 16 | ((u16 *) addr)[1],
+                       (unsigned) ((u16 *) addr)[2] << 16 | ((u16 *) addr)[3],
+                       (unsigned) ((u16 *) addr)[16] << 16 | ((u16 *) addr)[17],
+                       (unsigned) ((u16 *) addr)[18] << 16 | ((u16 *) addr)[19],
+                       matrix[0][0], matrix[0][1], matrix[0][2], matrix[0][3],
+                       matrix[1][0], matrix[1][1], matrix[1][2], matrix[1][3],
+                       matrix[2][0], matrix[2][1], matrix[2][2], matrix[2][3],
+                       matrix[3][0], matrix[3][1], matrix[3][2], matrix[3][3]);
+            }
+        }
+#endif
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.P_matrix, matrix, sizeof(matrix));
         } else {
-            gfx_matrix_mul(rsp.P_matrix, matrix, rsp.P_matrix);
+            gfx_matrix_mul(rsp.P_matrix, rsp.P_matrix, matrix); /* [triage] N64 GU order: P = P*M */
         }
     } else { // G_MTX_MODELVIEW
         if ((parameters & G_MTX_PUSH) && rsp.modelview_matrix_stack_size < 11) {
@@ -806,6 +847,20 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         float w = v->ob[0] * rsp.MP_matrix[0][3] + v->ob[1] * rsp.MP_matrix[1][3] + v->ob[2] * rsp.MP_matrix[2][3] + rsp.MP_matrix[3][3];
         
         x = gfx_adjust_x_for_aspect_ratio(x);
+#ifdef TARGET_PS2
+        {   /* [triage] first vertex of each frame: object coords vs clip */
+            static unsigned int vcnt;
+            static float lastw;
+            if (dest_index == 0 && i == 0 && (vcnt++ & 0x1F) == 0) {
+                printf("[vtx] ob=%d,%d,%d -> x=%.2f y=%.2f z=%.2f w=%.3f tex=%d,%d col=%d,%d,%d,%d\n",
+                       (int) v->ob[0], (int) v->ob[1], (int) v->ob[2],
+                       (double) x, (double) y, (double) z, (double) w,
+                       (int) v->tc[0], (int) v->tc[1],
+                       (int) d->color.r, (int) d->color.g, (int) d->color.b, (int) d->color.a);
+            }
+            lastw = w;
+        }
+#endif
         
         short U = v->tc[0] * rsp.texture_scaling_factor.s >> 16;
         short V = v->tc[1] * rsp.texture_scaling_factor.t >> 16;
@@ -1246,6 +1301,9 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
 }
 #endif // GFX_MANUAL_CLIPPING
 
+#ifdef TARGET_PS2
+unsigned int g_dbg_tri_calls, g_dbg_tri_clip, g_dbg_tri_cull;
+#endif
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
     struct LoadedVertex *v1 = &rsp.loaded_vertices[vtx1_idx];
     struct LoadedVertex *v2 = &rsp.loaded_vertices[vtx2_idx];
@@ -1254,7 +1312,13 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
     //if (rand()%2) return;
 
     const uint8_t clip_and = v1->clip_rej & v2->clip_rej & v3->clip_rej;
+#ifdef TARGET_PS2
+    g_dbg_tri_calls++;
+#endif
     if (clip_and) {
+#ifdef TARGET_PS2
+        g_dbg_tri_clip++;
+#endif
         // The whole triangle lies outside the visible area
         return;
     }
@@ -1274,10 +1338,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
             case G_CULL_FRONT:
-                if (cross <= 0) return;
+                if (cross <= 0) {
+#ifdef TARGET_PS2
+                    g_dbg_tri_cull++;
+#endif
+                    return;
+                }
                 break;
             case G_CULL_BACK:
-                if (cross >= 0) return;
+                if (cross >= 0) {
+#ifdef TARGET_PS2
+                    g_dbg_tri_cull++;
+#endif
+                    return;
+                }
                 break;
             case G_CULL_BOTH:
                 // Why is this even an option?
@@ -1351,6 +1425,56 @@ static void gfx_sp_movemem(uint8_t index, uint8_t offset, const void* data) {
     }
 }
 
+#ifdef TARGET_PS2
+/* [port] PS2: BK display lists keep N64-style segment references. The ucode
+ * address rule is: < 16 MiB is a plain pointer; otherwise seg = top nibble,
+ * address = segment_base + (addr & 0xFFFFFF). Segment bases are raw PS2
+ * pointers (osVirtualToPhysical is identity), set by gSPSegment ->
+ * gMoveWd(G_MW_SEGMENT, seg*4, base).
+ *
+ * Fail visible, never fault: an unset segment or an address outside EE RAM
+ * resolves to NULL and prints (rate limited), so a bad DL cannot take the
+ * game down with an unmapped read. */
+#define PS2_SEG_COUNT 16
+static uintptr_t g_seg_base[PS2_SEG_COUNT]; /* 0 = unset */
+
+static void gfx_seg_bad(const char *why, uintptr_t w1, uint32_t seg, uintptr_t addr) {
+    static int printed;
+    if (printed < 16) {
+        printed++;
+        printf("[seg] %s w1=%08x seg=%u base=%08x -> %08x\n",
+               why, (unsigned) w1, (unsigned) seg, (unsigned) g_seg_base[seg & 0xF], (unsigned) addr);
+        if (printed == 16) printf("[seg] further messages suppressed\n");
+    }
+}
+
+static inline void *seg_addr(uintptr_t w1) {
+    uint32_t seg, off;
+    uintptr_t base, addr;
+
+    if (w1 < 0x01000000) {
+        return (void *) w1;               /* plain pointer */
+    }
+    seg = (uint32_t) (w1 >> 24) & 0xF;
+    off = (uint32_t) (w1 & 0xFFFFFF);
+    base = g_seg_base[seg];
+    if (base == 0) {
+        gfx_seg_bad("unset segment", w1, seg, 0);
+        return NULL;
+    }
+    addr = base + off;
+    if (addr < base || addr >= 0x02000000) {   /* 32 MiB EE RAM */
+        gfx_seg_bad("out of range", w1, seg, addr);
+        return NULL;
+    }
+    return (void *) addr;
+}
+#else
+static inline void *seg_addr(uintptr_t w1) {
+    return (void *) w1;
+}
+#endif
+
 static void gfx_sp_moveword(uint8_t index, uint16_t offset, uint32_t data) {
     switch (index) {
         case G_MW_NUMLIGHT:
@@ -1367,6 +1491,16 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uint32_t data) {
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
             break;
+#ifdef TARGET_PS2
+        case G_MW_SEGMENT: {
+            /* [port] PS2: gSPSegment(pkt, seg, base) -> offset = seg * 4 */
+            uint8_t seg = (uint8_t) (offset / 4);
+            if (seg < PS2_SEG_COUNT) {
+                g_seg_base[seg] = (uintptr_t) data;
+            }
+            break;
+        }
+#endif
     }
 }
 
@@ -1538,6 +1672,16 @@ static void gfx_dp_set_prim_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.prim_color.g = g;
     rdp.prim_color.b = b;
     rdp.prim_color.a = a;
+}
+
+static void gfx_dp_set_blend_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    /* [port] PS2: BK's F3DEX emits G_SETBLENDCOLOR; SM64's ucode did not, so
+     * this renderer had no state for it. Record it so the command is mapped
+     * and visible in state, and flag that no backend consumes it yet. */
+    rdp.blend_color.r = r;
+    rdp.blend_color.g = g;
+    rdp.blend_color.b = b;
+    rdp.blend_color.a = a;
 }
 
 static void gfx_dp_set_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -1721,17 +1865,45 @@ static void gfx_sp_set_other_mode(uint32_t shift, uint32_t num_bits, uint64_t mo
     rdp.other_mode_h = (uint32_t)(om >> 32);
 }
 
-static inline void *seg_addr(uintptr_t w1) {
-    return (void *) w1;
-}
 
 #define C0(pos, width) ((cmd->words.w0 >> (pos)) & ((1U << width) - 1))
 #define C1(pos, width) ((cmd->words.w1 >> (pos)) & ((1U << width) - 1))
 
+#ifdef TARGET_PS2
+/* [triage] opcode histogram over the WHOLE DL tree (child DLs included),
+ * printed once per frame from gfx_run. */
+static unsigned int g_dbg_op[256];
+unsigned int ps2_gfx_op_count(unsigned int op) { return g_dbg_op[op & 0xFF]; }
+void ps2_gfx_op_reset(void) { memset(g_dbg_op, 0, sizeof g_dbg_op); }
+#endif
+
 static void gfx_run_dl(Gfx* cmd) {
     int dummy = 0;
+#ifdef TARGET_PS2
+    {   /* [triage] first 12 commands of the first DL, one printf (thread-safe) */
+        static int dumped;
+        if (!dumped) {
+            dumped = 1;
+            printf("[dldump] ptr=%p opcodes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                   (void *) cmd,
+                   (unsigned) (cmd[0].words.w0 >> 24), (unsigned) (cmd[1].words.w0 >> 24),
+                   (unsigned) (cmd[2].words.w0 >> 24), (unsigned) (cmd[3].words.w0 >> 24),
+                   (unsigned) (cmd[4].words.w0 >> 24), (unsigned) (cmd[5].words.w0 >> 24),
+                   (unsigned) (cmd[6].words.w0 >> 24), (unsigned) (cmd[7].words.w0 >> 24),
+                   (unsigned) (cmd[8].words.w0 >> 24), (unsigned) (cmd[9].words.w0 >> 24),
+                   (unsigned) (cmd[10].words.w0 >> 24), (unsigned) (cmd[11].words.w0 >> 24),
+                   (unsigned) (cmd[12].words.w0 >> 24), (unsigned) (cmd[13].words.w0 >> 24),
+                   (unsigned) (cmd[14].words.w0 >> 24), (unsigned) (cmd[15].words.w0 >> 24),
+                   (unsigned) (cmd[16].words.w0 >> 24), (unsigned) (cmd[17].words.w0 >> 24),
+                   (unsigned) (cmd[18].words.w0 >> 24), (unsigned) (cmd[19].words.w0 >> 24));
+        }
+    }
+#endif
     for (;;) {
         uint32_t opcode = cmd->words.w0 >> 24;
+#ifdef TARGET_PS2
+        g_dbg_op[opcode]++;
+#endif
         
         switch (opcode) {
             // RSP commands:
@@ -1790,6 +1962,15 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
             case (uint8_t)G_ENDDL:
                 return;
+            case G_RDPPIPESYNC:  /* [port] PS2: RDP syncs only order GS state
+                                  * changes; this renderer applies them in DL
+                                  * order, so they are implicit no-ops. BK's
+                                  * F3DEX emits them; SM64's ucode did not. */
+            case G_RDPTILESYNC:
+            case G_RDPLOADSYNC:
+            case G_RDPFULLSYNC:  /* [port] PS2: nothing to wait for — the
+                                  * renderer is synchronous. */
+                break;
 #ifdef F3DEX_GBI_2
             case G_GEOMETRYMODE:
                 gfx_sp_geometry_mode(~C0(0, 24), cmd->words.w1);
@@ -1863,6 +2044,9 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_SETFILLCOLOR:
                 gfx_dp_set_fill_color(cmd->words.w1);
                 break;
+            case G_SETBLENDCOLOR:
+                gfx_dp_set_blend_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+                break;
             case G_SETCOMBINE:
                 gfx_dp_set_combine_mode(
                     color_comb(C0(20, 4), C1(28, 4), C0(15, 5), C1(15, 3)),
@@ -1928,6 +2112,24 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
             case G_SETCIMG:
                 gfx_dp_set_color_image(C0(21, 3), C0(19, 2), C0(0, 11), seg_addr(cmd->words.w1));
+                break;
+            default:
+                /* [port] PS2: every opcode the DL builder emits must be mapped;
+                 * an unknown one is a real gap, so say so (rate limited) instead
+                 * of silently skipping 8 bytes and desyncing the stream. */
+                {
+                    static unsigned int unknown_count;
+                    static unsigned int unknown_seen[256];
+                    if (unknown_count < 24 || (unknown_count & 0x3FF) == 0) {
+                        printf("[dl] unknown opcode %02X count=%u w0=%08x w1=%08x\n",
+                               (unsigned) opcode, unknown_count + 1,
+                               (unsigned) cmd->words.w0, (unsigned) cmd->words.w1);
+                    }
+                    if (unknown_seen[opcode]++ == 0) {
+                        printf("[dl] first sighting of opcode %02X at %p\n", (unsigned) opcode, (void *) cmd);
+                    }
+                    unknown_count++;
+                }
                 break;
         }
         ++cmd;

@@ -71,18 +71,57 @@ void func_802E3854(void){
     int i;
 
     func_8033B61C();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.1\n", i);
+#endif
     dummy_func_80254464();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.2\n", i);
+#endif
     for(i = 0; i < 0xF; i++){
+#ifdef TARGET_PS2
+        osSyncPrintf("[d] iter %%d\n", i);
+#endif
         func_802E6820(5);
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.3\n", i);
+#endif
         modelRender_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.4\n", i);
+#endif
         mapSavestate_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.5\n", i);
+#endif
         gctransition_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.6\n", i);
+#endif
         printbuffer_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.7\n", i);
+#endif
         code_C9E70_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.8\n", i);
+#endif
         func_802FA4E0();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.9\n", i);
+#endif
         func_8033B5FC();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.10\n", i);
+#endif
         timedFuncQueue_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.11\n", i);
+#endif
         comusic_defrag();
+#ifdef TARGET_PS2
+    osSyncPrintf("[d] %d.12\n", i);
+#endif
     }
 }
 
@@ -91,18 +130,42 @@ void func_802E3854(void){
 void game_loadMap(enum map_e map, s32 exit, s32 reset_on_load){
     if(reset_on_load || level_get() != map_getLevel(map)){
         func_8030AFD8(1);
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 1\n", 1);
+#endif
         level_unload();
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 2\n", 2);
+#endif
         level_load(map); //load_map_asm
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 3\n", 3);
+#endif
         gcsection_setJiggyListForMap(map);
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 4\n", 4);
+#endif
     }
     else{
         func_8030AFD8(1);
         gcsection_setJiggyListForMap(map);
     }
     func_802FA508();
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 5\n", 5);
+#endif
     gsworld_set(map, exit, 0);
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 6\n", 6);
+#endif
     func_802E3800();
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 7\n", 7);
+#endif
     func_8033DC10();
+#ifdef TARGET_PS2
+    osSyncPrintf("[lm] step 8\n", 8);
+#endif
 }
 
 void func_802E398C(s32 arg0) {
@@ -289,18 +352,35 @@ void game_draw(bool arg0) {
     }
 
     graphicscache_swapAndGetStacks(&gfx, &mtx, &vtx);
-
+#ifdef TARGET_PS2
+    { static unsigned int d1; if ((d1++ & 0x1F) == 0) osSyncPrintf("[dr] d1=%u unkC=%d\n", d1, (int) sGameState.unkC); }
+#endif
     if (sGameState.unkC == TRUE) { // BUG: Compares explicit for integral value of TRUE, instead for true-ness
         graphicscache_swapAndGetStacks(&gfx, &mtx, &vtx);
     }
 
     gfx_start = gfx;
+#ifdef TARGET_PS2
+    { static unsigned int d2; if ((d2++ & 0x1F) == 0) osSyncPrintf("[dr] d2=%u unkC=%d\n", d2, (int) sGameState.unkC); }
+#endif
     func_802E39D0(&gfx, &mtx, &vtx, getActiveFramebuffer(), arg0);
+#ifdef TARGET_PS2
+    { static unsigned int d3; if ((d3++ & 0x1F) == 0) osSyncPrintf("[dr] d3=%u unkC=%d\n", d3, (int) sGameState.unkC); }
+#endif
 
     if (!sGameState.unkC) {
         gfx_end = gfx;
+#ifdef TARGET_PS2
+    { static unsigned int d4; if ((d4++ & 0x1F) == 0) osSyncPrintf("[dr] d4=%u unkC=%d\n", d4, (int) sGameState.unkC); }
+#endif
         viMgr_func_8024C1DC();
+#ifdef TARGET_PS2
+    { static unsigned int d5; if ((d5++ & 0x1F) == 0) osSyncPrintf("[dr] d5=%u unkC=%d\n", d5, (int) sGameState.unkC); }
+#endif
         core1_15B30_addF3DEXTaskData_40000000(gfx_start, gfx_end);
+#ifdef TARGET_PS2
+    { static unsigned int d6; if ((d6++ & 0x1F) == 0) osSyncPrintf("[dr] d6=%u unkC=%d\n", d6, (int) sGameState.unkC); }
+#endif
 
         if (arg0) {
             scissorBox_setDefault();
@@ -382,38 +462,122 @@ void game_init(enum map_e map_id){
     sGameState.unkC = FALSE;
     sGameState.keep_level_state = 0;
     savedata_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 2\n", 2);
+#endif
     sns_load_global_data();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 3\n", 3);
+#endif
     func_8030D86C();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 4\n", 4);
+#endif
     coMusicPlayer_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 5\n", 5);
+#endif
     func_80322764();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 6\n", 6);
+#endif
     timedFuncQueue_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 7\n", 7);
+#endif
     func_802F9CD8();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 8\n", 8);
+#endif
     func_8031B62C();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 9\n", 9);
+#endif
     if(!func_802E4A08())
         print_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 10\n", 10);
+#endif
     func_802E5F38();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 11\n", 11);
+#endif
     defragthread_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 12\n", 12);
+#endif
     modelRender_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 13\n", 13);
+#endif
     depthbuffer_enable(TRUE);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 14\n", 14);
+#endif
     animCache_init();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 15\n", 15);
+#endif
     viewport_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 16\n", 16);
+#endif
     viewport_setNearAndFar(1.0f, 10000.0f);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 17\n", 17);
+#endif
     rand_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 18\n", 18);
+#endif
     scissorBox_setDefault();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 19\n", 19);
+#endif
     func_80253FE8();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 20\n", 20);
+#endif
     time_reset();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 21\n", 21);
+#endif
     func_8033DC04();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 22\n", 22);
+#endif
     clearScoreStates();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 23\n", 23);
+#endif
     sGameState.game_mode = GAME_MODE_2_UNKNOWN;
     sGameState.unk8 = 0.0f;
     time_setDeltaReal_sec(0.0f);
     time_setDeltaReal_frames(0);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 24\n", 24);
+#endif
     level_load(map_id);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 25\n", 25);
+#endif
     gcsection_setJiggyListForMap(map_id);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 26\n", 26);
+#endif
     func_802E3854();
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 27\n", 27);
+#endif
     game_loadMap(map_id, 0, 0);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 28\n", 28);
+#endif
     sGameState.unk0 = 0;
     game_setMode(GAME_MODE_3_NORMAL,1);
+#ifdef TARGET_PS2
+    osSyncPrintf("[gi] 29\n", 29);
+#endif
 }
 
 void func_802E4384(void){

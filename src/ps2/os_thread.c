@@ -289,11 +289,28 @@ void osSetThreadPri(void *t, int pri) {
     if (p < 1) p = 1;
     if (p > 127) p = 127;
     if (t == NULL) {
-        ChangeThreadPriority(GetThreadId(), p);
+        ee_thread_status_t st;
+        int tid = GetThreadId();
+        int cur = (ReferThreadStatus(tid, &st) >= 0) ? st.current_priority : p;
+        if (p > cur) {
+            /* [port] STOPGAP: lowering the CURRENT thread's priority wedges the
+             * EE ready queue (thread lands READY and is never scheduled again;
+             * observed with both ChangeThreadPriority and its i-variant).
+             * Keep the higher priority: main blocks on the frame handshake
+             * every frame, so lower-priority threads still get the CPU. */
+            static int warned;
+            if (!warned++) printf("[sp] self lower %d->%d ignored (EE ready-queue wedge)\n", cur, p);
+            return;
+        }
+        iChangeThreadPriority(tid, p);
         return;
     }
     struct ShimThread *st = find(t);
-    if (st && st->tid >= 0) ChangeThreadPriority(st->tid, p);
+    if (st && st->tid >= 0) {
+        printf("[sp] other tid %d -> ps2 %d\n", st->tid, p);
+        int r = ChangeThreadPriority(st->tid, p);
+        printf("[sp] other done r=%d\n", r);
+    }
 }
 
 int osGetThreadPri(void *t) {

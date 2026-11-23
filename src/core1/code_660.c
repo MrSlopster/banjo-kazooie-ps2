@@ -105,6 +105,9 @@ static int _rarezip_inflate(u8 * src, u8 * dst, struct huft * arg2){
     D_8027BF1C = 0;
     D_8027BF18 = 0;
     inflate();
+#ifdef TARGET_PS2
+    osSyncPrintf("[rz] done wrote=%d\n", D_8027BF1C);
+#endif
     return D_8027BF1C;
 }
 

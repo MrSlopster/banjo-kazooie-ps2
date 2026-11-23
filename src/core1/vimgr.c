@@ -177,13 +177,22 @@ void viMgr_func_8024BFD8(s32 arg0){
     osSetThreadPri(NULL, 0x7f);
     defragthread_setPriority(DEFRAGMANAGER_THREAD_PRI_HIGH);
     defragthread_resume();
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] wait2 pre q2cnt=%d d8=%d target=%d\n", (int) sMesgQueue2.validCount, (int) D_802808D8, (int) (viMgr_func_8024BFA0() - D_80280E90));
+#endif
     if(arg0){
         osRecvMesg(&sMesgQueue2, NULL, OS_MESG_BLOCK);
     }
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] wait3 pre d8=%d target=%d\n", (int) D_802808D8, (int) (viMgr_func_8024BFA0() - D_80280E90));
+#endif
 
     while(D_802808D8 < viMgr_func_8024BFA0() - D_80280E90){
         osRecvMesg(&sMesgQueue3, NULL, OS_MESG_BLOCK);
     }
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] wait3 post d8=%d\n", (int) D_802808D8);
+#endif
 
     while(sMesgQueue3.validCount){
         osRecvMesg(&sMesgQueue3, NULL, OS_MESG_NOBLOCK);
@@ -191,15 +200,33 @@ void viMgr_func_8024BFD8(s32 arg0){
     
     osViSwapBuffer(gFramebuffers[sActiveFramebuffer = getOtherFramebuffer()]);
     D_80280E90 = 0;
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] dpwait pre dpst=%08x cur=%p next=%p\n", (unsigned) osDpGetStatus(), osViGetCurrentFramebuffer(), osViGetNextFramebuffer());
+#endif
     while(!(osDpGetStatus() & 2) && osViGetCurrentFramebuffer() != osViGetNextFramebuffer()){
         osRecvMesg(&sMesgQueue3, NULL, OS_MESG_BLOCK);
         D_80280E90++;
     }//L8024C178
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] dpwait post n=%d\n", (int) D_80280E90);
+#endif
     D_80280724 = D_802808D8;
     D_802808D8 = 0;
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] pause pre\n");
+#endif
     defragthread_pause();
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] pause post\n");
+#endif
     osSetThreadPri(NULL, 0x14);
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] pri post\n");
+#endif
     defragthread_setPriority(DEFRAGMANAGER_THREAD_PRI);
+#ifdef TARGET_PS2
+    osSyncPrintf("[vp] done\n");
+#endif
 }
 
 void viMgr_func_8024C1B4(void){

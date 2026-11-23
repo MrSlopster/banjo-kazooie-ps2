@@ -58,13 +58,14 @@ static unsigned long long g_dl_words_total;
 static int g_gfx_tasks, g_aud_tasks;
 
 static void walk_gfx_dl(struct OSTask_t_shim *t) {
-    /* GBI commands are 8 bytes (one u64 each). The staging buffer holds the
-     * cart's raw big-endian bytes; read as LE u64, the opcode is the LOW
-     * byte of each word. (REVIEW.md F: the old walk misread both.) */
-    unsigned long long *w = t->data_ptr;
-    unsigned long long *end = (unsigned long long *) ((unsigned char *) t->data_ptr + (t->data_size & ~7));
-    for (; w < end; w += 1) {
-        unsigned int op = (unsigned int) (w[0] & 0xFF);
+    /* [port] PS2 pixels plan Task 5: GBI commands are 8 bytes (two u32 words,
+     * w0 then w1). DLs are built at runtime in PS2-native little-endian, so
+     * w0 is the low u32 of the u64 and the opcode is its TOP byte.
+     * data_size is in BYTES (core1/code_8C50.c: (end - start) << 3). */
+    unsigned int *w = (unsigned int *) t->data_ptr;
+    unsigned int *end = (unsigned int *) ((unsigned char *) t->data_ptr + (t->data_size & ~7));
+    for (; w < end; w += 2) {
+        unsigned int op = w[0] >> 24;
         g_dl_opcodes[op]++;
         g_dl_words_total += 1;
     }
@@ -74,18 +75,53 @@ void osSpTaskStartGo(void *task) {
     struct OSTask_t_shim *t = (struct OSTask_t_shim *) task;
     if (t->type == M_GFXTASK) {
         g_gfx_tasks++;
-#ifdef TARGET_PS2
         /* [port] PS2: pixels plan Task 10 — dispatch through the vendored
-         * renderer. DLs are runtime-built, PS2-native LE (never swapped).
-         * gfx_pc's segment addressing (Task 7) resolves BK's banked refs. */
+         * renderer. DLs are runtime-built, PS2-native LE (never swapped);
+         * gfx_pc's segment addressing (Task 7) resolves BK's banked refs.
+         * gfx_run_dl stops at G_ENDDL, so the task's data_size is not the
+         * loop bound (walk_gfx_dl still counts it, for diagnostics only). */
         {
-            static int gfx_ready;
-            if (!gfx_ready) {
-                extern void gfx_start_frame(void);
-                gfx_ready = 1;
+            extern void gfx_start_frame(void);
+            extern void gfx_run(void *commands);
+            extern void gfx_end_frame(void);
+            gfx_start_frame();
+            gfx_run((void *) t->data_ptr);
+            gfx_end_frame();
+            {   /* [triage] geometry actually reaching the backend? */
+                extern unsigned int ps2_gfx_take_tris(unsigned int *draws);
+                static unsigned int n;
+                unsigned int draws;
+                unsigned int tris = ps2_gfx_take_tris(&draws);
+                if ((n++ & 0x1F) == 0) {
+                    extern unsigned int ps2_gfx_op_count(unsigned int op);
+                    unsigned int i;
+                    (void) i;
+                    printf("[gfx] task=%u tris=%u draws=%u mtx=%u vtx=%u tri1=%u tri2=%u texrect=%u tex=%u dl=%u setother=%u\n",
+                           n, tris, draws,
+                           ps2_gfx_op_count(0x01), ps2_gfx_op_count(0x04),
+                           ps2_gfx_op_count(0xBF), ps2_gfx_op_count(0xB1),
+                           ps2_gfx_op_count(0xE4) + ps2_gfx_op_count(0xE5),
+                           ps2_gfx_op_count(0xD7), ps2_gfx_op_count(0x06),
+                           ps2_gfx_op_count(0xE2) + ps2_gfx_op_count(0xE3));
+                    {
+                        extern unsigned int g_dbg_tri_calls, g_dbg_tri_clip, g_dbg_tri_cull;
+                        printf("[tri] calls=%u clip=%u cull=%u\n", g_dbg_tri_calls, g_dbg_tri_clip, g_dbg_tri_cull);
+                        g_dbg_tri_calls = g_dbg_tri_clip = g_dbg_tri_cull = 0;
+                    }
+                }
+                if ((n & 0x1F) == 0) { extern void ps2_gfx_op_reset(void); ps2_gfx_op_reset(); }
             }
         }
-#endif
+        {   /* [triage] compare the task's own view of the DL */
+            static int wdump;
+            if (!wdump) {
+                unsigned int *w = (unsigned int *) t->data_ptr;
+                wdump = 1;
+                printf("[taskdump] ptr=%p size=%u: %08x/%08x %08x/%08x %08x/%08x\n",
+                       (void *) t->data_ptr, (unsigned) t->data_size,
+                       w[0], w[1], w[2], w[3], w[4], w[5]);
+            }
+        }
         walk_gfx_dl(t);
         if (g_gfx_tasks % 60 == 0) {
             printf("ps2sp: gfx task #%d, %llu DL words, opcodes:", g_gfx_tasks, g_dl_words_total);

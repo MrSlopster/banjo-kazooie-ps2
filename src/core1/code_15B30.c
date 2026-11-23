@@ -114,6 +114,13 @@ void core1_15B30_finishDList(Gfx **gfx) {
 
 void core1_15B30_addF3DEXTaskData(Gfx *start, Gfx *end, s32 flags) {
     struct ucode_task_data_s *task_data;
+#ifdef TARGET_PS2
+    {   /* [triage] frame DL submitted to thread5? */
+        static int n;
+        if (n++ < 3) osSyncPrintf("[draw] addF3DEXTaskData #%d words=%d flags=%08x\n",
+                                  n, (int) (end - start) * 2, flags);
+    }
+#endif
 
     core1_15B30_requestLockForTaskDataID();
     task_data = &sUcodeTaskData[sCurrentUcodeTaskDataID];

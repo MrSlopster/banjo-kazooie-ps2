@@ -7,6 +7,33 @@
 
 void file_read(File *file, void *arg1, s32 arg2);
 
+#ifdef TARGET_PS2
+/* [port] PS2: asset bytes land in RAM big-endian (docs/superpowers/notes/
+ * byte-order.md). The File stream is the single read path for map/level bins,
+ * so convert scalars here, on read, instead of touching every parser. Only
+ * FILE_MODE_2_FROM_ASSET exists in this game (modes 3/4 have no callers), so
+ * the guard is a belt-and-braces check, not a second code path. Raw blocks
+ * (file_read/file_getNBytes) stay untouched: their consumers know their own
+ * layout. Conversion happens into the destination, never in place, so a
+ * re-read of the same asset cannot double-swap. */
+static void ps2_file_swap(File *file, void *dst, s32 len) {
+    if (file->mode != FILE_MODE_2_FROM_ASSET) {
+        return;
+    }
+    if (len == 2) {
+        u16 v;
+        bk_memcpy(&v, dst, 2);
+        v = (u16) ((v >> 8) | (v << 8));
+        bk_memcpy(dst, &v, 2);
+    } else if (len == 4) {
+        u32 v;
+        bk_memcpy(&v, dst, 4);
+        v = (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24);
+        bk_memcpy(dst, &v, 4);
+    }
+}
+#endif
+
 void file_close(File *file) {
     if (file->mode == FILE_MODE_2_FROM_ASSET){
         assetcache_release(file->asset_base_ptr);
@@ -96,6 +123,9 @@ void file_getNBytes(File *file, u8 *dst, s32 cnt) {
 
 void file_getFloat(File *file, f32 *dst) {
     file_read(file, dst, sizeof(f32));
+#ifdef TARGET_PS2
+    ps2_file_swap(file, dst, sizeof(f32));
+#endif
 }
 
 void file_getNFloat(File *file, f32 *dst, s32 cnt) {
@@ -108,6 +138,9 @@ void file_getNFloat(File *file, f32 *dst, s32 cnt) {
 
 void file_getWord(File *file, s32 *dst) {
     file_read(file, dst, sizeof(s32));
+#ifdef TARGET_PS2
+    ps2_file_swap(file, dst, sizeof(s32));
+#endif
 }
 
 void file_getNWords(File *file, s32 *dst, s32 cnt) {
@@ -153,6 +186,9 @@ void file_read(File *file, void *dst, s32 len) {
 
 void file_getShort(File *file, s16 *dst) {
     file_read(file, dst, sizeof(s16));
+#ifdef TARGET_PS2
+    ps2_file_swap(file, dst, sizeof(s16));
+#endif
 }
 
 void file_getNShorts(File *file, s16 *dst, s32 cnt) {

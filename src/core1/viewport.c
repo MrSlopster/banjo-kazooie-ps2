@@ -97,7 +97,30 @@ void viewport_setRenderPerspectiveMatrix(Gfx **gfx, Mtx **mtx, f32 near, f32 far
     }
 #endif
     
+#ifdef TARGET_PS2
+    {   /* [triage] perspective inputs */
+        static int shown;
+        if (shown < 3) {
+            shown++;
+            osSyncPrintf("[vp2] fovy=%f aspect=%f near=%f far=%f mtx=%p int=%04x %04x %04x %04x frac=%04x %04x %04x %04x\n",
+                         (double) sViewportFOVy, (double) sViewportAspect, (double) near, (double) far, (void *) *mtx,
+                         ((u16 *) *mtx)[0], ((u16 *) *mtx)[1], ((u16 *) *mtx)[2], ((u16 *) *mtx)[3],
+                         ((u16 *) *mtx)[16], ((u16 *) *mtx)[17], ((u16 *) *mtx)[18], ((u16 *) *mtx)[19]);
+        }
+    }
+#endif
     core1_7F60_guPerspective(*mtx, &perspNorm, sViewportFOVy, sViewportAspect, near, far, 0.5f);
+#ifdef TARGET_PS2
+    {   /* [triage] post-build matrix words (same address the DL will carry) */
+        static int shown2;
+        if (shown2 < 3) {
+            shown2++;
+            osSyncPrintf("[vp3] mtx=%p int=%04x %04x %04x %04x frac=%04x %04x %04x %04x\n", (void *) *mtx,
+                         ((u16 *) *mtx)[0], ((u16 *) *mtx)[1], ((u16 *) *mtx)[2], ((u16 *) *mtx)[3],
+                         ((u16 *) *mtx)[16], ((u16 *) *mtx)[17], ((u16 *) *mtx)[18], ((u16 *) *mtx)[19]);
+        }
+    }
+#endif
     gSPPerspNormalize((*gfx)++, perspNorm);
     gSPMatrix((*gfx)++, OS_PHYSICAL_TO_K0((*mtx)++), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
 

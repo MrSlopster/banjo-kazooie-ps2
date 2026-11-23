@@ -475,6 +475,14 @@ ifeq ($(TARGET_PS2),1)
   # names — drop the boot copies (boot calls the core1 ones) to avoid
   # multiple-definition link errors.
   PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c,$(PS2_C_SRCS))
+  # [port] PS2: libultra's sinf/cosf build their double constants as
+  # {u32 hi, u32 lo} union initialisers, which are big-endian bit patterns.
+  # On the little-endian EE those doubles are denormals, so the functions
+  # return garbage (observed: cosf -> FLT_MAX, sinf -> -inf, which collapsed
+  # the projection matrix to zero and clipped every triangle). Use newlib's
+  # libm implementations instead (-lm); same semantics, correct on LE.
+  PS2_C_SRCS := $(filter-out lib/ultralib/src/gu/sinf.c lib/ultralib/src/gu/cosf.c \
+                             lib/ultralib/src/gu/sins.c lib/ultralib/src/gu/coss.c,$(PS2_C_SRCS))
   # src/ps2/*.c are already in $(C_SRCS) for PS2 builds (the ps2/pc/port
   # filter-out is native-only); the find picks up new shim files automatically.
 

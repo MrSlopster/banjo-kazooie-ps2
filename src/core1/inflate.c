@@ -211,6 +211,9 @@ int *m;                 /* maximum lookup bits, returns actual */
 
   for (;;)                      /* do until end of block */
   {//L80000D78
+#ifdef TARGET_PS2
+    { static unsigned int hb; if ((hb++ & 0x3FFFF) == 0) osSyncPrintf("[rz] codes hb=%u w=%u k=%u\n", hb, w, k); }
+#endif
     NEEDBITS((unsigned)bl)
     if ((e = (t = tl + ((unsigned)b & ml))->e) > 16)
       do {

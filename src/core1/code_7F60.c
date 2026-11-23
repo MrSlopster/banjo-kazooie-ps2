@@ -125,6 +125,23 @@ void core1_7F60_guPerspectiveF(float mf[4][4], u16 *perspNorm, float fovy, float
   guMtxIdentF(mf);
   fovy *= 3.141592654 / 180.0;
   cot = cosf(fovy / 2) / sinf(fovy / 2);
+#ifdef TARGET_PS2
+  {   /* [triage] is the double conversion of fovy sane? */
+      static int shownc;
+      if (shownc < 3) {
+          double dd = 40.0 * (3.141592654 / 180.0);
+          int ddi = (int) (dd * 1000000.0);
+          shownc++;
+          volatile float vv = 0.3491f;
+          float s_runtime = sinf(vv);
+          float c_runtime = cosf(vv);
+          float sq = sqrtf(2.0f);
+          osSyncPrintf("[pf2] fovy=%f half=%f cot=%f dbltest=%d sinv=%f cosv=%f sqrt2=%f\n",
+                       (double) fovy, (double) (fovy / 2), (double) cot, ddi,
+                       (double) s_runtime, (double) c_runtime, (double) sq);
+      }
+  }
+#endif
   mf[0][0] = cot / aspect;
   mf[1][1] = cot;
   mf[2][2] = (near + far) / (near - far);
@@ -165,6 +182,18 @@ void core1_7F60_guPerspective(Mtx *m, u16 *perspNorm, float fovy, float aspect, 
     float sp28[4][4];
 
     core1_7F60_guPerspectiveF(sp28, perspNorm, fovy, aspect, near, far, scale);
+#ifdef TARGET_PS2
+    {   /* [triage] float side before fixed-point packing */
+        static int shown;
+        if (shown < 3) {
+            shown++;
+            osSyncPrintf("[pf] mf00=%f mf11=%f mf22=%f mf23=%f mf32=%f | sinf(.349)=%f cosf(.349)=%f\n",
+                         (double) sp28[0][0], (double) sp28[1][1], (double) sp28[2][2],
+                         (double) sp28[2][3], (double) sp28[3][2],
+                         (double) sinf(0.3491f), (double) cosf(0.3491f));
+        }
+    }
+#endif
     core1_7F60_guMtxF2L_slow(sp28, m);
 }
 
