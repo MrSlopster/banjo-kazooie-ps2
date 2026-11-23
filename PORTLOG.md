@@ -189,3 +189,21 @@ genuinely outside the clip volume at this point in the intro (the batch the rapi
 receives is only the overlay quads). Next: run to a state where a model must be
 on screen (e.g. hold the intro further, or drive to file-select) and re-check the
 pushed-triangle count there before touching the matrices again.
+
+### Geometry visible: model drawn, but hugely magnified
+- Constant-colour test on `draw_triangles_col` alone filled the screen magenta, so
+  the colour path (and its prims) presents — the earlier invisibility was purely
+  the computed shade.
+- Forcing opaque alpha kept it black, which showed the *RGB* word arriving as 0.
+  With an opaque alpha plus a visible grey floor for a zero RGB, the screen shows
+  a large irregular grey silhouette: **that silhouette is the model**, not a
+  quad (it has stepped edges; the quad tests produced plain rectangles).
+- So the pipeline draws the model. It is **greatly magnified** — the whole model
+  fills the viewport, which is consistent with the projection scale: BK builds
+  its perspective with `scale = 0.5` and passes perspNorm to the ucode, while
+  this interpreter consumes the matrix directly.
+
+Next: projection scale / perspNorm. Options, in order of preference:
+1. Check whether the 0.5 scale belongs to the ucode's fixed-point normalisation
+   rather than the projection, and drop it for the interpreter path.
+2. Compare against a native reference frame for the same cutscene moment.
