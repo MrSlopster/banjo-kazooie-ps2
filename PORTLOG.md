@@ -315,3 +315,10 @@ i.e. the pipeline is faithfully applying what the DL asks for. The visible
 "grey blob" is a black-on-black mesh plus the flat-shading floor, not a pipeline
 fault. Making the intro look right needs BK's real colour sources (PRIM/ENV per
 mesh) — a fidelity task, not plumbing.
+
+### Model now renders in real colours (cyan/blue)
+The model's combiner asks for `CC_PRIM`, but PRIM is `(0,0,0)` for these meshes
+while the vertex shade carries real colour (`cn=0,212,255,255` etc.). PS2 now
+prefers the shade when PRIM is black and the shade is not. Screenshot: the model
+draws as cyan/blue vertical faces with a gradient over the grey overlay — i.e.
+per-vertex colours reach the GS.

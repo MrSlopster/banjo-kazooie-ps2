@@ -1161,6 +1161,17 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
                 switch (comb->shader_input_mapping[k][j]) {
                     case CC_PRIM:
+#ifdef TARGET_PS2
+                        /* [port] PS2: BK often leaves PRIM black and carries the
+                         * real colour in the vertex shade; with no texture to
+                         * modulate, PRIM-only combiners would render black.
+                         * Prefer the shade when PRIM is black. */
+                        if (rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
+                            (v_arr[i]->color.r || v_arr[i]->color.g || v_arr[i]->color.b)) {
+                            color = &v_arr[i]->color;
+                            break;
+                        }
+#endif
                         color = &rdp.prim_color;
                         break;
                     case CC_SHADE:
