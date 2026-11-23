@@ -1031,8 +1031,13 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
         case DRAW_TEX0_COL0:       draw_triangles_tex_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride); break;
         case DRAW_TEX0_FOG:        draw_triangles_tex_fog(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride); break;
         case DRAW_TEX0:            draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride); break;
-        case DRAW_COL0_FOG:        draw_triangles_col_fog(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, (cur_shader->num_inputs > 1)); break;
-        default:                   draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, (cur_shader->num_inputs > 1)); break;
+        /* [port] PS2: the colour slot is always the FIRST one after the
+         * position (index 4). The upstream `rgba_add = num_inputs > 1` skips
+         * to the second input, which gfx_pc writes for alpha sources — that
+         * made every two-input (model) batch read the alpha slot and render
+         * fully transparent. */
+        case DRAW_COL0_FOG:        draw_triangles_col_fog(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 0); break;
+        default:                   draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 0); break;
     }
 }
 

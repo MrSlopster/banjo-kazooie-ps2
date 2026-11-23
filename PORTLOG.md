@@ -114,3 +114,21 @@ Observed prim colour words before the change: `00ffffff` (RGB white, alpha 0) fo
 comes from data that is still big-endian, so the visible result stays black.
 Next: convert the per-model colour/light data (this is where the remaining black
 comes from), then textures.
+
+### Colour path: measured inputs, one rapi offset bug fixed
+Measured per-batch colour inputs (`[cin]` triage, since removed):
+- model batches: `map0=CC_TEXEL0`, `env=(255,255,255,255)`, `prim=(0,0,0,0)`,
+  `shade=(0,0,0,255)` — so with TEXELn -> ENV the shade is opaque white;
+- 2D/HUD batches: `map0=CC_SHADE`, `shade=(255,255,246,0)`.
+Two real bugs found and fixed:
+1. `draw_triangles_col` was called with `rgba_add = (num_inputs > 1)`, which
+   makes two-input batches read the SECOND colour slot (gfx_pc writes alpha
+   sources there) instead of the first. Every model batch therefore rendered
+   with the alpha slot's value. Now always 0 (the colour is index 4).
+2. Texel sources resolve to PRIM, then ENV, then SHADE (BK drives model colour
+   through PRIM/ENV with the texel as modulator).
+Status: still black in the captured frame, so at least one more defect remains in
+`draw_triangles_col`'s emitted prim (the identical geometry drawn by the
+white-probe path *does* present). Next: instrument the exact gsKit call arguments
+(rgba, q, x/y/z) that draw_triangles_col passes versus what the working probe
+passed, and diff them.
