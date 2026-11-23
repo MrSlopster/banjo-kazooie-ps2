@@ -364,3 +364,21 @@ Transform measurements at that moment (triage, removed):
 
 So the pipeline works, but three visual defects are now precisely characterised:
 background quad not drawn/dark, badge scale ~10x too large, colours/textures wrong.
+
+### Background/colour trace: the colour path is correct
+Packed colours emitted into the vertex buffer for the first batches (triage, removed):
+
+    num_inputs=1 usetex=0 alpha=1  u32_4=80f6ffff  (opaque, r=f6 g=ff b=ff)
+    num_inputs=2 usetex=0 alpha=1  u32_4=80ffb900  (opaque, r=00 g=b9 b=ff)
+
+i.e. the first batches emit an opaque near-white and the bars emit the cyan we
+see. **The colour path is not the defect** — those values are exactly what the
+combiners ask for. What is wrong is *which geometry covers what*: the giant cyan
+bars belong to the animated object measured at `pos=0,0,-300 scale=0.214→1.346`
+whose own vertices reach y=1950, so it projects far outside the frame while the
+badge is hidden behind/inside it.
+
+Next step is therefore geometric, in this order:
+1. Identify that animated `-300` object (its vertex list reaches ±1950) and check
+   whether its vertices are correct in the converted model bin.
+2. Re-check the badge's own modelview against the reference's ~40% frame height.
