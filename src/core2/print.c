@@ -713,7 +713,9 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
     }
     else{//L802F5C08
         letter_sprite = print_getBoldFontLetterSprite(letter_id, &font_type);
+#ifdef TARGET_PS2
         if (letter_sprite == NULL) return; /* [port] PS2: fonts bypassed (Task 9) */
+#endif
         if (print_sShakyModeEnabled != 0) {
                x += randf2(-2.0f, 2.0f);
                y += randf2(-2.0f, 2.0f);
@@ -844,8 +846,12 @@ f32 print_calculateLetterXPos(u8 letter, f32* xPtr, f32 *yPtr, f32 scale){
             width = maxFontLetterWidths[print_sCurrentFont];
         }
         else{
+#ifdef TARGET_PS2
             BKSpriteTextureBlock *fl = print_getBoldFontLetterSprite(letter_id, &font_type);
             width = (fl != NULL) ? fl->x : 0; /* [port] PS2: fonts bypassed (Task 9) */
+#else
+            width = print_getBoldFontLetterSprite(letter_id, &font_type)->x;
+#endif
         }
     }
     width += (x_offset - 4);

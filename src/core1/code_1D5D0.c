@@ -132,6 +132,9 @@ void sns_init_base_payloads(void)
         snsBasePayloadPtr3 = snspayload_init_new_payload((struct SnsPayload *)ps2_sns_base_payload(3));
         snsBasePayloadPtr4 = snspayload_init_new_payload((struct SnsPayload *)ps2_sns_base_payload(4));
     }
+#else /* [port] N-1: keep the native fixed-address inits byte-identical */
+    snsBasePayloadPtr3 = snspayload_init_new_payload((struct SnsPayload *)0x803FFF00);
+    snsBasePayloadPtr4 = snspayload_init_new_payload((struct SnsPayload *)0x803A5C00);
 #endif
     snsBasePayloadPtr1 = snspayload_init_new_payload((struct SnsPayload *)func_8025484C(0x100));
     snsBasePayloadPtr2 = snspayload_init_new_payload((struct SnsPayload *)func_80254898(0x100));

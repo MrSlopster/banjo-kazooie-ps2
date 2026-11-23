@@ -345,9 +345,13 @@ void thread5_handleAudioTimerEvent(void) {
 #endif
     }
 #endif
-    /* [port] PS2: BLOCK — frame msgs drive the audio synthesis thread; a
-     * dropped frame msg stalls synthesis permanently */
-    osSendMesg(audioManager_getFrameMesgQueue(), NULL, OS_MESG_BLOCK);
+    /* [port] N-2 (round-3 review): restore the original NOBLOCK on BOTH
+     * platforms. With the OS_MESG_* constants now correct, this is the
+     * N64-identical drop-on-full semantics. BLOCK here can deadlock the
+     * scheduler: thread5 parked on a full frame queue can't process the
+     * SP event that produces the reply the audio thread waits on. If
+     * frames drop at rate, fix the audio-timer pacing instead. */
+    osSendMesg(audioManager_getFrameMesgQueue(), NULL, OS_MESG_NOBLOCK);
     thread5_startNextAudioTask();
 }
 

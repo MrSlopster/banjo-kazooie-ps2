@@ -311,21 +311,28 @@ void *assetcache_get(enum asset_e assetId) {
             uncomp_size += 0x10;
         }
         
+#ifdef TARGET_PS2
         /* [port] PS2: rarezip's inflate can write a few bytes past the
-         * claimed uncompressed size (copy-loop edge case) — observed as
-         * free-list corruption when the next heap block was a free node.
-         * Pad the destination by 0x100 so the overrun lands in slack
-         * (pixels plan Task 4 follow-up; proper rarezip fix deferred). */
-        if (func_8025498C((u32)comp_size + uncomp_size + 0x100) && !sp28) {
+         * claimed uncompressed size — observed as free-list corruption when
+         * the next heap block was a free node. Pad the destination so the
+         * overrun lands in slack. N-3.2: the overrun is likely a port-side
+         * inflate difference, not an N64 rarezip property — the proper fix
+         * (compare written vs zlib's exact output length) is deferred.
+         * Native keeps the original expressions byte-identical (N-1). */
+#define PS2_INFLATE_PAD 0x100
+#else
+#define PS2_INFLATE_PAD 0
+#endif
+        if (func_8025498C((u32)comp_size + uncomp_size + PS2_INFLATE_PAD) && !sp28) {
             sp33 = 1;
-            uncompressed_file = bk_malloc((u32)comp_size + uncomp_size + 0x100);
+            uncompressed_file = bk_malloc((u32)comp_size + uncomp_size + PS2_INFLATE_PAD);
             compressed_file = (void *)((s32) uncompressed_file + uncomp_size);
         } else {
             sp33 = 2;
             if (sp28) {
                 func_80254C98();
             }
-            uncompressed_file = bk_malloc(uncomp_size + 0x100);
+            uncompressed_file = bk_malloc(uncomp_size + PS2_INFLATE_PAD);
             compressed_file = bk_malloc(comp_size);
         }
     } else { //uncompressed
@@ -345,7 +352,9 @@ void *assetcache_get(enum asset_e assetId) {
 #endif
 #endif
 
-        u32 wp_before = D_8027BF1C;
+#ifdef TARGET_PS2
+        u32 wp_before = D_8027BF1C; /* [triage] N-1 */
+#endif
         rarezip_inflate(compressed_file, uncompressed_file);
 #ifdef TARGET_PS2
         {   /* [triage] pixels Task 4: overrun detector — window-position delta
