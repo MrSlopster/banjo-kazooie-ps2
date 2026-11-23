@@ -25,7 +25,13 @@
 static s32 ps2_converted_ids[PS2_CONV_MAX_IDS];
 static s32 ps2_converted_count = 0;
 
-static s16 ps2_swap16(s16 v) { return (s16) ((v >> 8) | (v << 8)); }
+/* [port] bug fix: swap in UNSIGNED math — the earlier s16 version used an
+ * arithmetic >> that sign-extended negative values with 0xFF (every sprite
+ * field with high byte >= 0x80 — x-offsets, most chunk fields — came out
+ * as 0xFFxx garbage; this was the entire font-parse fault class). */
+static s16 ps2_swap16(s16 v) {
+    return (s16) ((((unsigned short) v >> 8) | ((unsigned short) v << 8)) & 0xFFFF);
+}
 static u32 ps2_swap32(u32 v) { return (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24); }
 
 static int ps2_id_converted(s32 id) {
@@ -87,17 +93,23 @@ static void ps2_convert_sprite_fields(u8 *base) {
     for (s32 i = 0; i < frameCnt; i++) {
         u8 *frame = offs_end + offsets[i];
         s16 *fp = (s16 *) frame;
-        for (int k = 0; k < 8; k++) {
-            fp[k] = ps2_swap16(fp[k]); /* unk0,unk2,w,h,chunkCnt,unkA,unkC,unkE */
+        for (int k = 0; k < 10; k++) {
+            fp[k] = ps2_swap16(fp[k]); /* unk0..unk12 (sizeof=20) */
         }
         s32 chunkCnt = fp[4];
         if (chunkCnt < 0 || chunkCnt > 4096) return;
 
-        /* per the parsers: CI8 frames carry a 256-entry RGBA16 palette
-         * (0x200 bytes) at ALIGN8(frame+0x10) before the chunk list; other
-         * types start chunks right at frame+0x10. The palette is GPU data
-         * (deferred) — leave it BE. */
-        u8 *chunk = frame + 16;
+        /* [port] fix: BKSpriteFrame is TEN s16 fields (unk0..unk12) = 20
+         * bytes — the earlier 8-field/16-byte assumption left the last two
+         * frame fields unconverted and started chunks 4 bytes early,
+         * misaligning every chunk header. Chunk list starts at
+         * frame + sizeof(BKSpriteFrame) = frame+20. CI8 frames carry a
+         * 256-entry RGBA16 palette (0x200) at ALIGN8(frame+20) first — GPU
+         * data, left BE (deferred). */
+        for (int k = 8; k < 10; k++) {
+            fp[k] = ps2_swap16(fp[k]); /* unk10, unk12 */
+        }
+        u8 *chunk = frame + 20;
         if (has_palette) {
             while ((u32) chunk % 8) chunk++;
             chunk += 0x200;
@@ -126,6 +138,12 @@ void ps2_sprite_convert_id(s32 asset_id, void *buf) {
     ps2_convert_sprite_fields((u8 *) buf);
 
     ps2_mark_converted(asset_id);
+    if (ps2_converted_count <= 4) { /* [triage] N-3.3: post-conversion dump */
+        u8 *b = (u8 *) buf;
+        printf("[convpost] id=%d:", asset_id);
+        for (int k = 16; k < 272; k++) printf(" %02x", b[k]);
+        printf("\n");
+    }
     if (ps2_converted_count <= 6) {
         s16 frameCnt = *(s16 *) buf;
         u32 off0 = *(u32 *) ((u8 *) buf + 16);
