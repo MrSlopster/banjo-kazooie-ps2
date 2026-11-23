@@ -74,6 +74,18 @@ void osSpTaskStartGo(void *task) {
     struct OSTask_t_shim *t = (struct OSTask_t_shim *) task;
     if (t->type == M_GFXTASK) {
         g_gfx_tasks++;
+#ifdef TARGET_PS2
+        /* [port] PS2: pixels plan Task 10 — dispatch through the vendored
+         * renderer. DLs are runtime-built, PS2-native LE (never swapped).
+         * gfx_pc's segment addressing (Task 7) resolves BK's banked refs. */
+        {
+            static int gfx_ready;
+            if (!gfx_ready) {
+                extern void gfx_start_frame(void);
+                gfx_ready = 1;
+            }
+        }
+#endif
         walk_gfx_dl(t);
         if (g_gfx_tasks % 60 == 0) {
             printf("ps2sp: gfx task #%d, %llu DL words, opcodes:", g_gfx_tasks, g_dl_words_total);

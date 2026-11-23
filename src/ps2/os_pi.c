@@ -31,10 +31,8 @@ void osInitialize(void) {
      * the system config the game expects (NTSC) and brings up the screen. */
     extern int osTvType; /* defined tentatively by core1/code_1D00.c */
     osTvType = 1; /* OS_TV_NTSC */
-    {
-        extern void ps2_gfx_init(void);
-        ps2_gfx_init();
-    }
+    /* [port] PS2: screen bring-up is the gfx pipeline's job (gfx_ps2_wapi,
+     * gfx_init in main) — spec Task 8 single-owner GS. */
 }
 
 void wordswap32(void *buf, size_t len);

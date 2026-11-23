@@ -461,9 +461,11 @@ void *bk_malloc(int size) {
 #ifdef TARGET_PS2
     s_heap_mallocs++;
     s_heap_mallocs_ = s_heap_mallocs;
-    if ((s_heap_mallocs & 0x7FF) == 0)
-        osSyncPrintf("[heap] ok #%u\n", s_heap_mallocs);
-    ps2_heap_check();
+    /* [port] N-4: the full hdr+free chain walk is O(n) per allocation — run
+     * it every 64th malloc (corruption still surfaces within one malloc
+     * burst; timing figures stay honest). */
+    if ((s_heap_mallocs & 0x3F) == 0)
+        ps2_heap_check();
 #endif
 
     D_80283234 = D_802765B0.unk0;

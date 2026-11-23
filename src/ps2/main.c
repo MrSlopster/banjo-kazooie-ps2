@@ -38,6 +38,15 @@ int main(void) {
         ps2_fault_capture_install();
     }
 
+    {   /* [port] PS2: pixels plan Task 10 — bring up the vendored renderer.
+         * gfx_ps2_wapi owns the GS (gfx_pc's segment addressing is Task 7). */
+        struct GfxWindowManagerAPI; struct GfxRenderingAPI;
+        extern struct GfxWindowManagerAPI gfx_ps2_wapi;
+        extern struct GfxRenderingAPI gfx_ps2_rapi;
+        extern void gfx_init(void *wapi, void *rapi, const char *game_name, int start_in_fullscreen);
+        gfx_init(&gfx_ps2_wapi, &gfx_ps2_rapi, "Banjo-Kazooie", 0);
+    }
+
     osCreateMesgQueue(&boot_dummy_queue, boot_recv_buf, 4); /* exercise queue shim */
 
     {   /* [triage] periodic blackbox dump in case a fault stops the game thread */

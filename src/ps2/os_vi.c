@@ -10,11 +10,9 @@
 #include <kernel.h>
 #include <delaythread.h> /* DelayThread (per cq ku_6807cada: moved out of kernel.h) */
 #include <stdio.h>
-#include <gsKit.h>
 #include <dmaKit.h>
 #include "os_shim_layout.h"
 
-static GSGLOBAL *gs_global = 0;
 static int g_swap_count = 0;
 /* pending/current buffer pointers (REVIEW.md B3: the game detects flips by
  * comparing osViGetCurrentFramebuffer vs GetNext — track the real pointers,
@@ -38,38 +36,11 @@ static struct OSMesgQueue_s *g_vi_event_queue = 0;
 static OSMesg g_vi_event_msg = 0;
 static int g_vi_event_retrace_count = 1;
 
-void ps2_gfx_init(void) {
-    gs_global = gsKit_init_global();
-    dmaKit_init(D_CTRL_RELE_OFF, D_CTRL_MFD_OFF, D_CTRL_STS_UNSPEC,
-                D_CTRL_STD_OFF, D_CTRL_RCYC_8, 1 << DMA_CHANNEL_GIF);
-    dmaKit_chan_init(DMA_CHANNEL_GIF);
-
-    gs_global->Mode = GS_MODE_NTSC;
-    gs_global->Width = 320;
-    gs_global->Height = 240;
-    gs_global->Interlace = GS_INTERLACED;
-    gs_global->Field = GS_FIELD;
-    gs_global->ZBuffering = GS_SETTING_OFF;
-    gs_global->DoubleBuffering = GS_SETTING_ON;
-    gs_global->PrimAAEnable = GS_SETTING_OFF;
-    gs_global->PSM = GS_PSM_CT16S;
-
-    gsKit_init_screen(gs_global);
-    gsKit_mode_switch(gs_global, GS_PERSISTENT);
-    gsKit_clear(gs_global, GS_SETREG_RGBAQ(0x20, 0x20, 0x60, 0x80, 0x00));
-    gsKit_queue_exec(gs_global);
-    gsKit_queue_reset(gs_global->Os_Queue);
-    printf("ps2vi: gsKit screen initialized (%dx%d)\n", gs_global->Width, gs_global->Height);
-}
-
-void ps2_gfx_present(unsigned int rgba) {
-    if (!gs_global) return;
-    gsKit_mode_switch(gs_global, GS_PERSISTENT);
-    gsKit_clear(gs_global, GS_SETREG_RGBAQ((rgba >> 0) & 0xFF, (rgba >> 8) & 0xFF,
-                                           (rgba >> 16) & 0xFF, (rgba >> 24) & 0xFF, 0x00));
-    gsKit_queue_exec(gs_global);
-    gsKit_queue_reset(gs_global->Os_Queue);
-}
+/* [port] PS2 (spec Task 8): the vendored gfx_ps2_wapi owns GS setup; this
+ * file no longer touches gsKit. Presentation: thread5's gfx dispatch calls
+ * gfx_end_frame() which flips via the wapi; osViSwapBuffer only tracks the
+ * pending framebuffer for the game's flip-detection reads. */
+void ps2_gfx_present(unsigned int rgba) { (void) rgba; /* superseded by the gfx pipeline */ }
 
 /* ---- retrace thread: one "VI interrupt" per 60 Hz frame ---- */
 extern void osSetThreadPri_shim(void *t, int pri); /* unused for now */
@@ -154,8 +125,7 @@ void osViSwapBuffer(void *buf) {
     if (g_swap_count == 1) {
         printf("ps2vi: first osViSwapBuffer (%p), presenting solid frames\n", buf);
     }
-    /* alternate two tints so liveness is visible before the renderer lands */
-    ps2_gfx_present((g_swap_count & 1) ? 0x30203CFF : 0x2C2040FF);
+    /* [port] PS2: presentation is the gfx pipeline's job now (Task 8) */
 }
 
 void osViSetEvent(void *mq, OSMesg msg, unsigned int retraceCount) {
