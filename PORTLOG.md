@@ -170,3 +170,22 @@ Remaining (next session):
   (projection is post-multiplied, modelview pre-multiplied).
 - Alpha: lit model vertices carry alpha 0; the flat path forces opaque, but the
   visible result is still black, so check the emitted RGBAQ (packed order) next.
+
+### Transform pipeline verified sane; model still outside the clip volume
+Measured `MP` for several frames after the startup ones (triage, removed):
+`MP = MV * P` with row 2 = [0, -0.05, 0.50, -0.50] and row 3 carrying the camera
+translation, i.e. `w = -0.5 * z_view` and a correct perspective shape. So the
+matrix convention is not producing garbage — the projection post-multiply is
+kept (it also raises the pushed-triangle count 2 -> 15 per frame; the upstream
+pre-multiply is measurably worse).
+
+`MP` is all-zero only for the first few calls of the process, before the game
+issues its first `gSPMatrix` (the modelview stack is not identity-initialised in
+`gfx_sp_reset`) — harmless in practice because the game loads a modelview before
+drawing, but worth initialising.
+
+Remaining: `clip=1120/1600` per frame with cull now 0. The cutscene's model is
+genuinely outside the clip volume at this point in the intro (the batch the rapi
+receives is only the overlay quads). Next: run to a state where a model must be
+on screen (e.g. hold the intro further, or drive to file-select) and re-check the
+pushed-triangle count there before touching the matrices again.

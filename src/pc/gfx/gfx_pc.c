@@ -814,7 +814,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.P_matrix, matrix, sizeof(matrix));
         } else {
-            gfx_matrix_mul(rsp.P_matrix, rsp.P_matrix, matrix); /* [triage] N64 GU order: P = P*M */
+            gfx_matrix_mul(rsp.P_matrix, rsp.P_matrix, matrix); /* [port] PS2: N64 GU post-multiply */
         }
     } else { // G_MTX_MODELVIEW
         if ((parameters & G_MTX_PUSH) && rsp.modelview_matrix_stack_size < 11) {
