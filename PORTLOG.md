@@ -247,3 +247,20 @@ element, not the model — so the textured combiners need their own pass
 (`CC_TEXELn` as a vertex input resolves through the PS2 mapping, but the
 modulate/decal paths and the texture selection per tile are still unverified).
 Flat shading stays ON as the known-good visible state.
+
+### Textured path measured: the model meshes are NOT textured
+Per-batch trace with `ps2_gfx_flat_shading = 0` (triage, removed):
+
+    [tex] tris=16 fn=0 usetex=0 inputs=2 psm=0 wh=32x32   <- model meshes
+    [tex] tris=4  fn=8 usetex=1 inputs=2 psm=0 wh=32x32   <- small 2D elements
+
+i.e. the model meshes select `DRAW_COL0` (`fn=0`, **untextured combiner**) even
+with textures enabled, and only the small elements take the textured path
+(`DRAW_TEX0`, 32x32 CT32). So the model's textures never enter `used_textures[]`,
+which is decided in gfx_pc from the RDP tile/texture state (`G_SETTIMG` /
+`G_SETTILE` / `G_SETTILESIZE`) at the time the mesh's combiner is picked.
+
+Next: verify that per-mesh RDP texture state. If the tile registers are fine, the
+suspect is `gfx_update_textures()` rejecting the texture (format/size) — the
+trace above shows PSM=0 (CT32) and 32x32, which suggests the *last* texture state
+rather than the model's own.
