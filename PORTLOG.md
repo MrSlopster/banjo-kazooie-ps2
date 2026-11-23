@@ -207,3 +207,24 @@ Next: projection scale / perspNorm. Options, in order of preference:
 1. Check whether the 0.5 scale belongs to the ucode's fixed-point normalisation
    rather than the projection, and drop it for the interpreter path.
 2. Compare against a native reference frame for the same cutscene moment.
+
+### The screen is static because the game is waiting, not because rendering fails
+Booted for 120 s and sampled the first vertex of every frame:
+
+    [main] tick=3585 state=3 timer=3585 mode=3        (timer advancing)
+    [vtx]  ob=-65,-91,-154 -> x=56.54 y=-133.10 ...   (byte-identical every frame)
+
+`gGlobalTimer` climbs 1:1 with the frame count and the state stays 3/NORMAL, but
+the geometry handed to the renderer never changes. So the game is paused on a
+static screen (file-select / held logo), and the magnified grey silhouette is
+simply that one static image.
+
+Consequence for the "pixels" milestone: rendering is proven (geometry draws, the
+constant-colour test fills the frame with the model's silhouette), but to judge
+framing we need the game to *advance*. The shim reports a pad with permanently
+zero input, so any screen that waits for a button press never leaves it.
+
+Next:
+1. Inject input (padman, or PCSX2 keyboard binding + synthetic key events) to
+   advance past the static screen, then re-check framing/animation.
+2. Only then re-open the magnification question (viewport scale / model scale).
