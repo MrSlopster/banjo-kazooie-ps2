@@ -382,3 +382,16 @@ Next step is therefore geometric, in this order:
 1. Identify that animated `-300` object (its vertex list reaches ±1950) and check
    whether its vertices are correct in the converted model bin.
 2. Re-check the badge's own modelview against the reference's ~40% frame height.
+
+### The "giant bars" object is a legitimately large model, not a scale bug
+Scanned all model bins for vertex extents >= 1000: **192** models qualify, e.g.
+`id=957 min=(-323,-2,-373) max=(395,1558,377)`, `id=958 max=(368,1558,352)`.
+So a model whose vertices reach y≈1950 under an animated `scale 0.214->1.346` at
+`z=-300` is normal BK geometry (a big level/cutscene prop), not a mis-scaled
+badge. The vertical band we see is that prop filling the frame while the badge
+sits hidden behind/inside it.
+
+Consequence: the next step is not "fix the scale" but **identify which model is
+being drawn and why it is in front of the badge** — i.e. compare the PS2 frame's
+draw order and the badge's own transform against the reference, rather than
+touching the projection.
