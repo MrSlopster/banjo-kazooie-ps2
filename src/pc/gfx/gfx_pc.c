@@ -2224,6 +2224,19 @@ static void gfx_sp_reset() {
     rsp.modelview_matrix_stack_size = 1;
     rsp.current_num_lights = 2;
     rsp.lights_changed = true;
+#ifdef TARGET_PS2
+    /* [port] PS2: the modelview stack was never identity-initialised, so
+     * anything drawn before the game issues its first gSPMatrix was
+     * transformed by an all-zero matrix (measured: MP = 0 for the first few
+     * batches of the process). The game does load one before drawing, so this
+     * is latent, but the buffer is uninitialised memory and must not be read
+     * that way. */
+    memset(rsp.modelview_matrix_stack[0], 0, sizeof(rsp.modelview_matrix_stack[0]));
+    rsp.modelview_matrix_stack[0][0][0] = 1.0f;
+    rsp.modelview_matrix_stack[0][1][1] = 1.0f;
+    rsp.modelview_matrix_stack[0][2][2] = 1.0f;
+    rsp.modelview_matrix_stack[0][3][3] = 1.0f;
+#endif
 }
 
 void gfx_get_dimensions(uint32_t *width, uint32_t *height) {

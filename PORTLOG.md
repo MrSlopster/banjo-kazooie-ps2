@@ -289,3 +289,11 @@ upload-time byte swap added earlier would therefore have corrupted already
 converted texels. Removed (`ps2_gfx_tex_swap` deleted). This also means the CI4/
 CI8 palette path needs no work: `import_texture_ci*` expands the u16 palette with
 the same explicit BE loads.
+
+### gfx_sp_reset: modelview stack identity-initialised
+The matrix stack was never initialised, so anything drawn before the game's first
+`gSPMatrix` was transformed by an all-zero matrix (measured: `MP = 0` for the
+first batches of the process). Latent — the game loads a modelview before drawing
+— but reading uninitialised memory is a real defect; the stack's top is now
+identity on PS2. (Gated to TARGET_PS2 so the native/host builds keep their
+existing behaviour.)
