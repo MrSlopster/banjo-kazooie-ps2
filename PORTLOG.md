@@ -132,3 +132,24 @@ Status: still black in the captured frame, so at least one more defect remains i
 white-probe path *does* present). Next: instrument the exact gsKit call arguments
 (rgba, q, x/y/z) that draw_triangles_col passes versus what the working probe
 passed, and diff them.
+
+### The visible content is overlay quads; the model is clipped away
+Measured every batch the rapi receives (triage, now removed): **all** of them
+span NDC x/y = -1..1, i.e. they are full-screen quads (fades / blank overlays),
+including the `inputs=2` batches. The 24-triangle model batches never reach the
+rapi at all — they are rejected by the clip test in `gfx_sp_vertex`/`gfx_sp_tri1`
+(~1150 of 1600 calls/frame).
+
+So the colour work above, while correct, was not the blocker: the model
+transform is. With the projection post-multiplied, the one model vertex sampled
+lands at NDC y = -1.73 (below the screen), which is consistent with the model
+being placed/foreshortened wrongly rather than merely being off-camera.
+
+Next: settle the projection/modelview convention against a reference. Concretely:
+- dump the MP matrix and the object-space vertex for one model on PS2;
+- compute the same product on the host (numpy) for both multiply orders and see
+  which lands the model around NDC 0;
+- N64 GU is row-vector (`v * M`) with `cur = cur * m`, which is what the
+  projection now does; the modelview order was reverted because the other order
+  reversed winding, so check whether the *winding* difference is actually the GS
+  front-face convention (gsKit triangle cull) rather than the matrix.
