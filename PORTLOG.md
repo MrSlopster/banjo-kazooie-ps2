@@ -264,3 +264,19 @@ Next: verify that per-mesh RDP texture state. If the tile registers are fine, th
 suspect is `gfx_update_textures()` rejecting the texture (format/size) — the
 trace above shows PSM=0 (CT32) and 32x32, which suggests the *last* texture state
 rather than the model's own.
+
+### Texture state is correct; combiner choice is per-mesh by design
+At combiner-pick time on later batches (triage, removed):
+
+    #201..206  usedtex=0  fmt=0 siz=3 tile=0,0..124,124 addr=0x703ea0
+    #207..     usedtex=1 use=1   fmt=0 siz=3 tile=0,0..124,124 addr=0x6fd8c0
+
+so the RDP texture state (a real 128x128 RGBA32 texture) is populated correctly by
+the DL decoder, and some batches legitimately select the textured path. Meshes
+with `usedtex=0` genuinely do not use TEXEL0 in their combine mode — the flat
+shading path is a faithful approximation for those, not a workaround for a bug.
+
+Remaining texture work is therefore narrower than assumed: verify the textured
+meshes' appearance (PSM CT32 upload + palette/index formats) and the per-tile
+texture selection when two textures alternate. Audio sequences and the triage
+cleanup are still open.
