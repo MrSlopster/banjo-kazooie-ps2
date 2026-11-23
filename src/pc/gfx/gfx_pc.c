@@ -1239,6 +1239,30 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                         out.a = GFX_ALPHA_CONV(color->a);
                 }
             }
+#ifdef TARGET_PS2
+            /* [port] PS2 flat-shading milestone: lighting/colour inputs are not
+             * converted yet, so lit geometry resolves to (0,0,0,0). With alpha
+             * blending that leaves the destination untouched — the prim is
+             * emitted but invisible (verified: skipping the frame clear still
+             * showed nothing). Substitute an opaque mid grey ONLY for a fully
+             * transparent black shade so silhouettes are visible; real colours
+             * pass through untouched. Remove with the colour conversion. */
+            if (ps2_gfx_flat_shading) {
+                if (out.rgba == 0) {
+                    out.r = 0x60;
+                    out.g = 0x60;
+                    out.b = 0x60;
+                    out.a = GFX_ALPHA_ONE;
+                } else if (out.a == 0) {
+                    /* BK's vertex alpha is often 0 in the source data: the
+                     * combiner supplies alpha from the texture. With textures
+                     * off that makes every prim fully transparent (opaque
+                     * draw, invisible result). Force opaque for the flat
+                     * milestone. */
+                    out.a = GFX_ALPHA_ONE;
+                }
+            }
+#endif
             ((uint32_t *)buf_vbo)[buf_vbo_len++] = out.rgba;
 #endif
         }

@@ -85,3 +85,22 @@
   model), so the convention question is still open.
 - Still not visible: ~50 triangle calls/frame, ~1150 clipped, 2 pushed. Next
   steps: settle matrix convention, then the texture/TMEM path.
+
+### Pixels confirmed — geometry reaches the framebuffer
+Progression that pinned it down:
+1. Skip the per-frame clear → still black: prims were being emitted but invisible.
+2. Print the packed vertex colour: `c=00ffffff` (RGB correct, **alpha 0**) and
+   `c=80000000` (opaque black). With alpha blending, alpha 0 leaves the
+   destination untouched, so every lit prim was invisible.
+3. Blue debug clear → the blue background shows and the game's geometry appears
+   as a black silhouette on top. **The pipeline is complete: DL → interpreter →
+   rapi → GS → flip.**
+4. Root cause of the alpha: BK's vertex alpha is usually 0 and the combiner
+   supplies alpha from the texture; with textures off the result is fully
+   transparent. `ps2_gfx_flat_shading` now forces opaque alpha (and a grey
+   substitute for a fully black shade).
+
+Remaining for "recognisable pixels": the geometry is still uniformly black
+because the colour/lighting inputs are not converted yet (BK's lit models take
+their colour from lights/prim/env data that is still big-endian). Next task:
+convert the lighting/colour inputs — the alpha/opacity plumbing is done.
