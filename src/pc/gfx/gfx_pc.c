@@ -1170,11 +1170,21 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                         color = &rdp.env_color;
                         break;
 #ifdef TARGET_PS2
-                    /* [port] PS2 flat shading: texel sources resolve to the
-                     * vertex colour (lit or unlit) instead of black. */
+                    /* [port] PS2 flat shading: with no texture, a texel source
+                     * has to come from somewhere. BK drives most model colour
+                     * through PRIM (per-mesh tint) and ENV; the shaded vertex
+                     * colour is only valid when lighting ran. Prefer PRIM,
+                     * fall back to ENV, then SHADE (the fully-black case is
+                     * caught by the grey substitute further down). */
                     case CC_TEXEL0:
                     case CC_TEXEL1:
-                        color = &v_arr[i]->color;
+                        if (rdp.prim_color.r || rdp.prim_color.g || rdp.prim_color.b) {
+                            color = &rdp.prim_color;
+                        } else if (rdp.env_color.r || rdp.env_color.g || rdp.env_color.b) {
+                            color = &rdp.env_color;
+                        } else {
+                            color = &v_arr[i]->color;
+                        }
                         break;
 #endif
                     case CC_LOD:

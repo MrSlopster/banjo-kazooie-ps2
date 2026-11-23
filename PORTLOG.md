@@ -104,3 +104,13 @@ Remaining for "recognisable pixels": the geometry is still uniformly black
 because the colour/lighting inputs are not converted yet (BK's lit models take
 their colour from lights/prim/env data that is still big-endian). Next task:
 convert the lighting/colour inputs — the alpha/opacity plumbing is done.
+
+### Colour inputs: TEXELn -> PRIM/ENV in the flat path
+With textures off, a `CC_TEXELn` source has to resolve to something. BK drives most
+model colour through PRIM (per-mesh tint) and ENV, so the flat path now prefers
+PRIM, then ENV, then SHADE (a fully-black shade still hits the grey substitute).
+Observed prim colour words before the change: `00ffffff` (RGB white, alpha 0) for
+2D/HUD prims and `80000000` (opaque black) for others — i.e. the model shading
+comes from data that is still big-endian, so the visible result stays black.
+Next: convert the per-model colour/light data (this is where the remaining black
+comes from), then textures.
