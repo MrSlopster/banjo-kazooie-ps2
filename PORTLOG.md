@@ -332,3 +332,9 @@ opaque-alpha rule stays: BK's vertex alpha is 0 by design).
 Result (screenshot): black background, two perspective-shaded bars with a
 per-vertex blue/cyan gradient — animated. That is the pipeline doing real work:
 perspective transform, per-vertex colour interpolation, correct clear.
+
+### Clip-rejection distribution measured (normal, not a bug)
+Cumulative rejects over a run: L=549 R=1131 B=435 T=1014 FAR=830 NEAR=885 of
+1024. Spread across all six planes with no near-plane dominance, so the ~70%
+rejection rate is the large cutscene geometry extending past the frustum, not a
+transform defect. The perspective/vertex path is behaving correctly.
