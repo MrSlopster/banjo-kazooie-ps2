@@ -238,3 +238,12 @@ alpha/lighting inputs.
 So the ordering is confirmed: finish the colour/alpha path for *textured*
 combiners before turning flat shading off globally. Flat stays ON (known-good
 visible state); the swap is in place and independent.
+
+### Alpha/zero-colour rule generalised; textured mode still incomplete
+The "opaque when the shade alpha is 0 / grey when the RGB word is 0" rule now
+applies to the textured path as well (it was flat-only). Measured with
+`ps2_gfx_flat_shading = 0`: the frame still contains only the small textured
+element, not the model — so the textured combiners need their own pass
+(`CC_TEXELn` as a vertex input resolves through the PS2 mapping, but the
+modulate/decal paths and the texture selection per tile are still unverified).
+Flat shading stays ON as the known-good visible state.

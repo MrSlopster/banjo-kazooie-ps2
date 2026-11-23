@@ -1260,7 +1260,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
              * showed nothing). Substitute an opaque mid grey ONLY for a fully
              * transparent black shade so silhouettes are visible; real colours
              * pass through untouched. Remove with the colour conversion. */
-            if (ps2_gfx_flat_shading) {
+            {   /* [port] PS2: applies to the FLAT and TEXTURED paths alike — BK's
+                 * vertex alpha is normally 0 (the combiner takes alpha from the
+                 * texture), so without this every prim blends to nothing. */
                 if (out.rgba == 0) {
                     out.r = 0x60;
                     out.g = 0x60;
