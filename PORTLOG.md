@@ -473,3 +473,24 @@ Leading hypothesis (next): the cutscene is **not progressing** because the audio
 sequencer faults (`n_alCSeqNextEvent`, 41 TLB misses — the only remaining fault
 class) break the music timing that drives the intro. Fixing the sequence asset
 byte order is therefore on the critical path for the visuals, not just audio.
+
+### Music sequence byte order fixed (41 faults gone) — but visuals unchanged
+`ALCMidiHdr` is `{ u32 trackOffset[16]; u32 division; }` in big-endian. `n_alCSeqNew`
+reads `trackOffset[i]` raw and forms `ptr + tmpOff`, so on the LE EE every track
+pointer was garbage and the sequencer walked off the asset — the
+`n_alCSeqNextEvent` TLB misses. Added `ps2_seq_convert()` (one-shot, pointer
+registry) called from `n_alCSeqNew`.
+
+Measured:
+- TLB misses for a 20 s boot: **50 -> 9**. The remaining 9 are gameplay code
+  (`triggerSwampHazardEffects +0x74`, `0x198e08`, `0x21b780`) — not audio, not gfx.
+- Frame count still advances normally (673 frames at ~24 s).
+
+**But the visual output is unchanged**: matched-frame capture (673) still shows
+the two cyan bars from the distant sky object, and the draw set is still the same
+four bins per frame. So the "cutscene stalls because audio timing is broken"
+hypothesis is **disproven** — the sequencer fix was necessary but not sufficient.
+
+Next: the intro's own actors are apparently never spawned/drawn (only the sky
+object is). Check actor/marker spawn counts during the cutscene and whether the
+level/cutscene asset class feeding them is still big-endian.

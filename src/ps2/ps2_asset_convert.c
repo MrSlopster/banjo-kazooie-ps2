@@ -525,4 +525,38 @@ int ps2_model_convert(void *buf, u32 size) {
     return 1;
 }
 
+
+/* ==================================================================
+ * Music sequences (ALCMidiHdr, libaudio.h)
+ *
+ *   struct { u32 trackOffset[16]; u32 division; }   // 68 bytes, big-endian
+ *
+ * n_alCSeqNew() reads trackOffset[i] directly and turns it into a pointer
+ * (`ptr + tmpOff`), so on the LE EE every track pointer is garbage and the
+ * sequencer walks off the end of the asset — the n_alCSeqNextEvent TLB misses
+ * (41 per boot). Convert ONCE per sequence pointer; the same buffer may be
+ * reused for several music slots, so a small registry keeps it idempotent.
+ * ================================================================== */
+#define PS2_SEQ_MAX 64
+static void *ps2_seq_done[PS2_SEQ_MAX];
+static int ps2_seq_done_count;
+
+void ps2_seq_convert(void *ptr) {
+    u8 *p = (u8 *) ptr;
+    int i;
+
+    if (p == NULL) return;
+    for (i = 0; i < ps2_seq_done_count; i++) {
+        if (ps2_seq_done[i] == ptr) return;
+    }
+    for (i = 0; i < 17; i++) {          /* 16 track offsets + division */
+        bswap32_at(p + i * 4);
+    }
+    if (ps2_seq_done_count < PS2_SEQ_MAX) {
+        ps2_seq_done[ps2_seq_done_count++] = ptr;
+    } else {
+        osSyncPrintf("[seq] FATAL: registry full (%d)\n", PS2_SEQ_MAX);
+    }
+}
+
 #endif

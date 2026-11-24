@@ -8,6 +8,13 @@ static u32 __n_alCSeqGetTrackEvent(ALCSeq *seq, u32 track, N_ALEvent *event);
 void n_alCSeqNew(ALCSeq *seq, u8 *ptr)
 {
     u32         i,tmpOff,flagTmp;
+#ifdef TARGET_PS2
+    {   /* [port] PS2: the sequence header is big-endian; convert once so
+         * trackOffset[]/division are usable as host integers. */
+        extern void ps2_seq_convert(void *ptr);
+        ps2_seq_convert(ptr);
+    }
+#endif
     
     /* load the seqence pointed to by ptr   */
     seq->base = (ALCMidiHdr*)ptr;
