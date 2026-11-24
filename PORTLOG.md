@@ -450,3 +450,26 @@ decode loses the texture bit for BK's 2-cycle modes.
 Evidence for (a): the opcode histogram has `texrect=0` for every run, i.e. BK's
 sprite path never reaches the interpreter — while the reference intro clearly
 composites 2D elements (sparkles, gradient).
+
+### Matched-frame comparison + ROM-side DL scan (two decisive results)
+1. **The ROM's own model DLs contain no `0xD7`** — but that was me looking up
+   the wrong encoding. Under this build (`-DF3DEX_GBI`, i.e. the `#else` branch of
+   gbi.h) `G_TEXTURE = 0xBB`, and the model gfx lists contain **`BB`:14430**
+   plus `B7` (setgeometrymode) 13801, `B1` (tri2) 128102, `B6` 13801. So
+   texturing *is* enabled per mesh and nothing is corrupted by conversion.
+   Full model-gfx histogram: 04:27576 06:12931 B1:128102 B6:13801 B7:13801
+   B8:13667 B9:670 BA:16670 BB:14430 BD:1397 BF:6627 E6:3954 E7:16054 F0:15260
+   F2:9509 F3:19123 F4:91 F5:33949 FC:14430 FD:34474  (F0 = LOADTLUT, 15260!)
+2. **Matched-frame capture** (PS2 frame 769 vs N64 ~780): still two cyan bars on
+   black vs the reference's purple/green logo on a bright gradient. So the
+   earlier "different cutscene time" explanation is wrong — our frame genuinely
+   lacks the logo and the background.
+
+The two bars are the distant 48-triangle object (`pos=-16000,-15306,-16305`,
+cyan vertex colours) — a static sky element. The logo/background simply never
+enter our draw set, even though the game loop runs (769 frames).
+
+Leading hypothesis (next): the cutscene is **not progressing** because the audio
+sequencer faults (`n_alCSeqNextEvent`, 41 TLB misses — the only remaining fault
+class) break the music timing that drives the intro. Fixing the sequence asset
+byte order is therefore on the critical path for the visuals, not just audio.
