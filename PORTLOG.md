@@ -395,3 +395,30 @@ Consequence: the next step is not "fix the scale" but **identify which model is
 being drawn and why it is in front of the badge** — i.e. compare the PS2 frame's
 draw order and the badge's own transform against the reference, rather than
 touching the projection.
+
+### Draw order + colour commands measured (intro is untextured 3D, colours from vertices)
+Matched-frame reference (Mupen64Plus-Next) at the same cutscene point shows the
+logo as **untextured 3D geometry** in vivid purple/green/yellow/red on a bright
+blue-white gradient with sparkles — so the flat-shading path is the right model
+for it, and the colours must come from vertex colours or per-part colour commands.
+
+Draw order for the intro (all model draws in one frame):
+
+    #01 bin=0x6fd860 tris=48 pos=-16000,-15306,-16305 scale=1.000   (distant: sky/sparkles)
+    #02 bin=0x6975d0 tris=0  pos=0,0,0 scale=1.000
+    #03 bin=0x697720 tris=4  pos=0,0,0 scale=1.000
+    #04 bin=0x703e40 tris=18 pos=0,0,0 scale=0.214  (animated scale)
+    #05 bin=0x6fd860 tris=48 ...                                    (repeats)
+
+Colour commands actually reaching the interpreter in that frame:
+
+    [ccol] env  255,255,255,255      (modelRender's white-env setup)
+    [ccol] prim 0,0,0,0              (modelRender's black prim)
+
+i.e. **no per-part colour commands at all**. The vivid part colours of the real
+logo therefore come from vertex colours, and ours arrive as a uniform cyan
+(measured earlier `cn=0,212,255,255` / `0,85,255,255`).
+
+Next step: trace where modelRender derives `Vtx.cn` for these meshes (the
+`BKModelVtxRef` fill path) and compare against the model bin's own vertex colours
+— the colour defect is there, not in the renderer or the combine modes.
