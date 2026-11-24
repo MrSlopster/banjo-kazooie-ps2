@@ -422,3 +422,31 @@ logo therefore come from vertex colours, and ours arrive as a uniform cyan
 Next step: trace where modelRender derives `Vtx.cn` for these meshes (the
 `BKModelVtxRef` fill path) and compare against the model bin's own vertex colours
 — the colour defect is there, not in the renderer or the combine modes.
+
+### Colour source exhausted: vertex colours are cyan/white/black, lighting off
+Model-bin vertex colours read straight from the source buffers (triage, removed):
+
+    bin=0x6fd870 count=29  cn0=0,212,255,255  cn1=0,182,255,255   (cyan)   <- distant 48-tri object
+    bin=0x6975e0 count=4   cn0=255,255,255,0                      (white, alpha 0)
+    bin=0x697730 count=12  cn0=255,255,255,178                    (white, alpha 178)
+    bin=0x703e50 count=20  cn0=0,0,0,255                          (black)  <- 18-tri animated bin
+
+Per-batch render state (triage, removed):
+
+    [gmode] nvtx=25 geom=00002204 lighting=0 lights=2 amb=0,0,0 dir0=0,0,0
+    [gmode] nvtx=4  geom=00082204 lighting=0 ...
+
+So: lighting is OFF on every batch and the uploaded lights are all zero; the
+vertex colours in the bin are cyan/white/black; the only colour commands are
+env=white and prim=black. There is **no source in the current draw set that can
+produce the reference's purple/green/yellow parts** — those must come from
+textures, yet the combiners report `usedtex=0`.
+
+That contradiction is the outstanding question, and it is now the single blocker:
+either (a) the intro logo is drawn by a path we never see (e.g. sprites via
+`gDPTextureRectangle`, of which zero occur in our DLs), or (b) the combine mode
+decode loses the texture bit for BK's 2-cycle modes.
+
+Evidence for (a): the opcode histogram has `texrect=0` for every run, i.e. BK's
+sprite path never reaches the interpreter — while the reference intro clearly
+composites 2D elements (sparkles, gradient).
