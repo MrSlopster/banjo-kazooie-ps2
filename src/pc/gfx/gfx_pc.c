@@ -138,8 +138,9 @@ struct ColorCombiner {
 #endif
 };
 
-static struct ColorCombiner color_combiner_pool[64];
-static uint8_t color_combiner_pool_size;
+#define MAX_COLOR_COMBINERS 256
+static struct ColorCombiner color_combiner_pool[MAX_COLOR_COMBINERS];
+static uint16_t color_combiner_pool_size;
 
 static struct RSP {
     mat4 modelview_matrix_stack[11];
@@ -367,6 +368,9 @@ static struct ColorCombiner *gfx_lookup_or_create_color_combiner(uint32_t cc_id)
         }
     }
     gfx_flush();
+    if (color_combiner_pool_size >= MAX_COLOR_COMBINERS) {
+        color_combiner_pool_size = MAX_COLOR_COMBINERS - 1;
+    }
     struct ColorCombiner *comb = &color_combiner_pool[color_combiner_pool_size++];
     gfx_generate_cc(comb, cc_id);
     return prev_combiner = comb;
@@ -461,7 +465,20 @@ static void import_texture_rgba16(int tile) {
 static void import_texture_rgba32(int tile) {
     uint32_t width = rdp.texture_tile.line_size_bytes / 2;
     uint32_t height = (rdp.loaded_texture[tile].size_bytes / 2) / rdp.texture_tile.line_size_bytes;
+#ifdef TARGET_PS2
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
+    const uint8_t *src = rdp.loaded_texture[tile].addr;
+    uint32_t npix = width * height;
+    for (uint32_t i = 0; i < npix; i++) {
+        rgba32_buf[4*i + 0] = src[4*i + 0];
+        rgba32_buf[4*i + 1] = src[4*i + 1];
+        rgba32_buf[4*i + 2] = src[4*i + 2];
+        rgba32_buf[4*i + 3] = GFX_TEXALPHA_CONV(src[4*i + 3]);
+    }
+    gfx_rapi->upload_texture(rgba32_buf, width, height);
+#else
     gfx_rapi->upload_texture(rdp.loaded_texture[tile].addr, width, height);
+#endif
 }
 
 static void import_texture_ia4(int tile) {
@@ -586,7 +603,7 @@ static void import_texture_i4(int tile) {
         rgba32_buf[4*i + 0] = SCALE_4_8(r);
         rgba32_buf[4*i + 1] = SCALE_4_8(g);
         rgba32_buf[4*i + 2] = SCALE_4_8(b);
-        rgba32_buf[4*i + 3] = GFX_ALPHA_ONE;
+        rgba32_buf[4*i + 3] = GFX_TEXALPHA_CONV(SCALE_4_8(intensity));
     }
 
     uint32_t width = rdp.texture_tile.line_size_bytes * 2;
@@ -606,7 +623,7 @@ static void import_texture_i8(int tile) {
         rgba32_buf[4*i + 0] = r;
         rgba32_buf[4*i + 1] = g;
         rgba32_buf[4*i + 2] = b;
-        rgba32_buf[4*i + 3] = GFX_ALPHA_ONE;
+        rgba32_buf[4*i + 3] = GFX_TEXALPHA_CONV(intensity);
     }
 
     uint32_t width = rdp.texture_tile.line_size_bytes;
@@ -721,19 +738,19 @@ static void import_texture(int tile) {
 }
 
 static void gfx_normalize_vector(vec4 v) {
-#if defined(TARGET_PS2) && (__GNUC__ <= 3)
+#if defined(TARGET_PS2)
     asm __volatile__ (
-        "lqc2      vf1, 0x00(%1) \n"
-        "vmul.xyz  vf2, vf1, vf1 \n"
-        "vmulax.w  ACC, vf0, vf2 \n"
-        "vmadday.w ACC, vf0, vf2 \n"
-        "vmaddz.w  vf2, vf0, vf2 \n"
-        "vrsqrt    Q, vf0w, vf2w \n"
-        "vsub.w    vf1, vf0, vf0 \n"
-        "vwaitq                  \n"
-        "vmulq.xyz vf1, vf1, Q   \n"
-        "sqc2      vf1, 0x00(%0) \n"
-        : : "r" (v), "r" (v)
+        "lqc2      $vf1, 0x00(%0)    \n"
+        "vmul.xyz  $vf2, $vf1, $vf1  \n"
+        "vmulax.w  $ACC, $vf0, $vf2  \n"
+        "vmadday.w $ACC, $vf0, $vf2  \n"
+        "vmaddz.w  $vf2, $vf0, $vf2  \n"
+        "vrsqrt    $Q, $vf0w, $vf2w  \n"
+        "vsub.w    $vf1, $vf0, $vf0  \n"
+        "vwaitq                      \n"
+        "vmulq.xyz $vf1, $vf1, $Q    \n"
+        "sqc2      $vf1, 0x00(%0)    \n"
+        : : "r" (v) : "memory"
     );
 #else
     const float s = 1.f / sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -762,37 +779,37 @@ static void calculate_normal_dir(const Light_t *light, vec4 coeffs) {
 
 static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
     mat4 tmp;
-#if defined(TARGET_PS2) && (__GNUC__ <= 3)
+#if defined(TARGET_PS2)
     asm __volatile__ (
-        "lqc2         vf1, 0x00(%1) \n"
-        "lqc2         vf2, 0x10(%1) \n"
-        "lqc2         vf3, 0x20(%1) \n"
-        "lqc2         vf4, 0x30(%1) \n"
-        "lqc2         vf5, 0x00(%2) \n"
-        "lqc2         vf6, 0x10(%2) \n"
-        "lqc2         vf7, 0x20(%2) \n"
-        "lqc2         vf8, 0x30(%2) \n"
-        "vmulax.xyzw  ACC, vf5, vf1 \n"
-        "vmadday.xyzw ACC, vf6, vf1 \n"
-        "vmaddaz.xyzw ACC, vf7, vf1 \n"
-        "vmaddw.xyzw  vf1, vf8, vf1 \n"
-        "vmulax.xyzw  ACC, vf5, vf2 \n"
-        "vmadday.xyzw ACC, vf6, vf2 \n"
-        "vmaddaz.xyzw ACC, vf7, vf2 \n"
-        "vmaddw.xyzw  vf2, vf8, vf2 \n"
-        "vmulax.xyzw  ACC, vf5, vf3 \n"
-        "vmadday.xyzw ACC, vf6, vf3 \n"
-        "vmaddaz.xyzw ACC, vf7, vf3 \n"
-        "vmaddw.xyzw  vf3, vf8, vf3 \n"
-        "vmulax.xyzw  ACC, vf5, vf4 \n"
-        "vmadday.xyzw ACC, vf6, vf4 \n"
-        "vmaddaz.xyzw ACC, vf7, vf4 \n"
-        "vmaddw.xyzw  vf4, vf8, vf4 \n"
-        "sqc2         vf1, 0x00(%0) \n"
-        "sqc2         vf2, 0x10(%0) \n"
-        "sqc2         vf3, 0x20(%0) \n"
-        "sqc2         vf4, 0x30(%0) \n"
-        : : "r" (tmp), "r" (a), "r" (b)
+        "lqc2         $vf1, 0x00(%1) \n"
+        "lqc2         $vf2, 0x10(%1) \n"
+        "lqc2         $vf3, 0x20(%1) \n"
+        "lqc2         $vf4, 0x30(%1) \n"
+        "lqc2         $vf5, 0x00(%2) \n"
+        "lqc2         $vf6, 0x10(%2) \n"
+        "lqc2         $vf7, 0x20(%2) \n"
+        "lqc2         $vf8, 0x30(%2) \n"
+        "vmulax.xyzw  $ACC, $vf5, $vf1 \n"
+        "vmadday.xyzw $ACC, $vf6, $vf1 \n"
+        "vmaddaz.xyzw $ACC, $vf7, $vf1 \n"
+        "vmaddw.xyzw  $vf1, $vf8, $vf1 \n"
+        "vmulax.xyzw  $ACC, $vf5, $vf2 \n"
+        "vmadday.xyzw $ACC, $vf6, $vf2 \n"
+        "vmaddaz.xyzw $ACC, $vf7, $vf2 \n"
+        "vmaddw.xyzw  $vf2, $vf8, $vf2 \n"
+        "vmulax.xyzw  $ACC, $vf5, $vf3 \n"
+        "vmadday.xyzw $ACC, $vf6, $vf3 \n"
+        "vmaddaz.xyzw $ACC, $vf7, $vf3 \n"
+        "vmaddw.xyzw  $vf3, $vf8, $vf3 \n"
+        "vmulax.xyzw  $ACC, $vf5, $vf4 \n"
+        "vmadday.xyzw $ACC, $vf6, $vf4 \n"
+        "vmaddaz.xyzw $ACC, $vf7, $vf4 \n"
+        "vmaddw.xyzw  $vf4, $vf8, $vf4 \n"
+        "sqc2         $vf1, 0x00(%0) \n"
+        "sqc2         $vf2, 0x10(%0) \n"
+        "sqc2         $vf3, 0x20(%0) \n"
+        "sqc2         $vf4, 0x30(%0) \n"
+        : : "r" (tmp), "r" (a), "r" (b) : "memory"
     );
 #else
     for (int i = 0; i < 4; i++) {
@@ -808,7 +825,7 @@ static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
 }
 
 static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
-    float matrix[4][4];
+    mat4 matrix;
     if (addr == NULL) return;
 #ifndef GBI_FLOATS
     // Original GBI where fixed point matrices are used
@@ -885,17 +902,60 @@ static float gfx_adjust_x_for_aspect_ratio(float x) {
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *vertices) {
     if (vertices == NULL) return;
+#ifdef TARGET_PS2
+    /* Update lights once per batch before loading MP_matrix into VU0 $vf1-$vf4
+     * (calculate_normal_dir uses VU0 $vf1-$vf2). */
+    if ((rsp.geometry_mode & G_LIGHTING) && rsp.lights_changed) {
+        for (int li = 0; li < rsp.current_num_lights - 1; li++) {
+            calculate_normal_dir(&rsp.current_lights[li], rsp.current_lights_coeffs[li]);
+        }
+        static const Light_t lookat_x = {{0, 0, 0}, 0, {0, 0, 0}, 0, {127, 0, 0}, 0};
+        static const Light_t lookat_y = {{0, 0, 0}, 0, {0, 0, 0}, 0, {0, 127, 0}, 0};
+        calculate_normal_dir(&lookat_x, rsp.current_lookat_coeffs[0]);
+        calculate_normal_dir(&lookat_y, rsp.current_lookat_coeffs[1]);
+        rsp.lights_changed = false;
+    }
+    const float aspect_x = (4.0f / 3.0f) / ((float)gfx_current_dimensions.width / (float)gfx_current_dimensions.height);
+    vec4 vu_aspect = { aspect_x, 1.0f, 1.0f, 1.0f };
+    asm __volatile__ (
+        "lqc2 $vf1, 0x00(%0) \n"
+        "lqc2 $vf2, 0x10(%0) \n"
+        "lqc2 $vf3, 0x20(%0) \n"
+        "lqc2 $vf4, 0x30(%0) \n"
+        "lqc2 $vf5, 0x00(%1) \n"
+        : : "r" (rsp.MP_matrix), "r" (vu_aspect) : "memory"
+    );
+#endif
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
         const Vtx_t *v = &vertices[i].v;
         const Vtx_tn *vn = &vertices[i].n;
         struct LoadedVertex *d = &rsp.loaded_vertices[dest_index];
-        
+
+#ifdef TARGET_PS2
+        vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
+        vec4 vu_out;
+        asm __volatile__ (
+            "lqc2         $vf6, 0x00(%1)     \n"
+            "vmulax.xyzw  $ACC, $vf1, $vf6   \n"
+            "vmadday.xyzw $ACC, $vf2, $vf6   \n"
+            "vmaddaz.xyzw $ACC, $vf3, $vf6   \n"
+            "vmaddw.xyzw  $vf6, $vf4, $vf0   \n"
+            "vmul.x       $vf6, $vf6, $vf5   \n"
+            "sqc2         $vf6, 0x00(%0)     \n"
+            : : "r" (vu_out), "r" (vu_in) : "memory"
+        );
+        float x = vu_out[0];
+        float y = vu_out[1];
+        float z = vu_out[2];
+        float w = vu_out[3];
+#else
         float x = v->ob[0] * rsp.MP_matrix[0][0] + v->ob[1] * rsp.MP_matrix[1][0] + v->ob[2] * rsp.MP_matrix[2][0] + rsp.MP_matrix[3][0];
         float y = v->ob[0] * rsp.MP_matrix[0][1] + v->ob[1] * rsp.MP_matrix[1][1] + v->ob[2] * rsp.MP_matrix[2][1] + rsp.MP_matrix[3][1];
         float z = v->ob[0] * rsp.MP_matrix[0][2] + v->ob[1] * rsp.MP_matrix[1][2] + v->ob[2] * rsp.MP_matrix[2][2] + rsp.MP_matrix[3][2];
         float w = v->ob[0] * rsp.MP_matrix[0][3] + v->ob[1] * rsp.MP_matrix[1][3] + v->ob[2] * rsp.MP_matrix[2][3] + rsp.MP_matrix[3][3];
         
         x = gfx_adjust_x_for_aspect_ratio(x);
+#endif
 #ifdef TARGET_PS2
         {   /* [triage] first vertex of each frame: object coords vs clip */
             static unsigned int vcnt;

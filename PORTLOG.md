@@ -583,3 +583,23 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: **0 TLB misses** across 70s / 1,281 frames through all 5 maps: Rareware (`map=31`), N64 intro (`map=30`), Title Screen (`mode=7 map=2`, full-screen Mumbo's Mountain + Banjo-Kazooie™ logo), Banjo's House File Select (`map=145`, full-screen room with Tooty's picture, daisy wallpaper, wooden floor, window, vase), and New Game 1 opening cutscene (`map=123`, Gruntilda's Lair archway + bubbling cauldron).
 - **Native N64 ROM**: untouched (`src/pc/gfx/` is PS2-only; `1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
+
+## 2026-12-23 — VU0 COP2 SIMD, VU1 PATH1 `XGKICK` microprogram, and `I4`/`I8`/`RGBA32`/`TCC` alpha fixes
+
+### Hardware acceleration & fixes
+1. **VU0 COP2 macro-mode SIMD (`src/pc/gfx/gfx_pc.c`)**:
+   - Enabled EE GCC 15 COP2 VU0 inline assembly (`$vf0..$vf8`, `$ACC`, `$Q`) for `gfx_normalize_vector` (`vrsqrt` + `vmulq`), `gfx_matrix_mul` (4×4 matrix multiply), and `gfx_sp_vertex` (hoisting light updates and `rsp.MP_matrix` + aspect scale into `$vf1..$vf5` once per `gSPVertex` batch).
+   - Fixed stack alignment of `matrix` in `gfx_sp_matrix` (`float matrix[4][4]` → `mat4 matrix`, 16-byte aligned for `lqc2`), and bumped `color_combiner_pool` from 64 to `MAX_COLOR_COMBINERS = 256` (`uint16_t`).
+2. **VU1 Microprogram + VIF1 PATH1 `XGKICK` (`src/ps2/vu1_draw.vsm`, `src/pc/gfx/gfx_ps2_rapi.c`, `Makefile`, `ps2/linkfile`)**:
+   - Added a double-buffered (`BASE=0`, `OFFSET=512`) VU1 microprogram (`vu1_draw_tex` and `vu1_draw_col`) assembled with `dvp-as` and linked into `.rodata` (`*(.vutext)` / `*(.vudata)`).
+   - VU1 performs viewport scale/offset, Z clamping (`maxx.z` / `miniz.z`), 12.4 fixed-point `XYZ2` conversion (`ftoi4.xyz` + `sub.w`), and kicks PACKED GIFTAG directly to the GS over PATH1 (`xgkick`).
+   - Replaced `dmaKit_send(DMA_CHANNEL_VIF1, ...)` with a direct `vu1_dma_send`/`vu1_dma_wait` helper writing `D1_MADR`/`D1_QWC`/`D1_CHCR` directly (working around `dmaKit`'s `DMA_QWC[DMA_CHANNEL_VIF1] == 0` bug that left `D1_QWC = 0` / 64K-qword transfers).
+   - Routed `DRAW_TEX0_COL0`, `DRAW_TEX0_COL0_COL1`, `DRAW_TEX0_COL0_TEXA`, `DRAW_TEX0`, and `DRAW_COL0` through VU1 PATH1 `XGKICK`.
+3. **Alpha channel fixes on effects & cutouts (`src/pc/gfx/gfx_pc.c`, `src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Fixed `import_texture_i4` and `import_texture_i8` to set alpha from intensity (`GFX_TEXALPHA_CONV(SCALE_4_8(intensity))` / `GFX_TEXALPHA_CONV(intensity)`) per N64 RDP semantics (`R=G=B=A=I`) instead of `GFX_ALPHA_ONE`, eliminating solid black boxes around smoke, dust, clouds, and HUD shadow bars.
+   - Added `GFX_TEXALPHA_CONV` (`a >> 1`) to `import_texture_rgba32` for PS2's `0..0x80` alpha range.
+   - Set `GS_SETREG_TEX0` `TCC = 1` (`GS_TCC_RGBA`) unconditionally so alpha-tested cutouts (`ATE=1`) still read texture alpha when blending (`ABE=0`) is off.
+
+### Verified state
+- **PS2 PCSX2**: **0 TLB misses** with both VU0 COP2 and VU1 PATH1 `XGKICK` (`[vu1] microprogram uploaded (80 insns, tex=0 col=40)`) active across Rareware (`map=31`), N64 intro (`map=30`), Title Screen (`mode=7 map=2`, soft translucent dust puff under logo), and Banjo's House File Select (`map=145`, smooth translucent HUD bars & cloud, solid blue frame).
+- **Native N64 ROM**: untouched (only PS2-only files touched); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).

@@ -59,6 +59,9 @@ SECTIONS {
 		*(.rodata)
 		*(.rodata.*)
 		*(.gnu.linkonce.r*)
+		. = ALIGN(16);
+		*(.vutext)
+		*(.vudata)
 	}
 
 	.rdata ALIGN(128): { *(.rdata) }

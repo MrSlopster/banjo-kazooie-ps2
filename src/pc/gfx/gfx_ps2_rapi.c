@@ -500,7 +500,7 @@ static void gsKit_prim_triangle_goraud_texture_3d_st(
     *p_data++ = GIF_TAG_TRIANGLE_GORAUD_TEXTURED_ST_REGS(gsGlobal->PrimContext);
 
     const int replace = 0; // cur_shader->tex_mode == TEXMODE_REPLACE;
-    const int alpha = gsGlobal->PrimAlphaEnable;
+    const int alpha = 1; /* Always use GS_TCC_RGBA so alpha-test and alpha-blend both read texture alpha */
 
     if (Texture->VramClut == 0) {
         *p_data++ = GS_SETREG_TEX0(Texture->Vram/256, Texture->TBW, Texture->PSM,
@@ -606,7 +606,7 @@ static void gsKit_prim_triangle_goraud_texture_3d_st_fog(
     *p_data++ = GIF_TAG_TRIANGLE_GORAUD_TEXTURED_ST_FOG_REGS(gsGlobal->PrimContext);
 
     const int replace = 0; // cur_shader->tex_mode == TEXMODE_REPLACE;
-    const int alpha = gsGlobal->PrimAlphaEnable;
+    const int alpha = 1; /* Always use GS_TCC_RGBA so alpha-test and alpha-blend both read texture alpha */
 
     if (Texture->VramClut == 0) {
         *p_data++ = GS_SETREG_TEX0(Texture->Vram/256, Texture->TBW, Texture->PSM,
@@ -1026,6 +1026,298 @@ static void draw_triangles_tex_tex_col(float buf_vbo[], const size_t buf_vbo_num
     draw_update_env(a_test, z_test + (z_test && z_decal) + 1, cur_shader->use_fog);
 }
 
+static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris);
+
+/* ==================================================================
+ * VU1 hardware T&L / GIF PATH1 XGKICK (src/ps2/vu1_draw.vsm)
+ * ================================================================== */
+extern u32 vu1_draw_start[];
+extern u32 vu1_draw_end[];
+extern u32 vu1_draw_tex[];
+extern u32 vu1_draw_col[];
+
+#define VIF_NOP          0x00000000u
+#define VIF_STCYCL(c, w) (0x01000000u | (((u32)(w) & 0xFFu) << 8) | ((u32)(c) & 0xFFu))
+#define VIF_OFFSET(o)    (0x02000000u | ((u32)(o) & 0x3FFu))
+#define VIF_BASE(b)      (0x03000000u | ((u32)(b) & 0x3FFu))
+#define VIF_ITOP(n)      (0x04000000u | ((u32)(n) & 0x3FFu))
+#define VIF_FLUSHE       0x10000000u
+#define VIF_FLUSH        0x11000000u
+#define VIF_MSCAL(a)     (0x14000000u | ((u32)(a) & 0xFFFFu))
+#define VIF_MPG(n, a)    (0x4A000000u | (((u32)(n) & 0xFFu) << 16) | ((u32)(a) & 0xFFFFu))
+#define VIF_UNPACK_V4_32(n, a, flg) \
+    (0x6C000000u | (((u32)(n) & 0xFFu) << 16) | ((flg) ? (1u << 15) : 0u) | ((u32)(a) & 0x3FFu))
+
+#define VU1_MAX_TRIS_PER_KICK 50
+#define VU1_VIF_BUF_U32S      2560 /* 10 KiB per half-buffer (> 454 qwords) */
+
+static u32 s_vif1_buf[2][VU1_VIF_BUF_U32S] __attribute__((aligned(16)));
+static int s_vif1_idx = 0;
+static u32 s_vu1_entry_tex = 0;
+static u32 s_vu1_entry_col = 0;
+static int s_vu1_ready = 0;
+
+static inline void vu1_dma_wait(void) {
+    while (*(volatile u32 *)0x10009000u & 0x100u) { }
+}
+
+static inline void vu1_dma_send(void *data, u32 qwc) {
+    SyncDCache(data, (void *)((u8 *)data + qwc * 16));
+    *(volatile u32 *)0x10009010u = (u32)(uintptr_t)data; /* D1_MADR */
+    *(volatile u32 *)0x10009020u = qwc;                  /* D1_QWC  */
+    __asm__ __volatile__("sync.l");
+    *(volatile u32 *)0x10009000u = 0x101u;               /* D1_CHCR: DIR=1, Normal, STR=1 */
+}
+
+static void vu1_upload_microprogram(void) {
+    u32 byte_len = (u32)((uintptr_t)vu1_draw_end - (uintptr_t)vu1_draw_start);
+    u32 insn_cnt = byte_len / 8; /* 64-bit VU1 instructions */
+    if (insn_cnt == 0 || insn_cnt > 256) {
+        printf("[vu1] invalid microprogram size: %u bytes\n", byte_len);
+        return;
+    }
+
+    dmaKit_chan_init(DMA_CHANNEL_VIF1);
+
+    u32 *p = s_vif1_buf[0];
+    *p++ = VIF_FLUSHE;
+    *p++ = VIF_BASE(0);
+    *p++ = VIF_OFFSET(512);
+    *p++ = VIF_MPG(insn_cnt & 0xFFu, 0);
+    memcpy(p, vu1_draw_start, byte_len);
+    p += byte_len / 4;
+    while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
+    *p++ = VIF_STCYCL(4, 4);
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+
+    u32 qwc = (u32)(p - s_vif1_buf[0]) / 4;
+    vu1_dma_send(s_vif1_buf[0], qwc);
+    vu1_dma_wait();
+
+    s_vu1_entry_tex = (u32)(((uintptr_t)vu1_draw_tex - (uintptr_t)vu1_draw_start) / 8);
+    s_vu1_entry_col = (u32)(((uintptr_t)vu1_draw_col - (uintptr_t)vu1_draw_start) / 8);
+    s_vu1_ready = 1;
+    printf("[vu1] microprogram uploaded (%u insns, tex=%u col=%u)\n",
+           insn_cnt, s_vu1_entry_tex, s_vu1_entry_col);
+}
+
+static void vu1_commit_gs_state(const GSTEXTURE *tex) {
+    if (tex != NULL) {
+        int tw, th;
+        gsKit_set_texfilter(gs_global, tex->Filter);
+        gsKit_set_tw_th(tex, &tw, &th);
+        u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
+        *p_data++ = GIF_TAG_AD(1);
+        *p_data++ = GIF_AD;
+        if (tex->VramClut == 0) {
+            *p_data++ = GS_SETREG_TEX0(tex->Vram / 256, tex->TBW, tex->PSM,
+                tw, th, 1, 0,
+                0, 0, 0, 0, GS_CLUT_STOREMODE_NOLOAD);
+        } else {
+            *p_data++ = GS_SETREG_TEX0(tex->Vram / 256, tex->TBW, tex->PSM,
+                tw, th, 1, 0,
+                tex->VramClut / 256, tex->ClutPSM, 0, 0, GS_CLUT_STOREMODE_LOAD);
+        }
+        *p_data++ = GS_TEX0_1 + gs_global->PrimContext;
+    }
+    gsKit_queue_exec(gs_global);
+    gsKit_queue_reset(gs_global->Os_Queue);
+    dmaKit_wait(DMA_CHANNEL_GIF, 0);
+}
+
+static inline void vu1_emit_f32(u32 **pp, float f) {
+    union { float f; u32 u; } cvt;
+    cvt.f = f;
+    *(*pp)++ = cvt.u;
+}
+
+static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride,
+                                   int cofs, int force_white, int force_alpha_80) {
+    vu1_commit_gs_state(&cur_tex[0]->tex);
+
+    const float off_x = (float)gs_global->OffsetX * (1.0f / 16.0f);
+    const float off_y = (float)gs_global->OffsetY * (1.0f / 16.0f);
+    const u64 prim = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 0,
+        gs_global->PrimAlphaEnable, gs_global->PrimAAEnable, 0, gs_global->PrimContext, 0);
+
+    size_t done = 0;
+    while (done < num_tris) {
+        size_t chunk_tris = num_tris - done;
+        if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
+        u32 nverts = (u32)(chunk_tris * 3);
+        u32 total_vq = nverts * 3; /* 3 qwords/vert: ST, RGBAQ, XYZ */
+
+        vu1_dma_wait();
+        u32 *base = s_vif1_buf[s_vif1_idx];
+        s_vif1_idx ^= 1;
+        u32 *p = base;
+
+        /* Header + GIFTAG (4 qwords at XTOP + 0..3) */
+        *p++ = VIF_STCYCL(4, 4);
+        *p++ = VIF_NOP;
+        *p++ = VIF_NOP;
+        *p++ = VIF_UNPACK_V4_32(4, 0, 1);
+
+        /* XTOP+0: viewport scale */
+        vu1_emit_f32(&p, r_view.hw);
+        vu1_emit_f32(&p, -r_view.hh);
+        vu1_emit_f32(&p, -65535.0f);
+        vu1_emit_f32(&p, 0.0f);
+        /* XTOP+1: viewport offset + GS XYOFFSET */
+        vu1_emit_f32(&p, r_view.cx + off_x);
+        vu1_emit_f32(&p, r_view.cy + off_y);
+        vu1_emit_f32(&p, 65535.0f + z_offset);
+        vu1_emit_f32(&p, 0.0f);
+        /* XTOP+2: Z max clamp */
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 65535.0f);
+        vu1_emit_f32(&p, 0.0f);
+        /* XTOP+3: GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=3: ST, RGBAQ, XYZ2) */
+        u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (3ULL << 60);
+        u64 gif_hi = (0x02ULL << 0) | (0x01ULL << 4) | (0x05ULL << 8);
+        *p++ = (u32)(gif_lo & 0xFFFFFFFFu);
+        *p++ = (u32)(gif_lo >> 32);
+        *p++ = (u32)(gif_hi & 0xFFFFFFFFu);
+        *p++ = (u32)(gif_hi >> 32);
+
+        /* Vertex data in UNPACK chunks of up to 255 qwords (85 verts) */
+        u32 vu_addr = 4;
+        u32 v_emitted = 0;
+        while (v_emitted < nverts) {
+            u32 batch_v = nverts - v_emitted;
+            if (batch_v > 85) batch_v = 85; /* 85 * 3 = 255 qwords */
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_UNPACK_V4_32(batch_v * 3, vu_addr, 1);
+
+            for (u32 vi = 0; vi < batch_v; vi++) {
+                u32 gvi = v_emitted + vi;
+                float *v = buf_vbo + (done + gvi / 3) * tri_stride + (gvi % 3) * vtx_stride;
+                /* ST (S, T, Q, 0) */
+                vu1_emit_f32(&p, v[4]);
+                vu1_emit_f32(&p, v[5]);
+                vu1_emit_f32(&p, v[3]);
+                vu1_emit_f32(&p, 0.0f);
+                /* RGBAQ (R, G, B, A as 4x u32) */
+                if (force_white) {
+                    *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u;
+                } else {
+                    u32 rgba = ((u32 *)v)[cofs];
+                    *p++ = rgba & 0xFFu;
+                    *p++ = (rgba >> 8) & 0xFFu;
+                    *p++ = (rgba >> 16) & 0xFFu;
+                    *p++ = force_alpha_80 ? 0x80u : ((rgba >> 24) & 0xFFu);
+                }
+                /* NDC XYZ (transformed in place by VU1 into XYZ2) */
+                vu1_emit_f32(&p, v[0]);
+                vu1_emit_f32(&p, v[1]);
+                vu1_emit_f32(&p, v[2]);
+                vu1_emit_f32(&p, 0.0f);
+            }
+            vu_addr += batch_v * 3;
+            v_emitted += batch_v;
+        }
+        (void)total_vq;
+
+        *p++ = VIF_ITOP(nverts);
+        *p++ = VIF_MSCAL(s_vu1_entry_tex);
+        *p++ = VIF_FLUSH;
+        *p++ = VIF_NOP;
+
+        u32 qwc = (u32)(p - base) / 4;
+        vu1_dma_send(base, qwc);
+        done += chunk_tris;
+    }
+    vu1_dma_wait();
+}
+
+static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride, int cofs) {
+    vu1_commit_gs_state(NULL);
+
+    const float off_x = (float)gs_global->OffsetX * (1.0f / 16.0f);
+    const float off_y = (float)gs_global->OffsetY * (1.0f / 16.0f);
+    const u64 prim = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 0, 0,
+        gs_global->PrimAlphaEnable, gs_global->PrimAAEnable, 0, gs_global->PrimContext, 0);
+
+    size_t done = 0;
+    while (done < num_tris) {
+        size_t chunk_tris = num_tris - done;
+        if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
+        u32 nverts = (u32)(chunk_tris * 3);
+
+        vu1_dma_wait();
+        u32 *base = s_vif1_buf[s_vif1_idx];
+        s_vif1_idx ^= 1;
+        u32 *p = base;
+
+        *p++ = VIF_STCYCL(4, 4);
+        *p++ = VIF_NOP;
+        *p++ = VIF_NOP;
+        *p++ = VIF_UNPACK_V4_32(4, 0, 1);
+
+        vu1_emit_f32(&p, r_view.hw);
+        vu1_emit_f32(&p, -r_view.hh);
+        vu1_emit_f32(&p, -65535.0f);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, r_view.cx + off_x);
+        vu1_emit_f32(&p, r_view.cy + off_y);
+        vu1_emit_f32(&p, 65535.0f + z_offset);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 65535.0f);
+        vu1_emit_f32(&p, 0.0f);
+        /* GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=2: RGBAQ, XYZ2) */
+        u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (2ULL << 60);
+        u64 gif_hi = (0x01ULL << 0) | (0x05ULL << 4);
+        *p++ = (u32)(gif_lo & 0xFFFFFFFFu);
+        *p++ = (u32)(gif_lo >> 32);
+        *p++ = (u32)(gif_hi & 0xFFFFFFFFu);
+        *p++ = (u32)(gif_hi >> 32);
+
+        u32 vu_addr = 4;
+        u32 v_emitted = 0;
+        while (v_emitted < nverts) {
+            u32 batch_v = nverts - v_emitted;
+            if (batch_v > 127) batch_v = 127; /* 127 * 2 = 254 qwords */
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_UNPACK_V4_32(batch_v * 2, vu_addr, 1);
+
+            for (u32 vi = 0; vi < batch_v; vi++) {
+                u32 gvi = v_emitted + vi;
+                float *v = buf_vbo + (done + gvi / 3) * tri_stride + (gvi % 3) * vtx_stride;
+                u32 rgba = ((u32 *)v)[cofs];
+                *p++ = rgba & 0xFFu;
+                *p++ = (rgba >> 8) & 0xFFu;
+                *p++ = (rgba >> 16) & 0xFFu;
+                *p++ = (rgba >> 24) & 0xFFu;
+                vu1_emit_f32(&p, v[0]);
+                vu1_emit_f32(&p, v[1]);
+                vu1_emit_f32(&p, v[2]);
+                vu1_emit_f32(&p, 0.0f);
+            }
+            vu_addr += batch_v * 2;
+            v_emitted += batch_v;
+        }
+
+        *p++ = VIF_ITOP(nverts);
+        *p++ = VIF_MSCAL(s_vu1_entry_col);
+        *p++ = VIF_FLUSH;
+        *p++ = VIF_NOP;
+
+        u32 qwc = (u32)(p - base) / 4;
+        vu1_dma_send(base, qwc);
+        done += chunk_tris;
+    }
+    vu1_dma_wait();
+}
+
 static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     const size_t vtx_stride = buf_vbo_len / (buf_vbo_num_tris * 3);
     const size_t tri_stride = vtx_stride * 3;
@@ -1038,6 +1330,17 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
         if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return;
         draw_set_clamp(cur_tex[0]->clamp_s, cur_tex[0]->clamp_t);
         gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
+    }
+
+    if (s_vu1_ready) {
+        switch (cur_shader->draw_fn) {
+            case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0); return;
+            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0); return;
+            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1); return;
+            case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0); return;
+            case DRAW_COL0:            vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 4);       return;
+            default: break;
+        }
     }
 
     switch (cur_shader->draw_fn) {
@@ -1087,6 +1390,8 @@ static void gfx_ps2_init(void) {
     }
     tex_cache_end = tex_cache + TEXCACHE_SIZE;
     tex_cache_ptr = tex_cache;
+
+    vu1_upload_microprogram();
 }
 
 static void gfx_ps2_on_resize(void) {

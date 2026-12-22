@@ -523,8 +523,13 @@ ifeq ($(TARGET_PS2),1)
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 
+  # VU1 microprogram (dvp-as)
+  $(PS2_BUILD_DIR)/vu1_draw.vsm.o: src/ps2/vu1_draw.vsm
+	@mkdir -p $(dir $@)
+	dvp-as $< -o $@
+
   .DEFAULT_GOAL := ps2elf
   ps2elf: $(PS2_ELF)
-  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o
-	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_LIBS) -o $@
+  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
 endif

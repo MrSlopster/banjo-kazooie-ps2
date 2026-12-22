@@ -1,0 +1,118 @@
+; PS2 VU1 microprogram for Banjo-Kazooie hardware viewport transform,
+; Z clamping, 12.4 fixed-point XYZ2 conversion, and direct GS PATH1 XGKICK.
+;
+; Double-buffered VU1 data memory (BASE = 0, OFFSET = 512):
+;   XTOP + 0 : vf01 = (hw, -hh, -65535.0, 0.0)         viewport scale
+;   XTOP + 1 : vf02 = (cx + offX/16, cy + offY/16, 65535.0 + z_off, 0.0)
+;   XTOP + 2 : vf03 = (0.0, 0.0, 65535.0, 0.0)         Z max clamp
+;   XTOP + 3 : GIFTAG (PACKED mode, NLOOP = num_verts, PRE = 1)
+;   XTOP + 4 : vertex data (num_verts = XITOP)
+;     - vu1_draw_tex: 3 qwords/vert: [ST, RGBAQ, NDC_XYZ -> XYZ2]
+;     - vu1_draw_col: 2 qwords/vert: [RGBAQ, NDC_XYZ -> XYZ2]
+
+.vu
+.align 4
+
+.global vu1_draw_start
+.global vu1_draw_end
+.global vu1_draw_tex
+.global vu1_draw_col
+
+vu1_draw_start:
+
+; ---- Entry 0: Textured + Gouraud (3 qwords/vertex: ST, RGBAQ, XYZ2) ----
+vu1_draw_tex:
+    nop                         xtop vi01
+    nop                         xitop vi02
+    nop                         lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         iaddiu vi03, vi01, 0        ; vi03 = XTOP + 3 (GIFTAG)
+    nop                         iaddiu vi01, vi01, 1        ; vi01 = XTOP + 4 (first vertex)
+    nop                         ibeq vi02, vi00, tex_done
+    nop                         nop
+
+tex_loop:
+    nop                         lq.xyzw vf05, 2(vi01)       ; NDC (x, y, z, 0)
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    mul.xyz vf05, vf05, vf01    nop                         ; scale
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    add.xyz vf05, vf05, vf02    nop                         ; + offset
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    maxx.z  vf05, vf05, vf00x   nop                         ; clamp z >= 0
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    miniz.z vf05, vf05, vf03z   nop                         ; clamp z <= 65535
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    ftoi4.xyz vf06, vf05        isubiu vi02, vi02, 1       ; X, Y -> 12.4 fixed, Z -> Z<<4 (PACKED XYZ2)
+    sub.w    vf06, vf00, vf00   nop                         ; ADC = 0 (draw)
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    nop                         sq.xyzw vf06, 2(vi01)       ; write XYZ2 in place
+    nop                         ibne vi02, vi00, tex_loop
+    nop                         iaddiu vi01, vi01, 3        ; next vertex (+3 qwords)
+
+tex_done:
+    nop                         xgkick vi03                 ; PATH1 kick to GS
+    nop[E]                      nop
+    nop                         nop
+
+; ---- Entry 1: Untextured Gouraud (2 qwords/vertex: RGBAQ, XYZ2) ----
+vu1_draw_col:
+    nop                         xtop vi01
+    nop                         xitop vi02
+    nop                         lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         iaddiu vi03, vi01, 0        ; vi03 = XTOP + 3 (GIFTAG)
+    nop                         iaddiu vi01, vi01, 1        ; vi01 = XTOP + 4 (first vertex)
+    nop                         ibeq vi02, vi00, col_done
+    nop                         nop
+
+col_loop:
+    nop                         lq.xyzw vf05, 1(vi01)       ; NDC (x, y, z, 0)
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    mul.xyz vf05, vf05, vf01    nop
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    add.xyz vf05, vf05, vf02    nop
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    maxx.z  vf05, vf05, vf00x   nop
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    miniz.z vf05, vf05, vf03z   nop
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    ftoi4.xyz vf06, vf05        isubiu vi02, vi02, 1
+    sub.w    vf06, vf00, vf00   nop
+    nop                         nop
+    nop                         nop
+    nop                         nop
+    nop                         sq.xyzw vf06, 1(vi01)
+    nop                         ibne vi02, vi00, col_loop
+    nop                         iaddiu vi01, vi01, 2        ; next vertex (+2 qwords)
+
+col_done:
+    nop                         xgkick vi03
+    nop[E]                      nop
+    nop                         nop
+
+.align 4
+vu1_draw_end:
