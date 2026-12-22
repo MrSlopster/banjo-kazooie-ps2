@@ -124,8 +124,9 @@ struct Clip {
     int y1;
 };
 
-static struct ShaderProgram shader_program_pool[64];
-static uint8_t shader_program_pool_size;
+#define MAX_SHADER_PROGRAMS 256
+static struct ShaderProgram shader_program_pool[MAX_SHADER_PROGRAMS];
+static uint16_t shader_program_pool_size;
 static struct ShaderProgram *cur_shader;
 
 static uint8_t *tex_cache;
@@ -185,6 +186,9 @@ static struct ShaderProgram *gfx_ps2_create_and_load_new_shader(uint32_t shader_
     }
 #endif
 
+    if (shader_program_pool_size >= MAX_SHADER_PROGRAMS) {
+        shader_program_pool_size = MAX_SHADER_PROGRAMS - 1;
+    }
     struct ShaderProgram *prg = &shader_program_pool[shader_program_pool_size++];
     prg->shader_id = shader_id;
     prg->num_inputs = ccf.num_inputs;

@@ -571,3 +571,15 @@ level/cutscene asset class feeding them is still big-endian.
   - `map=31` (Rareware logo) → `map=30` (N64 intro) → press Start → `mode=7 map=2` (Banjo-Kazooie™ Title Screen) → press Start → `map=145` (`MAP_91_FILE_SELECT` — Banjo's House, rendering Banjo, Kazooie, Tooty's picture, wallpaper, and vase) → press A twice → `map=123` (`MAP_7B_CS_INTRO_GL_DINGPOT_1` — New Game 1 opening cutscene).
 - **Native N64 ROM**: untouched (`src/pc/gfx/gfx_pc.c` is PS2-only); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
 - **Next frontier**: diagnose the diagonal missing-geometry cut in 3D scenes, and wire up `audsrv` audio output.
+
+## 2026-12-22 (part 5) — Fixed P_matrix multiply order & shader pool; full-screen 3D across Title, File Select, and New Game 1
+
+### Root causes fixed
+1. **Backwards `G_MTX_PROJECTION | G_MTX_MUL` order (`gfx_pc.c`)**:
+   - `gfx_sp_matrix` had been post-multiplying `rsp.P_matrix * matrix` (`persp * lookAt`) instead of pre-multiplying `matrix * rsp.P_matrix` (`lookAt * persp`). Because `gfx_pc` uses row vectors, projecting before applying `lookAt` rotated the near/far clip planes by the camera orientation, slicing every 3D scene diagonally and dropping up to 99% of triangles. Restoring `gfx_matrix_mul(rsp.P_matrix, matrix, rsp.P_matrix)` fixed all 3D scenes immediately.
+2. **`shader_program_pool` overflow (`gfx_ps2_rapi.c`)**:
+   - Once all 3D geometry became visible, `shader_program_pool[64]` overflowed at `t=39.1s`. Bumped to `MAX_SHADER_PROGRAMS = 256` (`uint16_t`) with bounds clamping.
+
+### Verified state
+- **PS2 PCSX2**: **0 TLB misses** across 70s / 1,281 frames through all 5 maps: Rareware (`map=31`), N64 intro (`map=30`), Title Screen (`mode=7 map=2`, full-screen Mumbo's Mountain + Banjo-Kazooie™ logo), Banjo's House File Select (`map=145`, full-screen room with Tooty's picture, daisy wallpaper, wooden floor, window, vase), and New Game 1 opening cutscene (`map=123`, Gruntilda's Lair archway + bubbling cauldron).
+- **Native N64 ROM**: untouched (`src/pc/gfx/` is PS2-only; `1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
