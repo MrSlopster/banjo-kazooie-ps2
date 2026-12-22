@@ -500,7 +500,7 @@ ifeq ($(TARGET_PS2),1)
   PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(CURDIR)/ps2/linkfile -Wl,--gc-sections \
     -Wl,--allow-multiple-definition -Wl,-Map,$(PS2_BUILD_DIR)/banjo.map \
     -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
-  PS2_LIBS := -lgskit -ldmakit -lmc -lpatches -laudsrv -lkernel -lcglue -lm
+  PS2_LIBS := -lgskit -ldmakit -lmc -lpad -lpatches -laudsrv -lkernel -lcglue -lm
 
   PS2_OBJS := $(addprefix $(PS2_BUILD_DIR)/,$(PS2_C_SRCS:.c=.o))
   PS2_DEPS := $(PS2_OBJS:.o=.d)

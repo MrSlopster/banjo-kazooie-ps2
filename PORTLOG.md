@@ -535,3 +535,26 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: `map=31` (Rareware logo, ~353 frames) transitions cleanly into `map=30` (N64 intro forest/band cutscene, 1,700+ frames tested) with **0 TLB misses** across a 54-second run (and 1 late TLB miss in `func_803246F0` at `t=62.8s` in a 65-second run). Full textured 3D forest geometry (trees, bushes, ferns, wood) renders live.
 - **Native N64 ROM**: byte-exact match preserved (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).
+
+## 2026-12-22 (part 3) — libpad controller input, Title Screen, and Banjo's House File Select live
+
+### Root causes fixed
+1. **PS2 `libpad` controller input (`os_cont.c`, `Makefile`)**:
+   - Linked `-lpad` and wired `SifInitRpc(0)` + `rom0:SIO2MAN` + `rom0:PADMAN` + `padInit(0)` + `padPortOpen(0, 0, s_pad_buf)` into `osContInit`.
+   - Fixed `OSContPad` size from 4 bytes to its true 6-byte layout (`u16 button, s8 stick_x, s8 stick_y, u8 err, u8 pad`).
+   - Mapped DualShock2 buttons + left analog stick + right analog stick (C-buttons) to N64 inputs in `osContGetReadData` (with digital D-pad fallback and automatic DualShock analog mode).
+2. **Stateless sprite & MIDI sequence conversion (`ps2_asset_convert.c`)**:
+   - Replaced pointer/ID registries (`ps2_converted_ptrs`, `ps2_converted_ids`, `ps2_seq_done`) with stateless BE→LE validation so buffers freed via `bk_free` and reused across map transitions are never skipped or double-swapped.
+   - `ps2_seq_convert`: idempotent per-word check (`trackOffset[i] >= 0x00100000`, `division >= 0x00010000`).
+   - `ps2_convert_sprite_fields`: added `0x20`-byte RGBA16 palette skip for `SPRITE_TYPE_CI4` (`type & 0x001`), fixing File Select CI4 sprite `id=1750` chunk alignment.
+3. **Additional fixes (`structs.h`, `code_9D760.c`, `code_4C020.c`, `gfx_ps2_rapi.c`)**:
+   - Reversed `BKSprite.unkC` bitfields under `#ifdef TARGET_PS2` (`structs.h`).
+   - Guarded `func_803246F0`/`func_80324770` pointer/index bounds (`code_9D760.c`).
+   - Wrapped N64 anti-tamper MMIO probe `OS_PHYSICAL_TO_K1(0x22C)` in `gWorldExitPad_update` (`code_4C020.c`) under `#ifndef TARGET_PS2`.
+   - Guarded NULL `cur_tex[1]` in `draw_triangles_tex_tex_col` (`gfx_ps2_rapi.c`).
+
+### Verified state
+- **PS2 PCSX2**:
+  - `map=31` (Rareware) → `map=30` (N64 intro) → press Start (`Return`) → **`mode=7 map=2` (Banjo-Kazooie™ Title Screen**, full-color logo, `©1998 NINTENDO/RARE`, Mumbo's Mountain background) → press Start (`Return`) → **`map=145` (`MAP_91_FILE_SELECT` — Banjo's House**, rendering Tooty's framed picture, daisy wallpaper, and flower vase).
+- **Native N64 ROM**: byte-exact match preserved (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).
+- **Next frontier**: 3D near-plane clipping (diagonal cut on polygons crossing near plane / GS XYZ2 bounds), NULL `Mtx*` guard in `gfx_run_dl` (`0x2a42f4`), and `audsrv` audio output.

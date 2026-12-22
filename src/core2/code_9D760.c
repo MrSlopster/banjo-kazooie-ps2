@@ -3,6 +3,11 @@
 #include "variables.h"
 
 void func_803246F0(u8* self, s32 indx){
+#ifdef TARGET_PS2
+    if ((u32) self < 0x00100000u || (u32) self >= 0x02000000u || indx < 1 || indx > 16) {
+        return;
+    }
+#endif
     self[indx - 1] = 0xff;
 }
 
@@ -17,6 +22,11 @@ void func_80324700(u8* self){
 }
 
 void func_80324770(u8* self, s32 indx, s32 value){
+#ifdef TARGET_PS2
+    if ((u32) self < 0x00100000u || (u32) self >= 0x02000000u || indx < 1 || indx > 16) {
+        return;
+    }
+#endif
     self[indx - 1] = value;
 }
 

@@ -1,4 +1,4 @@
-/* PS2 shim: controllers (padman-backed later; Phase 1 = "no pads connected"),
+/* PS2 shim: controllers (libpad / PADMAN backed),
  * EEPROM (RAM-backed, no persistence), controller pak / rumble stubs.
  * Signatures per lib/ultralib/include/PR/{os_cont,os_eeprom,os_motor,os_pfs}.h.
  */
@@ -6,33 +6,87 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <sifrpc.h>
+#include <loadfile.h>
+#include <libpad.h>
 #include "os_shim_layout.h"
 
-/* PR/os_cont.h CONT_TYPE_NORMAL (the shim TU does not include <ultra64.h>) */
+/* PR/os_cont.h constants (this shim TU does not include <ultra64.h>) */
 #define CONT_TYPE_NORMAL 0x0005
 
-/* ---- osCont (os_cont.h) ----
- * OSContStatus { u8 status; u8 type; u8 errno; } — we cannot include the
- * header, so zero-fill 3 bytes per controller (type/status 0 = "not
- * connected", errno 0). osContGetReadData zero-fills OSContPad (4 bytes).
- * Real padman data lands in Phase 3. */
+#define N64_A_BUTTON     0x8000
+#define N64_B_BUTTON     0x4000
+#define N64_Z_TRIG       0x2000
+#define N64_START_BUTTON 0x1000
+#define N64_U_JPAD       0x0800
+#define N64_D_JPAD       0x0400
+#define N64_L_JPAD       0x0200
+#define N64_R_JPAD       0x0100
+#define N64_L_TRIG       0x0020
+#define N64_R_TRIG       0x0010
+#define N64_U_CBUTTONS   0x0008
+#define N64_D_CBUTTONS   0x0004
+#define N64_L_CBUTTONS   0x0002
+#define N64_R_CBUTTONS   0x0001
+
+/* Exact layout of libultra OSContPad (sizeof == 6 bytes) */
+typedef struct {
+    uint16_t button;
+    int8_t   stick_x;
+    int8_t   stick_y;
+    uint8_t  err;
+    uint8_t  pad;
+} ps2_OSContPad;
+
+static char s_pad_buf[256] __attribute__((aligned(64)));
+static int  s_pad_inited = 0;
+static int  s_pad_ready = 0;
+static int  s_pad_analog_req = 0;
+
+static void ps2_pad_init_once(void) {
+    if (s_pad_inited) return;
+    s_pad_inited = 1;
+
+    SifInitRpc(0);
+    /* Under ps2link SIO2MAN/PADMAN may already be resident; ignore errors. */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    SifLoadModule("rom0:PADMAN", 0, NULL);
+
+    if (padInit(0) == 1) {
+        if (padPortOpen(0, 0, s_pad_buf) != 0) {
+            s_pad_ready = 1;
+            printf("[pad] libpad port 0 opened\n");
+        } else {
+            printf("[pad] padPortOpen(0,0) failed\n");
+        }
+    } else {
+        printf("[pad] padInit(0) failed\n");
+    }
+}
+
+static int8_t ps2_scale_axis(unsigned char raw, int invert) {
+    int d = (int) raw - 128;
+    if (invert) d = -d;
+    if (d > -12 && d < 12) return 0;
+    int v = (d * 80) / 128;
+    if (v > 80) v = 80;
+    if (v < -80) v = -80;
+    return (int8_t) v;
+}
 
 int osContInit(void *mq, unsigned char *pattern, void *status_arr) {
-    /* [port] PS2: report ONE standard N64 pad in channel 0.
-     * Reporting "no pads" makes BK spawn its no-controller overlay, which is
-     * drawn with text/sprites we cannot render yet — the game then sits on an
-     * invisible overlay forever (this was the black screen). Input values stay
-     * zero (sticks centred, no buttons) until padman lands; the game only needs
-     * a pad to exist to run the intro/file-select path.
-     *
+    /* Report ONE standard N64 pad in channel 0 so BK never stalls on the
+     * no-controller overlay even if no DualShock is plugged in yet.
      * OSContStatus is { u16 type; u8 status; u8 errno; } = 4 bytes per pad. */
     unsigned char *st = (unsigned char *) status_arr;
     (void) mq;
+
+    ps2_pad_init_once();
+
     if (st) {
         memset(st, 0, 4 * 4);
         st[0] = CONT_TYPE_NORMAL & 0xFF;  /* type lo */
         st[1] = CONT_TYPE_NORMAL >> 8;    /* type hi */
-        /* status 0, errno 0 => pad present, no error */
     }
     if (pattern) *pattern = 0x01;         /* bit 0: channel 1 has a controller */
     return 0;
@@ -48,7 +102,62 @@ int osContStartReadData(void *mq) {
 }
 
 void osContGetReadData(void *pad_arr) {
-    if (pad_arr) memset(pad_arr, 0, 4 * 4); /* 4 pads × 4 bytes */
+    ps2_OSContPad *pads = (ps2_OSContPad *) pad_arr;
+    if (!pads) return;
+    memset(pads, 0, 4 * sizeof(ps2_OSContPad));
+
+    if (!s_pad_ready) return;
+
+    int state = padGetState(0, 0);
+    if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1) {
+        return;
+    }
+
+    if (!s_pad_analog_req) {
+        /* Switch DualShock2 to analog mode (unlocked so user can still toggle). */
+        padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_UNLOCK);
+        s_pad_analog_req = 1;
+    }
+
+    struct padButtonStatus bs;
+    if (padRead(0, 0, &bs) == 0 || bs.ok != 0) {
+        return;
+    }
+
+    uint16_t ps2_btn = (uint16_t) (~bs.btns);
+    uint16_t n64_btn = 0;
+
+    if (ps2_btn & PAD_CROSS)    n64_btn |= N64_A_BUTTON;
+    if (ps2_btn & PAD_SQUARE)   n64_btn |= N64_B_BUTTON;
+    if (ps2_btn & (PAD_L1 | PAD_L2)) n64_btn |= N64_Z_TRIG;
+    if (ps2_btn & PAD_START)    n64_btn |= N64_START_BUTTON;
+    if (ps2_btn & (PAD_R1 | PAD_R2)) n64_btn |= N64_R_TRIG;
+    if (ps2_btn & PAD_SELECT)   n64_btn |= N64_L_TRIG;
+    if (ps2_btn & PAD_UP)       n64_btn |= N64_U_JPAD;
+    if (ps2_btn & PAD_DOWN)     n64_btn |= N64_D_JPAD;
+    if (ps2_btn & PAD_LEFT)     n64_btn |= N64_L_JPAD;
+    if (ps2_btn & PAD_RIGHT)    n64_btn |= N64_R_JPAD;
+    if (ps2_btn & PAD_TRIANGLE) n64_btn |= N64_U_CBUTTONS;
+    if (ps2_btn & PAD_CIRCLE)   n64_btn |= N64_D_CBUTTONS;
+
+    int is_analog = ((bs.mode >> 4) == PAD_TYPE_DUALSHOCK || (bs.mode >> 4) == PAD_TYPE_ANALOG);
+    if (is_analog) {
+        pads[0].stick_x = ps2_scale_axis(bs.ljoy_h, 0);
+        pads[0].stick_y = ps2_scale_axis(bs.ljoy_v, 1);
+        /* Right stick -> N64 C-buttons */
+        if (bs.rjoy_v < 72)  n64_btn |= N64_U_CBUTTONS;
+        if (bs.rjoy_v > 184) n64_btn |= N64_D_CBUTTONS;
+        if (bs.rjoy_h < 72)  n64_btn |= N64_L_CBUTTONS;
+        if (bs.rjoy_h > 184) n64_btn |= N64_R_CBUTTONS;
+    } else {
+        /* Digital pad fallback: mirror D-pad to analog stick */
+        if (ps2_btn & PAD_LEFT)  pads[0].stick_x = -80;
+        if (ps2_btn & PAD_RIGHT) pads[0].stick_x =  80;
+        if (ps2_btn & PAD_UP)    pads[0].stick_y =  80;
+        if (ps2_btn & PAD_DOWN)  pads[0].stick_y = -80;
+    }
+
+    pads[0].button = n64_btn;
 }
 
 /* ---- EEPROM (os_eeprom.h): RAM-backed 8 KiB, no persistence yet ---- */
@@ -75,11 +184,7 @@ int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buff
     return 0;
 }
 
-/* ---- Controller pak / rumble (os_pfs.h/os_motor.h): stubs ----
- * osPfsInit returns PFS_ERR_DEVICE (pak absent); the game treats no-pak as
- * the normal retail case (saves live in EEPROM). Rumple: return 0 (success,
- * no effect). OSPfs is an opaque struct to us (pointer only). */
-
+/* ---- Controller pak / rumble (os_pfs.h/os_motor.h): stubs ---- */
 int osPfsInit(void *mq, void *pfs, int channel) {
     (void) mq; (void) pfs; (void) channel;
     return 1; /* PFS_ERR_NOPACK — no controller pak present (retail normal) */

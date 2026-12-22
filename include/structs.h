@@ -40,11 +40,19 @@ typedef struct bk_sprite_s{
     s16 unk8;
     s16 unkA;
     struct{
+#ifdef TARGET_PS2
+        u32 pad_bit20 : 21;
+        u32 bit22 : 2;
+        u32 bit24 : 2;
+        u32 bit27 : 3;
+        u32 bit31 : 4;
+#else
         u32 bit31 : 4;
         u32 bit27 : 3;
         u32 bit24 : 2;
         u32 bit22 : 2;
         u32 pad_bit20 : 21;
+#endif
     }unkC;
     s32 offsets[];
 } BKSprite;

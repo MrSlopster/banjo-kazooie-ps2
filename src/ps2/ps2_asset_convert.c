@@ -94,8 +94,7 @@ static void ps2_convert_sprite_fields(u8 *base) {
         texel_step = 1;         /* I8/IA4/IA8 and unknown: 1 byte (IA4 is 1/2 — extend if hit) */
     }
 
-    u8 *offs_end_pad = offs_end;
-    u32 has_palette = (type & 0x004) ? 1 : 0;
+    u32 palette_bytes = (type & 0x001) ? 0x20u : ((type & 0x004) ? 0x200u : 0u);
 
     for (s32 i = 0; i < frameCnt; i++) {
         u8 *frame = offs_end + offsets[i];
@@ -107,20 +106,13 @@ static void ps2_convert_sprite_fields(u8 *base) {
         if (chunkCnt < 0 || chunkCnt > 4096) return;
 
         /* [port] fix: BKSpriteFrame is TEN s16 fields (unk0..unk12) = 20
-         * bytes — the earlier 8-field/16-byte assumption left the last two
-         * frame fields unconverted and started chunks 4 bytes early,
-         * misaligning every chunk header. Chunk list starts at
-         * frame + sizeof(BKSpriteFrame) = frame+20. CI8 frames carry a
-         * 256-entry RGBA16 palette (0x200) at ALIGN8(frame+20) first — GPU
-         * data, left BE (deferred). */
-        /* NOTE: unk10/unk12 (fp[8],fp[9]) were already swapped by the
-         * k=0..9 header loop above — do NOT swap them a second time (a
-         * double swap leaves them big-endian; byte-diff caught exactly
-         * base+0x28..0x2b). */
+         * bytes. CI4 frames carry a 16-entry RGBA16 palette (0x20 B) and CI8
+         * frames carry a 256-entry RGBA16 palette (0x200 B) at ALIGN8(frame+20)
+         * before the chunk list. */
         u8 *chunk = frame + 20;
-        if (has_palette) {
+        if (palette_bytes) {
             while ((u32) chunk % 8) chunk++;
-            chunk += 0x200;
+            chunk += palette_bytes;
         }
         for (s32 c = 0; c < chunkCnt; c++) {
             s16 *cp = (s16 *) chunk;
@@ -143,53 +135,18 @@ static void ps2_convert_sprite_fields(u8 *base) {
  * load path (asset cache, print's font textures, level sprites) convert
  * here on first sight. Pointer-keyed registry: asset-cache sprites are
  * long-lived and the defrag is disabled, so pointers are stable. */
-#define PS2_CONV_PTRS 1024
-static void *ps2_converted_ptrs[PS2_CONV_PTRS];
-static s32 ps2_converted_ptr_count = 0;
-static u8 ps2_conv_ptr_full_warned = 0;
-
 void ps2_sprite_convert_ptr(void *buf) {
     if (buf == NULL) return;
-    for (int i = 0; i < ps2_converted_ptr_count; i++) {
-        if (ps2_converted_ptrs[i] == buf) return;
-    }
+    /* Stateless BE->LE conversion: ps2_convert_sprite_fields validates that
+     * BE frameCnt is in 1..255 (an already-converted LE sprite has BE
+     * frameCnt >= 256 or < 0 and returns immediately), so reused heap
+     * buffers across map transitions are always converted cleanly. */
     ps2_convert_sprite_fields((u8 *) buf);
-    if (ps2_converted_ptr_count < PS2_CONV_PTRS) {
-        ps2_converted_ptrs[ps2_converted_ptr_count++] = buf;
-    } else if (!ps2_conv_ptr_full_warned) {
-        /* fail-visible: an unregistered pointer would be converted again on
-         * every frame, flipping its fields back to BE. Never silent. */
-        ps2_conv_ptr_full_warned = 1;
-        osSyncPrintf("[conv] FATAL: pointer registry full (%d)\n", PS2_CONV_PTRS);
-    }
 }
 
-/* convert-if-needed, keyed by the cache asset id (first load only — cache
- * hits return the same pointer, and a repeat conversion would flip the
- * already-converted data back). Routes through convert_ptr so the pointer
- * registry also learns this buffer: a later render of the same sprite must
- * not convert it a second time. */
 void ps2_sprite_convert_id(s32 asset_id, void *buf) {
-    if (buf == NULL || ps2_id_converted(asset_id)) return;
+    (void) asset_id;
     ps2_sprite_convert_ptr(buf);
-
-    ps2_mark_converted(asset_id);
-    if (ps2_converted_count <= 4) { /* [triage] N-3.3: post-conversion dump */
-        u8 *b = (u8 *) buf;
-        printf("[convpost] id=%d:", asset_id);
-        for (int k = 16; k < 272; k++) printf(" %02x", b[k]);
-        printf("\n");
-    }
-    if (ps2_converted_count <= 6) {
-        s16 frameCnt = *(s16 *) buf;
-        u32 off0 = *(u32 *) ((u8 *) buf + 16);
-        u8 *frame = (u8 *) buf + 16 + frameCnt * 4 + off0;
-        s16 cc = *(s16 *) (frame + 8);
-        s16 x = *(s16 *) frame; s16 y = *(s16 *) (frame + 2);
-        s16 w = *(s16 *) (frame + 4); s16 h = *(s16 *) (frame + 6);
-        osSyncPrintf("[spriteconv] id=%d base=%p frameCnt=%d off0=%u frame=%p chunkCnt=%d f0={%d,%d,%d,%d}\n",
-                     asset_id, buf, frameCnt, off0, frame, cc, x, y, w, h);
-    }
 }
 
 /* ==================================================================
@@ -781,25 +738,22 @@ void ps2_convert_other_nodes(void *arr, s32 cnt) {
  * (41 per boot). Convert ONCE per sequence pointer; the same buffer may be
  * reused for several music slots, so a small registry keeps it idempotent.
  * ================================================================== */
-#define PS2_SEQ_MAX 64
-static void *ps2_seq_done[PS2_SEQ_MAX];
-static int ps2_seq_done_count;
-
 void ps2_seq_convert(void *ptr) {
     u8 *p = (u8 *) ptr;
     int i;
 
     if (p == NULL) return;
-    for (i = 0; i < ps2_seq_done_count; i++) {
-        if (ps2_seq_done[i] == ptr) return;
+    /* Idempotent per-word BE->LE conversion: valid LE track offsets are
+     * always < 1 MiB and division is < 65536, whereas raw BE non-zero
+     * values have non-zero upper bytes. Safe even across reused buffers or
+     * partial conversions. */
+    for (i = 0; i < 16; i++) {
+        if (*(u32 *) (p + i * 4) >= 0x00100000u) {
+            bswap32_at(p + i * 4);
+        }
     }
-    for (i = 0; i < 17; i++) {          /* 16 track offsets + division */
-        bswap32_at(p + i * 4);
-    }
-    if (ps2_seq_done_count < PS2_SEQ_MAX) {
-        ps2_seq_done[ps2_seq_done_count++] = ptr;
-    } else {
-        osSyncPrintf("[seq] FATAL: registry full (%d)\n", PS2_SEQ_MAX);
+    if (*(u32 *) (p + 64) >= 0x00010000u) {
+        bswap32_at(p + 64);
     }
 }
 

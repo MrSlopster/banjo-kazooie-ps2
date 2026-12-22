@@ -981,6 +981,8 @@ static void draw_triangles_tex_tex_col(float buf_vbo[], const size_t buf_vbo_num
     // draw base textire with plain white color
     draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride);
 
+    if (!cur_tex[1] || !cur_tex[1]->tex.Mem) return;
+
     // alpha test off, blending on, ztest to GEQUAL
     if (!do_blend) draw_set_blendmode(BMODE_BLEND);
     draw_update_env(0, 2, cur_shader->use_fog);
