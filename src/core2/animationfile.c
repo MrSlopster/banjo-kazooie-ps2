@@ -30,6 +30,11 @@ void animationfilebin_getBoneTransformList(BKAnimationFileBin *this, f32 progres
     f32 tmp_f22;
     BKAnimationFileElement *element;
     f32 sp54[3][3];
+#ifdef TARGET_PS2
+    if (this == NULL) {
+        return;
+    }
+#endif
 
     tmp_f22 = animationfilebin_func_8033ABA0(this, progress);
     element = this->elements;

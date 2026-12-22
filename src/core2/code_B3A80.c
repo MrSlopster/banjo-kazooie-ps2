@@ -424,6 +424,15 @@ void *assetcache_get(enum asset_e assetId) {
         osSyncPrintf("[ld] post-free id=%d\n", assetId);
 #endif
     }
+#ifdef TARGET_PS2
+    if ((s32) assetId >= 1 && (s32) assetId < 0x02CA) {
+        extern void ps2_anim_convert(void *buf, u32 size);
+        u32 anim_sz = (assetSectionRomMetaList[assetId].compFlag & 0x0001)
+            ? (u32) assetCacheCurrentSize
+            : (u32) comp_size;
+        ps2_anim_convert(uncompressed_file, anim_sz);
+    }
+#endif
     assetCacheCurrentIndex = assetCacheLength;
     assetCacheDependencyCount[assetCacheLength] = 1;
     assetCachePtrList[assetCacheLength] = uncompressed_file;

@@ -62,7 +62,13 @@ void animMtxList_setBoned(AnimMtxList **this_ptr, BKAnimationList *anim_list, Bo
     BKAnimation *animation;
     f32 tmp_f0;
     s32 pad94[1];
+#ifdef TARGET_PS2
+    /* [port] PS2: func_80345274/func_802515D4 read/write f32[3][3] (36 B);
+     * the decomp's f32 sp88[3] overflows GCC's stack frame into saved $s0-$s2. */
+    f32 sp88[3][3];
+#else
     f32 sp88[3];
+#endif
     s32 pad80[1];
     f32 sp74[4];
     f32 scale[3];

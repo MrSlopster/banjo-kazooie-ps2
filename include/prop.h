@@ -386,12 +386,28 @@ typedef struct {
             s16 position_z;
         };
     };
+#ifdef TARGET_PS2
+    u16 bit0:1;
+    u16 category:6;
+    u16 selector_or_radius:9; // selector / volume / diameter?
+#else
     u16 selector_or_radius:9; // selector / volume / diameter?
     u16 category:6;
     u16 bit0:1;
+#endif
     u16 actorId;
     u8 markerId;
     u8 padB;
+#ifdef TARGET_PS2
+    u32 scale:23;
+    u32 yaw:9;
+    u32 unk10_0:2; // is only for used in func_803303B8
+    u32 pad10_5:4;
+    u32 unk10_6:1; // isInitialized flag?
+    u32 pad10_7:1;
+    u32 unk10_19:12; // unk10_31 and unk10_19 seem to be related
+    u32 unk10_31:12; // unk10_31 and unk10_19 seem to be related
+#else
     u32 yaw:9;
     u32 scale:23;
     u32 unk10_31:12; // unk10_31 and unk10_19 seem to be related
@@ -400,6 +416,7 @@ typedef struct {
     u32 unk10_6:1; // isInitialized flag?
     u32 pad10_5:4;
     u32 unk10_0:2; // is only for used in func_803303B8
+#endif
 } NodeProp; // size = 20 (0x14) bytes
 
 typedef struct {

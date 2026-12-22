@@ -517,3 +517,21 @@ level/cutscene asset class feeding them is still big-endian.
 - `map=31` (`MAP_1F_CS_START_RAREWARE`): runs all 96 frames with **0 TLB misses**, rendering the soft-edged black circle iris transition, tilting blue/white skybox, lens flare glow, and white-out transition into `map=30`.
 - `map=30` (`MAP_1E_CS_START_NINTENDO`): spawns all intro actors (Banjo, Kazooie, etc.), runs 27+ frames with 0 traps.
 - Next frontier: `BKAnimationFileBin` byte-order conversion (`__anim_update_tripleBuffer` -> `animcommoncache_get` currently hits bogus ID `0x1d20` and NULL `animationfilebin_getBoneTransformList`).
+
+## 2026-12-22 (part 2) — BKAnimationFileBin + Union_glspline + animMtxList stack fix + backface culling + texcache flush
+
+### Root causes fixed
+1. **Animation asset conversion (`animationfile.h`, `animationfile.c`, `ps2_asset_convert.c`, `code_B3A80.c`)**:
+   - Added LSB-first bitfields for `BKAnimationFileElement` and `BKAnimationFileElementData` under `#ifdef TARGET_PS2`, added `ps2_anim_convert()` (swapping all 16-bit header/element/keyframe words with bounds checks), hooked into `assetcache_get()` for animation asset IDs `1..0x02C9`, and added a NULL guard in `animationfilebin_getBoneTransformList`.
+2. **Cutscene/path spline event nodes (`prop.h`, `ps2_asset_convert.c`, `code_B9770.c`)**:
+   - Root cause of the bogus `0x1d20` animation ID in `map=30`: `cube->prop1Ptr` entries with `bit0 == 1` are `Union_glspline` cutscene/path event nodes (5x 32-bit big-endian words with bitfields), not normal `NodeProp`s. Reversed `NodeProp` and `Union_glspline` bitfield order under `#ifdef TARGET_PS2`, handled `bit0 == 1` separately in `ps2_convert_cube_props` (keeping `unk4` as two LE `u16` halves so `NodeProp.bit0` stays valid, reassembled into `u32` in `func_803411B0`).
+3. **Stack buffer overflow in `animMtxList_setBoned` (`code_630D0.c`)**:
+   - The decomp declared `f32 sp88[3]` (12 B), while `func_80345274` / `func_802515D4` write/read `f32[3][3]` (36 B). Under GCC 15 `-O2`, this overflowed 24 bytes into saved `$s0-$s2` on the stack, corrupting `model_bin`/`gfx`/`mtx` in `modelRender_draw` with float values (`0x3f800000`, `0x3f41ccc4`). Fixed to `f32 sp88[3][3]` under `#ifdef TARGET_PS2`.
+4. **Inverted backface culling (`gfx_pc.c`)**:
+   - Removed the `#ifdef TARGET_PS2` inversion of `G_CULL_FRONT` / `G_CULL_BACK` in `gfx_sp_tri1` (which runs in standard OpenGL NDC space before Y-flip, so inverting it was dropping front faces and drawing only back faces). Rendered triangle counts in `map=30` jumped from ~53 to 119–309 per frame.
+5. **Texture-cache flush NULL deref (`gfx_pc.c`, `gfx_ps2_rapi.c`)**:
+   - When the 512-entry texture cache wrapped at `t=59.5s`, `gfx_ps2_flush_textures()` nulled `cur_tex[0..1]` without clearing `gfx_texture_cache.hashmap` or marking both tiles dirty, faulting in `gfx_ps2_set_sampler_parameters` / `gsKit_TexManager_bind`. Cleared hashmap and marked tiles dirty on flush, and guarded NULL `cur_tex` / `rendering_state.textures`.
+
+### Verified state
+- **PS2 PCSX2**: `map=31` (Rareware logo, ~353 frames) transitions cleanly into `map=30` (N64 intro forest/band cutscene, 1,700+ frames tested) with **0 TLB misses** across a 54-second run (and 1 late TLB miss in `func_803246F0` at `t=62.8s` in a 65-second run). Full textured 3D forest geometry (trees, bushes, ferns, wood) renders live.
+- **Native N64 ROM**: byte-exact match preserved (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).

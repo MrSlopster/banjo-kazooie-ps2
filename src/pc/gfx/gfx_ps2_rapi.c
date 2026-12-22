@@ -306,6 +306,7 @@ static inline uint32_t cm_to_ps2(const uint32_t val) {
 }
 
 static void gfx_ps2_set_sampler_parameters(int tile, bool linear_filter, uint32_t cms, uint32_t cmt) {
+    if (!cur_tex[tile]) return;
     cur_tex[tile]->tex.Filter = linear_filter ? GS_FILTER_LINEAR : GS_FILTER_NEAREST;
     cur_tex[tile]->clamp_s = cm_to_ps2(cms);
     cur_tex[tile]->clamp_t = cm_to_ps2(cmt);
@@ -1028,6 +1029,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
 
     if (cur_shader->used_textures[0]) {
+        if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return;
         draw_set_clamp(cur_tex[0]->clamp_s, cur_tex[0]->clamp_t);
         gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
     }

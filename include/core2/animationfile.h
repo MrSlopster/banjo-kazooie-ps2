@@ -5,15 +5,26 @@
 #include "core2/bonetransform.h"
 
 typedef struct bk_animation_file_element_data_s {
+#ifdef TARGET_PS2
+    u16 unk0_13 : 14;
+    u16 unk0_14 : 1;
+    u16 unk0_15 : 1;
+#else
     u16 unk0_15 : 1;
     u16 unk0_14 : 1;
     u16 unk0_13 : 14;
+#endif
     s16 unk2;
 } BKAnimationFileElementData;
 
 typedef struct bk_animation_file_element_s {
+#ifdef TARGET_PS2
+    u16 unk0_3 : 4;
+    u16 bone_id : 12;
+#else
     u16 bone_id : 12;
     u16 unk0_3 : 4;
+#endif
     s16 data_count;
     BKAnimationFileElementData data[];
 } BKAnimationFileElement;

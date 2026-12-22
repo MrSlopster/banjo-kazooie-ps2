@@ -388,6 +388,11 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
         // Pool is full. We just invalidate everything and start over.
         if (gfx_rapi->flush_textures) gfx_rapi->flush_textures();
         gfx_texture_cache.pool_pos = 0;
+        memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+        rendering_state.textures[0] = NULL;
+        rendering_state.textures[1] = NULL;
         node = &gfx_texture_cache.hashmap[hash];
         //puts("Clearing texture cache");
     }
@@ -1050,7 +1055,7 @@ static inline bool gfx_update_textures(const bool used_textures[2], const bool l
                 import_texture(i);
                 rdp.textures_changed[i] = false;
             }
-            if (linear_filter != rendering_state.textures[i]->linear_filter || rdp.texture_tile.cms != rendering_state.textures[i]->cms || rdp.texture_tile.cmt != rendering_state.textures[i]->cmt) {
+            if (rendering_state.textures[i] != NULL && (linear_filter != rendering_state.textures[i]->linear_filter || rdp.texture_tile.cms != rendering_state.textures[i]->cms || rdp.texture_tile.cmt != rendering_state.textures[i]->cmt)) {
                 gfx_flush();
                 gfx_rapi->set_sampler_parameters(i, linear_filter, rdp.texture_tile.cms, rdp.texture_tile.cmt);
                 rendering_state.textures[i]->linear_filter = linear_filter;
@@ -1468,25 +1473,12 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
         }
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
-#ifdef TARGET_PS2
-            /* [port] PS2: N64's front-face winding is the opposite of the GS's
-             * here. Measured: the N64 test rejects 96% of a model's triangles
-             * (1536 of 1600 per run) — i.e. the faces that should be visible
-             * were being dropped. Inverted for the PS2 build. */
-            case G_CULL_FRONT:
-                if (cross >= 0) return;
-                break;
-            case G_CULL_BACK:
-                if (cross <= 0) return;
-                break;
-#else
             case G_CULL_FRONT:
                 if (cross <= 0) return;
                 break;
             case G_CULL_BACK:
                 if (cross >= 0) return;
                 break;
-#endif
             case G_CULL_BOTH:
                 // Why is this even an option?
                 return;

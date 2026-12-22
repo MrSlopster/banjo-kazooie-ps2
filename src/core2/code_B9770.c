@@ -18,26 +18,48 @@ typedef struct {
     f32 unk0;
     u8 pad4[0x8];
     struct{
+#ifdef TARGET_PS2
+        u32 pad_bit11: 12;
+        u32 bit22: 11;
+        u32 pad_bit31: 9;
+#else
         u32 pad_bit31: 9;
         u32 bit22: 11;
         u32 pad_bit11: 12;
+#endif
     }unkC;
 } Struct_glspline_0;
 
 typedef struct {
+#ifdef TARGET_PS2
+    u32 bit0:       1;
+    u32 bit3:       3;
+    u32 bit15: 12;
+    u32 bit31: 16;
+#else
     u32 bit31: 16;
     u32 bit15: 12;
     u32 bit3:       3;
     u32 bit0:       1;
+#endif
 }Struct_glspline_t0_unk4_common;
 
 typedef struct {
+#ifdef TARGET_PS2
+    u32 bit0:       1;
+    u32 bit3:       3;
+    u32 bit7: 4;
+    u32 bit15:  8;
+    u32 bit30: 15;
+    u32 bit31:  1;
+#else
     u32 bit31:  1;
     u32 bit30: 15;
     u32 bit15:  8;
     u32 bit7: 4;
     u32 bit3:       3;
     u32 bit0:       1;
+#endif
 }Struct_glspline_t0_unk4_t7;
 
 typedef struct{
@@ -48,28 +70,55 @@ typedef struct{
         Struct_glspline_t0_unk4_t7 t7;
     }unk4;
     struct {
+#ifdef TARGET_PS2
+        u32 pad4_7:8;
+        u32 bit31:24;
+#else
         u32 bit31:24;
         u32 pad4_7:8;
+#endif
     }unk8;
     struct{
+#ifdef TARGET_PS2
+        u32 bit0:1;
+        u32 bit12:12;
+        u32 bit20:8;
+        u32 bit21:1;
+        u32 bit23:2;
+        u32 pad_bit31:8;
+#else
         u32 pad_bit31:8;
         u32 bit23:2;
         u32 bit21:1;
         u32 bit20:8;
         u32 bit12:12;
         u32 bit0:1;
+#endif
     }unkC;
     union {
         struct {
+#ifdef TARGET_PS2
+            u32 bit0:1;
+            u32 bit7:7;
+            u32 pad_bit31: 24;
+#else
             u32 pad_bit31: 24;
             u32 bit7:7;
             u32 bit0:1;
+#endif
         } common;
         struct {
+#ifdef TARGET_PS2
+            u32 bit0:1;
+            u32 pad_bit1:1;
+            u32 bit7:6;
+            u32 pad_bit31: 24;
+#else
             u32 pad_bit31: 24;
             u32 bit7:6;
             u32 pad_bit1:1;
             u32 bit0:1;
+#endif
         }t7;
         u32 word;
     } unk10;
@@ -78,6 +127,15 @@ typedef struct{
 typedef struct{
     f32 unk0;
     struct{
+#ifdef TARGET_PS2
+        u32 bit0: 1;
+        u32 bit3: 3;
+        u32 bit6: 3;
+        u32 bit15: 9;
+        u32 bit17: 2;
+        u32 bit19: 2;
+        u32 bit31: 12;
+#else
         u32 bit31: 12;
         u32 bit19: 2;
         u32 bit17: 2;
@@ -85,16 +143,32 @@ typedef struct{
         u32 bit6: 3;
         u32 bit3: 3;
         u32 bit0: 1;
+#endif
     }unk4;
     struct{
+#ifdef TARGET_PS2
+        u32 pad_bit7: 8;
+        u32 bit8: 1;
+        u32 bit9: 1;
+        u32 bit10: 1;
+        u32 bit21: 11;
+        u32 bit31: 10;
+#else
         u32 bit31: 10;
         u32 bit21: 11;
         u32 bit10: 1;
         u32 bit9: 1;
         u32 bit8: 1;
         u32 pad_bit7: 8;
+#endif
     } unk8;
     struct{
+#ifdef TARGET_PS2
+        u32 bit0 : 1;
+        u32 bit11:11;
+        u32 bit22:11;
+        u32 bit31:9;
+#else
 //     u32 padC_31:8;
 //     u32 unkC_23:2;
 //     u32 unkC_21:1;
@@ -103,14 +177,25 @@ typedef struct{
         u32 bit22:11;
         u32 bit11:11;
         u32 bit0 : 1;
+#endif
     }unkC;
     struct {
+#ifdef TARGET_PS2
+        u32 pad_bit0: 1;
+        u32 pad_bit3:3;
+        u32 bit4: 1;
+        u32 bit5: 1;
+        u32 bit6: 1;
+        u32 pad_bit19: 13;
+        u32 bit31: 12;
+#else
         u32 bit31: 12;
         u32 pad_bit19: 13;
         u32 bit6: 1;
         u32 bit5: 1;
         u32 bit4: 1;
         u32 pad_bit3:3;
+#endif
     }unk10;
 }Struct_glspline_t1;
 
@@ -118,12 +203,22 @@ typedef struct{
     f32 unk0;
     u8 pad0[0x8];
     struct{
+#ifdef TARGET_PS2
+        u32 bit0:1;
+        u32 pad_bit31:31;
+#else
         u32 pad_bit31:31;
         u32 bit0:1;
+#endif
     }unkC;
     struct {
+#ifdef TARGET_PS2
+        u32 bit0:1;
+        u32 pad_31:31;
+#else
         u32 pad_31:31;
         u32 bit0:1;
+#endif
     }unk10;
 }Struct_glspline_common;
 
@@ -477,6 +572,14 @@ void func_803411B0(void){
                     temp_v0_16->t1.unk8.pad_bit7 = D_80371E78;
 
                     bk_memcpy(var_s1_2, temp_v0_16, sizeof(Union_glspline));
+#ifdef TARGET_PS2
+                    {
+                        /* Reassemble unk4 u32 from the two LE u16 halves kept for NodeProp.bit0 */
+                        u16 hi = *(u16 *)((u8 *)var_s1_2 + 4);
+                        u16 lo = *(u16 *)((u8 *)var_s1_2 + 6);
+                        *(u32 *)((u8 *)var_s1_2 + 4) = ((u32)hi << 16) | (u32)lo;
+                    }
+#endif
 
                     var_s1_2++;
                     var_s2--;

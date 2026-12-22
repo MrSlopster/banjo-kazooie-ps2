@@ -668,27 +668,27 @@ void ps2_convert_cube_props(void *arr, s32 cnt, int is_node) {
 
     if (is_node) {
         for (i = 0; i < cnt; i++, p += sizeof(NodeProp)) {
-            NodeProp *np = (NodeProp *) p;
-            u16 w6  = ((u16) p[6]  << 8) | p[7];
-            u32 w12 = ((u32) p[12] << 24) | ((u32) p[13] << 16) | ((u32) p[14] << 8) | p[15];
-            u32 w16 = ((u32) p[16] << 24) | ((u32) p[17] << 16) | ((u32) p[18] << 8) | p[19];
-
-            bswap16_at(p + 0); bswap16_at(p + 2); bswap16_at(p + 4); /* pos */
-            bswap16_at(p + 8);                                        /* actorId */
-            /* Unpack BE bitfields into native LE C bitfields */
-            np->selector_or_radius = (w6 >> 7) & 0x1FFu;
-            np->category           = (w6 >> 1) & 0x3Fu;
-            np->bit0               =  w6       & 1u;
-
-            np->yaw   = (w12 >> 23) & 0x1FFu;
-            np->scale =  w12        & 0x7FFFFFu;
-
-            np->unk10_31 = (w16 >> 20) & 0xFFFu;
-            np->unk10_19 = (w16 >> 8)  & 0xFFFu;
-            np->pad10_7  = (w16 >> 7)  & 1u;
-            np->unk10_6  = (w16 >> 6)  & 1u;
-            np->pad10_5  = (w16 >> 2)  & 0xFu;
-            np->unk10_0  =  w16        & 3u;
+            u16 w6 = ((u16) p[6] << 8) | p[7];
+            if (w6 & 1u) {
+                /* Union_glspline event node (bit0 == 1):
+                 * w0=f32 unk0, w1=unk4 (kept as two LE u16 halves so NodeProp.bit0
+                 * at p+6 bit0 stays 1; reassembled in code_B9770.c), w2=unk8,
+                 * w3=unkC, w4=unk10 (also matches NodeProp.unk10_31/unk10_19). */
+                bswap32_at(p + 0);
+                bswap16_at(p + 4);
+                bswap16_at(p + 6);
+                bswap32_at(p + 8);
+                bswap32_at(p + 12);
+                bswap32_at(p + 16);
+            } else {
+                /* Normal NodeProp (bit0 == 0): bitfields in include/prop.h are
+                 * LSB-first under TARGET_PS2, so straight word swaps suffice. */
+                bswap16_at(p + 0); bswap16_at(p + 2); bswap16_at(p + 4); /* pos */
+                bswap16_at(p + 6);                                        /* selector/category/bit0 */
+                bswap16_at(p + 8);                                        /* actorId */
+                bswap32_at(p + 12);                                       /* yaw/scale */
+                bswap32_at(p + 16);                                       /* unk10_* */
+            }
         }
         return;
     }
@@ -800,6 +800,49 @@ void ps2_seq_convert(void *ptr) {
         ps2_seq_done[ps2_seq_done_count++] = ptr;
     } else {
         osSyncPrintf("[seq] FATAL: registry full (%d)\n", PS2_SEQ_MAX);
+    }
+}
+
+/* ==================================================================
+ * Animation bins (BKAnimationFileBin, include/core2/animationfile.h)
+ *
+ * Layout (all 16-bit big-endian fields):
+ *   header (8 B): s16 unk0, s16 unk2, s16 element_count, u16 pad
+ *   element_count x BKAnimationFileElement:
+ *     u16 {bone_id:12, unk0_3:4}, s16 data_count,
+ *     data_count x { u16 {unk0_15:1, unk0_14:1, unk0_13:14}, s16 unk2 }
+ * Bitfields in animationfile.h are LSB-first under TARGET_PS2, so swapping
+ * each 16-bit word in place converts the entire animation file cleanly.
+ * ================================================================== */
+void ps2_anim_convert(void *buf, u32 size) {
+    u8 *base = (u8 *) buf;
+    s16 element_count;
+    u32 off;
+    s32 i, j;
+
+    if (base == NULL || size < 8) return;
+    bswap16_at(base + 0);
+    bswap16_at(base + 2);
+    bswap16_at(base + 4);
+    bswap16_at(base + 6);
+
+    element_count = *(s16 *) (base + 4);
+    if (element_count < 0) return;
+
+    off = 8;
+    for (i = 0; i < element_count; i++) {
+        s16 data_count;
+        if (off + 4 > size) break;
+        bswap16_at(base + off + 0);
+        bswap16_at(base + off + 2);
+        data_count = *(s16 *) (base + off + 2);
+        off += 4;
+        if (data_count < 0 || off + (u32) data_count * 4 > size) break;
+        for (j = 0; j < data_count; j++) {
+            bswap16_at(base + off + 0);
+            bswap16_at(base + off + 2);
+            off += 4;
+        }
     }
 }
 
