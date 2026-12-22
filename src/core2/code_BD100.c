@@ -211,6 +211,12 @@ void func_803449FC(BKSpriteDisplayData *arg0){
 }
 
 BKSpriteDisplayData * func_80344A1C(BKSprite *arg0){
+#ifdef TARGET_PS2
+    {   /* [port] PS2: convert BKSprite before reading arg0->frameCnt */
+        extern void ps2_sprite_convert_ptr(void *buf);
+        ps2_sprite_convert_ptr(arg0);
+    }
+#endif
     s32 header_size; //s7
     BKSpriteDisplayData *s6;
     Gfx *gfx_end; //sp394

@@ -587,10 +587,13 @@ void gsworld_load(enum map_e map_id) {
 
     while (!file_isNextByteExpected(f, GS_WORLD_START_INDICATOR_0_END)) {
 #ifdef TARGET_PS2
-        {   /* [triage] level parser progress */
+        {   /* [triage] level parser progress. NOTE: in FILE_MODE_2_FROM_ASSET
+             * current_ptr/end_ptr are never set (file_read uses
+             * asset_current_ptr) — do NOT dereference them here (that was a
+             * TLB-miss red herring). */
             static int n;
-            if (n++ < 24) osSyncPrintf("[gl] it=%d cur=%p end=%p next=%02x\n", n,
-                                       f->current_ptr, f->end_ptr, (int) *(u8 *) f->current_ptr);
+            if (n++ < 24) osSyncPrintf("[gl] it=%d mode=%d acur=%p\n", n, (int) f->mode,
+                                       f->asset_current_ptr);
         }
 #endif
         if (file_isNextByteExpected(f, GS_WORLD_START_INDICATOR_2_UNUSED)) {

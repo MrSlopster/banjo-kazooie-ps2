@@ -18,6 +18,7 @@
  */
 #include <ultra64.h>
 #include "structs.h"
+#include "prop.h"
 
 #ifdef TARGET_PS2
 
@@ -52,6 +53,15 @@ static void ps2_mark_converted(s32 id) {
 /* convert one BKSprite asset in place (BE -> LE structure fields) */
 static void ps2_convert_sprite_fields(u8 *base) {
     s16 frameCnt = ps2_swap16(*(s16 *) (base + 0));
+    /* Validate before mutating: an already-converted LE sprite (e.g. reused
+     * buffer after map unload) will have BE frameCnt >= 256 or huge offsets. */
+    if (frameCnt <= 0 || frameCnt > 255) return;
+    u32 *offsets = (u32 *) (base + 16); /* offsets[] at 0x10 */
+    for (s32 i = 0; i < frameCnt; i++) {
+        u32 o = ps2_swap32(offsets[i]);
+        if (o > 0x200000u) return;
+    }
+
     *(s16 *) (base + 0) = frameCnt;
     *(s16 *) (base + 2) = ps2_swap16(*(s16 *) (base + 2));  /* type */
     *(s16 *) (base + 4) = ps2_swap16(*(s16 *) (base + 4));  /* unk4 */
@@ -60,9 +70,6 @@ static void ps2_convert_sprite_fields(u8 *base) {
     *(s16 *) (base + 10) = ps2_swap16(*(s16 *) (base + 10));/* unkA */
     *(u32 *) (base + 12) = ps2_swap32(*(u32 *) (base + 12));/* unkC */
 
-    if (frameCnt < 0) return;
-
-    u32 *offsets = (u32 *) (base + 16); /* offsets[] at 0x10 */
     for (s32 i = 0; i < frameCnt; i++) {
         offsets[i] = ps2_swap32(offsets[i]);
     }
@@ -237,92 +244,169 @@ static u16 ps2_rd_be16(const u8 *p) { return (u16) (((u16) p[0] << 8) | p[1]); }
 #define GEO_CMD_CAMERA      0x0F
 #define GEO_CMD_TEXWRAP     0x10
 
-/* swap the payload of one geo command (cmd/next_offset are swapped by the
- * caller after this, so the walk can still read next_offset) */
-static void ps2_convert_geo_cmd(u8 *p, u32 type, u32 span) {
-    u8 *q = p + 8;
-    switch (type) {
-        case GEO_CMD_UNK0:
-            bswap16_at(p + 8); bswap16_at(p + 10);            /* branch_offset, do_pitch_rotate */
-            bswap32_at(p + 12); bswap32_at(p + 16); bswap32_at(p + 20); /* position f32[3] */
-            break;
-        case GEO_CMD_SORT:
-            for (int i = 0; i < 6; i++) bswap32_at(p + 8 + i * 4); /* point_1[3], point_2[3] */
-            bswap16_at(p + 32); bswap16_at(p + 34);            /* flags, branch_offset_1 */
-            bswap32_at(p + 36);                                /* branch_offset_2 */
-            break;
-        case GEO_CMD_BONE:
-        case GEO_CMD_NOP:
-        case GEO_CMD_NOP2:
-        case GEO_CMD_NOP3:
-            break;                                             /* u8/s8 payload only */
-        case GEO_CMD_LOADDL:
-            bswap16_at(p + 8);                                 /* gfx_index */
-            break;
-        case GEO_CMD_SKINNING:
-            /* s16 gfx_index[] terminated by 0 (modelRender_geoCmd_SKINNING) */
-            for (q = p + 8; (u32) (q - p) + 2 <= span; q += 2) {
-                u16 v = ps2_rd_be16(q);
-                bswap16_at(q);
-                if (v == 0) break;
-            }
-            break;
-        case GEO_CMD_CALL:
-            bswap32_at(p + 8);                                 /* branch_offset */
-            break;
-        case GEO_CMD_LOADDL2:
-            bswap16_at(p + 8); bswap16_at(p + 10);             /* pad, gfx_index */
-            break;
-        case GEO_CMD_LOD:
-            for (int i = 0; i < 5; i++) bswap32_at(p + 8 + i * 4); /* max,min,position[3] */
-            bswap32_at(p + 28);                                /* branch_offset */
-            break;
-        case GEO_CMD_REFPOINT:
-            bswap16_at(p + 8); bswap16_at(p + 10);             /* index, anim_mtx_id */
-            bswap32_at(p + 12); bswap32_at(p + 16); bswap32_at(p + 20); /* point f32[3] */
-            break;
-        case GEO_CMD_SELECTOR: {
-            u16 n = ps2_rd_be16(p + 8);
-            bswap16_at(p + 8); bswap16_at(p + 10);             /* count, index */
-            for (u16 i = 0; i < n && (u32) (12 + i * 4) + 4 <= span; i++) {
-                bswap32_at(p + 12 + i * 4);                    /* branch_offsets[] */
-            }
-            break;
+/* Visited bitmap for recursive geo-list traversal (4-byte aligned offsets).
+ * 16384 bytes = 131072 bits -> covers up to 512 KiB of geo_list. */
+#define PS2_GEO_VIS_BYTES 16384
+static u8 s_geo_vis[PS2_GEO_VIS_BYTES];
+
+static void ps2_convert_geo_walk(u8 *base, u32 avail, u32 start_off, int depth) {
+    u32 off = start_off;
+    int guard = 0;
+
+    if (depth > 64) return;
+
+    while (off + 8 <= avail && guard++ < 4096) {
+        u32 bit = off >> 2;
+        if ((bit >> 3) < PS2_GEO_VIS_BYTES) {
+            if (s_geo_vis[bit >> 3] & (1u << (bit & 7))) return;
+            s_geo_vis[bit >> 3] |= (u8) (1u << (bit & 7));
         }
-        case GEO_CMD_DRAWDIST:
-            for (int i = 0; i < 7; i++) bswap16_at(p + 8 + i * 2); /* min[3], max[3], branch_offset */
-            break;
-        case GEO_CMD_UNKE:
-            for (int i = 0; i < 7; i++) bswap16_at(p + 8 + i * 2); /* position[3], distance, branch_offset, anim_mtx_id */
-            break;
-        case GEO_CMD_CAMERA:
-            bswap16_at(p + 8);                                 /* branch_offset; count/flags/ids are u8 */
-            break;
-        case GEO_CMD_TEXWRAP:
-            bswap32_at(p + 8);                                 /* mode */
-            break;
-        default:
-            break;                                             /* unknown: leave payload, still walk */
+
+        u8 *q = base + off;
+        u32 type = ps2_rd_be32(q);
+        s32 next = (s32) ps2_rd_be32(q + 4);
+        /* When next == 0 (end of sublist), allow payload up to avail - off. */
+        u32 span = (next > 8) ? (u32) next : (avail - off);
+        if (span > avail - off) span = avail - off;
+
+        /* Save branch targets BEFORE swapping, or read after swapping */
+        s32 br1 = 0, br2 = 0;
+        u16 sel_n = 0;
+        u8 *sel_arr = NULL;
+
+        switch (type) {
+            case GEO_CMD_UNK0:
+                if (span >= 24) {
+                    br1 = (s16) ps2_rd_be16(q + 8);
+                    bswap16_at(q + 8); bswap16_at(q + 10);
+                    bswap32_at(q + 12); bswap32_at(q + 16); bswap32_at(q + 20);
+                }
+                break;
+            case GEO_CMD_SORT:
+                if (span >= 40) {
+                    br1 = (s16) ps2_rd_be16(q + 34);
+                    br2 = (s32) ps2_rd_be32(q + 36);
+                    for (int i = 0; i < 6; i++) bswap32_at(q + 8 + i * 4);
+                    bswap16_at(q + 32); bswap16_at(q + 34);
+                    bswap32_at(q + 36);
+                }
+                break;
+            case GEO_CMD_BONE:
+                if (span >= 10) {
+                    br1 = (s32) q[8]; /* u8 branch_offset */
+                }
+                break;
+            case GEO_CMD_NOP:
+            case GEO_CMD_NOP2:
+            case GEO_CMD_NOP3:
+                break;
+            case GEO_CMD_LOADDL:
+                if (span >= 10) bswap16_at(q + 8);
+                break;
+            case GEO_CMD_SKINNING:
+                for (u8 *s = q + 8; (u32) (s - q) + 2 <= span; s += 2) {
+                    u16 v = ps2_rd_be16(s);
+                    bswap16_at(s);
+                    if (v == 0) break;
+                }
+                break;
+            case GEO_CMD_CALL:
+                if (span >= 12) {
+                    br1 = (s32) ps2_rd_be32(q + 8);
+                    bswap32_at(q + 8);
+                }
+                break;
+            case GEO_CMD_LOADDL2:
+                if (span >= 12) { bswap16_at(q + 8); bswap16_at(q + 10); }
+                break;
+            case GEO_CMD_LOD:
+                if (span >= 32) {
+                    br1 = (s32) ps2_rd_be32(q + 28);
+                    for (int i = 0; i < 5; i++) bswap32_at(q + 8 + i * 4);
+                    bswap32_at(q + 28);
+                }
+                break;
+            case GEO_CMD_REFPOINT:
+                if (span >= 24) {
+                    bswap16_at(q + 8); bswap16_at(q + 10);
+                    bswap32_at(q + 12); bswap32_at(q + 16); bswap32_at(q + 20);
+                }
+                break;
+            case GEO_CMD_SELECTOR:
+                if (span >= 12) {
+                    sel_n = ps2_rd_be16(q + 8);
+                    bswap16_at(q + 8); bswap16_at(q + 10);
+                    sel_arr = q + 12;
+                    for (u16 i = 0; i < sel_n && (u32) (12 + i * 4) + 4 <= span; i++) {
+                        bswap32_at(q + 12 + i * 4);
+                    }
+                }
+                break;
+            case GEO_CMD_DRAWDIST:
+                if (span >= 22) {
+                    br1 = (s16) ps2_rd_be16(q + 20);
+                    for (int i = 0; i < 7; i++) bswap16_at(q + 8 + i * 2);
+                }
+                break;
+            case GEO_CMD_UNKE:
+                if (span >= 22) {
+                    br1 = (s16) ps2_rd_be16(q + 16);
+                    for (int i = 0; i < 7; i++) bswap16_at(q + 8 + i * 2);
+                }
+                break;
+            case GEO_CMD_CAMERA:
+                if (span >= 10) {
+                    br1 = (s16) ps2_rd_be16(q + 8);
+                    bswap16_at(q + 8);
+                }
+                break;
+            case GEO_CMD_TEXWRAP:
+                if (span >= 12) bswap32_at(q + 8);
+                break;
+            default:
+                break;
+        }
+
+        bswap32_at(q);        /* cmd */
+        bswap32_at(q + 4);    /* next_offset */
+
+        /* Recurse into any branched sub-lists */
+        if (br1 != 0) {
+            s32 dst = (s32) off + br1;
+            if (dst >= 0 && (u32) dst < avail) {
+                ps2_convert_geo_walk(base, avail, (u32) dst, depth + 1);
+            }
+        }
+        if (br2 != 0) {
+            s32 dst = (s32) off + br2;
+            if (dst >= 0 && (u32) dst < avail) {
+                ps2_convert_geo_walk(base, avail, (u32) dst, depth + 1);
+            }
+        }
+        if (sel_arr != NULL) {
+            for (u16 i = 0; i < sel_n && (u32) (12 + i * 4) + 4 <= span; i++) {
+                s32 boff;
+                bk_memcpy(&boff, sel_arr + i * 4, 4);
+                if (boff != 0) {
+                    s32 dst = (s32) off + boff;
+                    if (dst >= 0 && (u32) dst < avail) {
+                        ps2_convert_geo_walk(base, avail, (u32) dst, depth + 1);
+                    }
+                }
+            }
+        }
+
+        if (next == 0) return;
+        if (next < 8 || (u32) next > avail - off) return;
+        off += (u32) next;
     }
 }
 
 static void ps2_convert_geo_list(u8 *p, u32 avail) {
-    u32 off = 0;
-    int guard = 0;
-    while (off + 8 <= avail && guard++ < 4096) {
-        u8 *q = p + off;
-        u32 type = ps2_rd_be32(q);
-        s32 next = (s32) ps2_rd_be32(q + 4);
-        u32 span = (next > 8) ? (u32) next : 8;
-
-        if (span > avail - off) span = avail - off;
-        ps2_convert_geo_cmd(q, type, span);
-        bswap32_at(q);        /* cmd */
-        bswap32_at(q + 4);    /* next_offset */
-        if (next == 0) return;
-        if (next < 8 || (u32) next > avail - off) return;  /* malformed */
-        off += (u32) next;
-    }
+    u32 vis_len = (avail + 31) >> 5;
+    if (vis_len > PS2_GEO_VIS_BYTES) vis_len = PS2_GEO_VIS_BYTES;
+    for (u32 i = 0; i < vis_len; i++) s_geo_vis[i] = 0;
+    ps2_convert_geo_walk(p, avail, 0, 0);
 }
 
 static void ps2_convert_vtx_list(u8 *p, u32 avail) {
@@ -464,6 +548,37 @@ static void ps2_convert_animation_list(u8 *p, u32 avail) {
     }
 }
 
+static void ps2_convert_anim_vtx_list(u8 *p, u32 avail) {
+    s16 count;
+    u32 off = 4;
+    if (avail < 4) return;
+    count = (s16) ps2_rd_be16(p);
+    bswap16_at(p); bswap16_at(p + 2);                         /* count, pad */
+    for (int i = 0; i < count; i++) {
+        u8 vtx_count;
+        if (off + 8 > avail) return;
+        bswap16_at(p + off + 0); bswap16_at(p + off + 2); bswap16_at(p + off + 4); /* coord[3] */
+        /* p[off+6] = anim_index (s8), p[off+7] = vtx_count (u8) */
+        vtx_count = p[off + 7];
+        off += 8;
+        if (off + (u32) vtx_count * 2 > avail) return;
+        for (int j = 0; j < vtx_count; j++) {
+            bswap16_at(p + off + j * 2);                      /* vtx_list[j] */
+        }
+        off += (u32) vtx_count * 2;
+    }
+}
+
+static void ps2_convert_anim_tex_list(u8 *p, u32 avail) {
+    if (avail < 32) return;
+    for (int i = 0; i < 4; i++) {
+        u8 *e = p + i * 8;
+        bswap16_at(e + 0);                                    /* frame_size */
+        bswap16_at(e + 2);                                    /* frame_cnt */
+        bswap32_at(e + 4);                                    /* frame_rate */
+    }
+}
+
 /* Detect + convert a model bin in place. Returns 1 if the buffer was a model. */
 int ps2_model_convert(void *buf, u32 size) {
     u8 *b = (u8 *) buf;
@@ -493,7 +608,7 @@ int ps2_model_convert(void *buf, u32 size) {
     }
     if (off[0] == 0 || off[3] == 0) return 0;       /* must have geo + vertex lists */
     vtx_count = (s16) ps2_rd_be16(b + off[3] + 20);
-    if (vtx_count <= 0 || off[3] + 24 + (u32) vtx_count * 16 > size) return 0;
+    if (vtx_count < 0 || off[3] + 24 + (u32) vtx_count * 16 > size) return 0;
 
     /* header: swap every multi-byte field */
     bswap32_at(b + 0);                              /* magic */
@@ -512,6 +627,8 @@ int ps2_model_convert(void *buf, u32 size) {
     if (off[6]) ps2_convert_collision_list(b + off[6], size - (u32) off[6]);
     if (off[7]) ps2_convert_camera_area_list(b + off[7], size - (u32) off[7]);
     if (off[8]) ps2_convert_mesh_list(b + off[8], size - (u32) off[8]);
+    if (off[9]) ps2_convert_anim_vtx_list(b + off[9], size - (u32) off[9]);
+    if (off[10]) ps2_convert_anim_tex_list(b + off[10], size - (u32) off[10]);
 
     {   /* fail-visible summary: first models only (print flood discipline) */
         static int shown;
@@ -525,6 +642,133 @@ int ps2_model_convert(void *buf, u32 size) {
     return 1;
 }
 
+
+/* ==================================================================
+ * Level cube props (NodeProp / Prop / OtherNode, include/prop.h)
+ *
+ * code7AF80_initCubeFromFile reads the prop lists with file_getNBytes
+ * (RAW block copy — file.c's swap-on-read never sees them), so every
+ * NodeProp/Prop stays big-endian in RAM: cube_spawnActors then fed
+ * byte-swapped actorIds (0x9300-style garbage) and garbage positions,
+ * and every spawn MISSED the spawnable list — the intro cutscene's
+ * actors never appeared. Convert ONCE at read time, in place.
+ *
+ * NodeProp (20 B): s16 pos[3]@0, u16 selector/category/bit0@6,
+ *                  u16 actorId@8, u8 markerId/pad@10, u32@12, u32@16
+ * Prop (12 B):     type-tag word@0 (actorProp marker ptr / spriteId /
+ *                  modelId), s16 pos[3]@4, u16 flags@10
+ *                  flags bit12 = isModelProp, bit13 = isActorProp
+ * OtherNode (12 B, replaces NodeProp): u32 bitfields@4 and @8
+ * ================================================================== */
+void ps2_convert_cube_props(void *arr, s32 cnt, int is_node) {
+    u8 *p = (u8 *) arr;
+    s32 i;
+
+    if (p == NULL || cnt < 0) return;
+
+    if (is_node) {
+        for (i = 0; i < cnt; i++, p += sizeof(NodeProp)) {
+            NodeProp *np = (NodeProp *) p;
+            u16 w6  = ((u16) p[6]  << 8) | p[7];
+            u32 w12 = ((u32) p[12] << 24) | ((u32) p[13] << 16) | ((u32) p[14] << 8) | p[15];
+            u32 w16 = ((u32) p[16] << 24) | ((u32) p[17] << 16) | ((u32) p[18] << 8) | p[19];
+
+            bswap16_at(p + 0); bswap16_at(p + 2); bswap16_at(p + 4); /* pos */
+            bswap16_at(p + 8);                                        /* actorId */
+            /* Unpack BE bitfields into native LE C bitfields */
+            np->selector_or_radius = (w6 >> 7) & 0x1FFu;
+            np->category           = (w6 >> 1) & 0x3Fu;
+            np->bit0               =  w6       & 1u;
+
+            np->yaw   = (w12 >> 23) & 0x1FFu;
+            np->scale =  w12        & 0x7FFFFFu;
+
+            np->unk10_31 = (w16 >> 20) & 0xFFFu;
+            np->unk10_19 = (w16 >> 8)  & 0xFFFu;
+            np->pad10_7  = (w16 >> 7)  & 1u;
+            np->unk10_6  = (w16 >> 6)  & 1u;
+            np->pad10_5  = (w16 >> 2)  & 0xFu;
+            np->unk10_0  =  w16        & 3u;
+        }
+        return;
+    }
+
+    for (i = 0; i < cnt; i++, p += sizeof(Prop)) {
+        Prop *pr = (Prop *) p;
+        u16 w10 = ((u16) p[10] << 8) | p[11];
+        int is_actor = (w10 & 1u) != 0;
+        int is_model = (w10 & 2u) != 0;
+
+        bswap16_at(p + 4); bswap16_at(p + 6); bswap16_at(p + 8);     /* pos */
+
+        if (is_model) {
+            u16 w0 = ((u16) p[0] << 8) | p[1];
+            u8 b11 = p[11];
+            pr->modelProp.modelId             = (w0 >> 4) & 0xFFFu;
+            pr->modelProp.pad0_19             =  w0       & 0xFu;
+            /* p[2]=yaw, p[3]=roll, p[10]=scale are single bytes */
+            pr->modelProp.padB_7              = (b11 >> 6) & 3u;
+            pr->modelProp.unkB_5              = (b11 >> 5) & 1u;
+            pr->modelProp.unkB_4              = (b11 >> 4) & 1u;
+            pr->modelProp.unk8_3              = (b11 >> 3) & 1u;
+            pr->modelProp.isCollisionResolved = (b11 >> 2) & 1u;
+            pr->modelProp.isModelProp         = (b11 >> 1) & 1u;
+            pr->modelProp.isActorProp         =  b11       & 1u;
+        } else if (!is_actor) {
+            u32 w0 = ((u32) p[0] << 24) | ((u32) p[1] << 16) | ((u32) p[2] << 8) | p[3];
+            pr->spriteProp.spriteId              = (w0 >> 20) & 0xFFFu;
+            pr->spriteProp.unk0_19               = (w0 >> 19) & 1u;
+            pr->spriteProp.rgb_remove_red        = (w0 >> 16) & 7u;
+            pr->spriteProp.rgb_remove_green      = (w0 >> 13) & 7u;
+            pr->spriteProp.rgb_remove_blue       = (w0 >> 10) & 7u;
+            pr->spriteProp.scale                 = (w0 >> 2)  & 0xFFu;
+            pr->spriteProp.isMirrored            = (w0 >> 1)  & 1u;
+            pr->spriteProp.pad0_0                =  w0        & 1u;
+
+            pr->spriteProp.frame                 = (w10 >> 11) & 0x1Fu;
+            pr->spriteProp.unk8_10               = (w10 >> 6)  & 0x1Fu;
+            pr->spriteProp.unk8_5                = (w10 >> 5)  & 1u;
+            pr->spriteProp.isNotFeatherEggOrNote = (w10 >> 4)  & 1u;
+            pr->spriteProp.unk8_3                = (w10 >> 3)  & 1u;
+            pr->spriteProp.isCollisionResolved   = (w10 >> 2)  & 1u;
+            pr->spriteProp.isModelProp           = (w10 >> 1)  & 1u;
+            pr->spriteProp.isActorProp           =  w10        & 1u;
+        } else {
+            /* ActorProp: +0 is a runtime marker pointer — leave it */
+            pr->actorProp.frame                 = (w10 >> 11) & 0x1Fu;
+            pr->actorProp.unk8_10               = (w10 >> 6)  & 0x1Fu;
+            pr->actorProp.isMirrored            = (w10 >> 5)  & 1u;
+            pr->actorProp.isNotFeatherEggOrNote = (w10 >> 4)  & 1u;
+            pr->actorProp.unk8_3                = (w10 >> 3)  & 1u;
+            pr->actorProp.isCollisionResolved   = (w10 >> 2)  & 1u;
+            pr->actorProp.isModelProp           = (w10 >> 1)  & 1u;
+            pr->actorProp.isActorProp           =  w10        & 1u;
+        }
+    }
+}
+
+void ps2_convert_other_nodes(void *arr, s32 cnt) {
+    u8 *p = (u8 *) arr;
+    s32 i;
+
+    if (p == NULL || cnt < 0) return;
+    /* OtherNode is a 20-byte view of NodeProp. Apply the OtherNode bit-clear
+     * in big-endian space first, then convert the whole array as NodeProp[]. */
+    for (i = 0; i < cnt; i++, p += sizeof(OtherNode)) {
+        u32 w4  = ((u32) p[4]  << 24) | ((u32) p[5]  << 16) | ((u32) p[6]  << 8) | p[7];
+        u32 w12 = ((u32) p[12] << 24) | ((u32) p[13] << 16) | ((u32) p[14] << 8) | p[15];
+        u32 w16 = ((u32) p[16] << 24) | ((u32) p[17] << 16) | ((u32) p[18] << 8) | p[19];
+        if ((w4 & 1u) && !(w12 & 1u)) {
+            w4  &= ~(3u << 16);   /* unk4_17 = 0 */
+            w16 &= ~(0xFu << 1);  /* unk10_4 = 0 */
+            p[4]  = (u8) (w4 >> 24);  p[5]  = (u8) (w4 >> 16);
+            p[6]  = (u8) (w4 >> 8);   p[7]  = (u8)  w4;
+            p[16] = (u8) (w16 >> 24); p[17] = (u8) (w16 >> 16);
+            p[18] = (u8) (w16 >> 8);  p[19] = (u8)  w16;
+        }
+    }
+    ps2_convert_cube_props(arr, cnt, 1);
+}
 
 /* ==================================================================
  * Music sequences (ALCMidiHdr, libaudio.h)

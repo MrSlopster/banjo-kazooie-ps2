@@ -228,6 +228,10 @@ bool asset_isCompressed(enum asset_e arg0){ //asset_compressed?
 BKSprite *codeB3A80_getSprite(enum asset_e sprite_id, BKSpriteDisplayData **arg1){
     BKSprite *s0;
     s0 = assetcache_get(sprite_id);
+#ifdef TARGET_PS2
+    /* [port] PS2: convert BKSprite before sprite_getUnk8/UnkA and func_80344A1C */
+    { extern void ps2_sprite_convert_ptr(void *buf); ps2_sprite_convert_ptr(s0); }
+#endif
     if(D_80383CD4[assetCacheCurrentIndex] == NULL){
         codeAEDA0_setSpriteDrawMode(-1);
         func_80338308(sprite_getUnk8(s0), sprite_getUnkA(s0));
@@ -275,6 +279,9 @@ void *assetcache_get(enum asset_e assetId) {
         assetCacheDependencyCount[i]++;
         return assetCachePtrList[i];
     }
+#ifdef TARGET_PS2
+    if ((s32) assetId < 0 || (s32) assetId >= 5575) return NULL;
+#endif
     comp_size = assetSectionRomMetaList[assetId+1].offset - assetSectionRomMetaList[assetId].offset;
     if(comp_size & 1) 
         comp_size++;

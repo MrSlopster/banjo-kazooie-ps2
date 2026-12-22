@@ -141,8 +141,8 @@ static struct Texture *last_tex;
 static struct Clip r_clip;
 static struct Viewport r_view;
 
-static bool z_test = true;
-static bool z_mask = false;
+static bool z_test = false;
+static bool z_mask = true;
 static bool z_decal = false;
 static float z_offset = 0.f;
 
@@ -311,20 +311,26 @@ static void gfx_ps2_set_sampler_parameters(int tile, bool linear_filter, uint32_
     cur_tex[tile]->clamp_t = cm_to_ps2(cmt);
 }
 
-static void gfx_ps2_set_depth_test(bool depth_test) {
-    z_test = depth_test;
-}
-
-static void gfx_ps2_set_depth_mask(bool z_upd) {
-    z_mask = !z_upd;
-
+static inline void draw_apply_zmask(const bool mask) {
     u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
 
     *p_data++ = GIF_TAG_AD(1);
     *p_data++ = GIF_AD;
 
-    *p_data++ = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, z_mask);
+    *p_data++ = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, mask);
     *p_data++ = GS_ZBUF_1 + gs_global->PrimContext;
+}
+
+static void gfx_ps2_set_depth_test(bool depth_test) {
+    z_test = depth_test;
+    /* [port] PS2 GS: ZTST=ALWAYS still writes Z unless ZMSK=1; match
+     * OpenGL/N64 semantics where disabled depth test never updates Z. */
+    draw_apply_zmask(z_mask || !z_test);
+}
+
+static void gfx_ps2_set_depth_mask(bool z_upd) {
+    z_mask = !z_upd;
+    draw_apply_zmask(z_mask || !z_test);
 }
 
 static void gfx_ps2_set_zmode_decal(bool zmode_decal) {
@@ -653,10 +659,10 @@ static inline void draw_update_env(const bool atest, const int ztest, const bool
 }
 
 static void draw_clear(const u64 color) {
-    const bool old_zmask = z_mask;
+    const bool eff_zmask = z_mask || !z_test;
     const bool old_tests = z_test || a_test;
 
-    if (old_zmask) gfx_ps2_set_depth_mask(true); // write Z on clear
+    if (eff_zmask) draw_apply_zmask(false); // write Z=0 on clear
     if (old_tests) draw_update_env(0, 1, false); // no alpha test, zpass=ALWAYS, no fog
     if (r_clip.x0 || r_clip.y0) draw_set_scissor(0, 0, gs_global->Width - 1, gs_global->Height - 1); // clear whole screen
 
@@ -674,7 +680,7 @@ static void draw_clear(const u64 color) {
     if (remain)
         gsKit_prim_sprite(gs_global, pos, 0, remain + pos, gs_global->Height, 0, color);
 
-    if (old_zmask) gfx_ps2_set_depth_mask(false); // mask Z again
+    if (eff_zmask) draw_apply_zmask(true); // restore Z mask
     if (old_tests) draw_update_env(a_test, z_test + (z_test && z_decal) + 1, false); // restore old tests
     if (r_clip.x0 || r_clip.y0) draw_set_scissor(r_clip.x0, r_clip.y0, r_clip.x1, r_clip.y1); // restore clip
 }
@@ -940,15 +946,11 @@ static void draw_triangles_tex_col_decal(float buf_vbo[], const size_t buf_vbo_n
 }
 
 static void draw_triangles_tex_col_col(float buf_vbo[], const size_t buf_vbo_num_tris, const size_t vtx_stride, const size_t tri_stride) {
-    // draw color base, color offset is 2 because we skip UVs
-    draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 3);
-
-    // alpha test off, special blending on, ztest to GEQUAL
-    draw_set_blendmode(BMODE_ADD);
-    draw_update_env(0, 2, cur_shader->use_fog);
-
-    // draw texture with blending on top, don't need to transform this time
-
+    /* [port] PS2: BK's 2-input textured combiners (e.g. (TEXEL0 - PRIM)*ENV + PRIM
+     * with PRIM=0, ENV=white) map INPUT_1=v0[6] (PRIM) and INPUT_2=v0[7] (ENV).
+     * The upstream SM64 2-pass path drew v0[7] (white!) as an opaque base and
+     * added TEXEL0 on top, turning every textured mesh solid white. Modulate
+     * TEXEL0 by INPUT_2 (v0[7]) directly with normal blending. */
     ColorQ c0 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
     ColorQ c1 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
     ColorQ c2 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
@@ -958,9 +960,9 @@ static void draw_triangles_tex_col_col(float buf_vbo[], const size_t buf_vbo_num
     register size_t i;
 
     for (i = 0; i < buf_vbo_num_tris; ++i, p += tri_stride) {
-        v0 = p + 0;
-        v1 = v0 + vtx_stride;
-        v2 = v1 + vtx_stride;
+        v0 = p + 0;           viewport_transform(v0);
+        v1 = v0 + vtx_stride; viewport_transform(v1);
+        v2 = v1 + vtx_stride; viewport_transform(v2);
         c0.rgba = ((u32 *)v0)[7]; c0.q = v0[3];
         c1.rgba = ((u32 *)v1)[7]; c1.q = v1[3];
         c2.rgba = ((u32 *)v2)[7]; c2.q = v2[3];
@@ -972,10 +974,6 @@ static void draw_triangles_tex_col_col(float buf_vbo[], const size_t buf_vbo_num
             c0.word, c1.word, c2.word
         );
     }
-
-    // restore old state
-    gfx_ps2_set_use_alpha(do_blend);
-    draw_update_env(a_test, z_test + (z_test && z_decal) + 1, cur_shader->use_fog);
 }
 
 static void draw_triangles_tex_tex_col(float buf_vbo[], const size_t buf_vbo_num_tris, const size_t vtx_stride, const size_t tri_stride) {

@@ -58,6 +58,17 @@ void __animcommoncache_loadAll(void) {
 }
 
 BKAnimationFileBin *animcommoncache_get(enum asset_e asset_id) {
+#ifdef TARGET_PS2
+    if ((s32) asset_id < ANIMATION_ASSETS_BEGIN || (s32) asset_id >= ANIMATION_ASSETS_END) {
+#if PS2_TRACE
+        static int s_bad_anim;
+        if (s_bad_anim++ < 5)
+            osSyncPrintf("[bad-anim] id=%d (0x%x) ra=%p\n", (int) asset_id, (unsigned) asset_id,
+                         __builtin_return_address(0));
+#endif
+        return NULL;
+    }
+#endif
     if (!animcommoncache_list[asset_id].ptr) {
         animcommoncache_list[asset_id].ptr = (BKAnimationFileBin *) assetcache_get(asset_id);
     }

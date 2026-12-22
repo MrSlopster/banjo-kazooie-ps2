@@ -857,6 +857,23 @@ void modelRender_geoCmd_CAMERA(Gfx **gfx, Mtx **mtx, struct bk_geo_cmd_s *data) 
 
 void modelRender_executeGeoCmds(Gfx **gfx, Mtx **mtx, struct bk_geo_cmd_s *data) {
     while (TRUE) {
+#ifdef TARGET_PS2
+        if (data->cmd > 0x10) {
+#if PS2_TRACE
+            static int s_bad_geo;
+            if (s_bad_geo++ < 20) {
+                osSyncPrintf("[badgeo] bin=%p magic=%08x geo_off=%08x data=%p off=%d cmd=%08x next=%08x\n",
+                             (void *) modelRenderModelBin,
+                             modelRenderModelBin ? (unsigned) modelRenderModelBin->magic_number : 0u,
+                             modelRenderModelBin ? (unsigned) modelRenderModelBin->geo_list_offset : 0u,
+                             (void *) data,
+                             modelRenderModelBin ? (int) ((u8 *) data - (u8 *) modelRenderModelBin) : -1,
+                             (unsigned) data->cmd, (unsigned) data->next_offset);
+            }
+#endif
+            return;
+        }
+#endif
         sGeoCmdList[data->cmd](gfx, mtx, data);
         if (data->next_offset == 0)
             return;

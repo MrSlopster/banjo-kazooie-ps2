@@ -494,3 +494,26 @@ hypothesis is **disproven** — the sequencer fix was necessary but not sufficie
 Next: the intro's own actors are apparently never spawned/drawn (only the sky
 object is). Check actor/marker spawn counts during the cutscene and whether the
 level/cutscene asset class feeding them is still big-endian.
+
+## 2026-12-22 — upstream sync, Z-mask + textured combiner + actor/model/sprite fixes; Rareware intro -> N64 intro live
+
+### Upstream sync
+- `banjo-kazooie` fast-forwarded to `origin/master` (`18dc6d2e`); 3 upstream commits cherry-picked cleanly onto `banjo-kazooie-ps2`'s `ps2` branch.
+- `ps2sdk` updated to `origin/master` (`f59ffda`) and `gsKit` to `origin/master` (`19e43bc`) in `ps2sdk-vol`.
+
+### Root causes fixed
+1. **Missing `return` in `func_8032FB80` (`code_A5BC0.c`)**: IDO preserved `$v0` across the tail call to `marker_init()`, whereas GCC 15 `-O2` dropped it, returning NULL to `baMarker_init` (6 TLB misses -> 0).
+2. **PS2 GS Z-write when depth test is disabled (`gfx_ps2_rapi.c`)**: `gDPFillRectangle` (batch 0, `depth_test=false`, `z=-1.0` -> PS2 `z=65535`) was writing `z=65535` into the center of the Z-buffer because GS `ZTST=ALWAYS` still writes Z unless `ZMSK=1`. Enforcing `ZMSK = z_mask || !z_test` eliminated the black center hole and revealed the full skybox.
+3. **Big-endian bitfields in `NodeProp`/`Prop`/`OtherNode` (`ps2_asset_convert.c`, `code_A5BC0.c`)**: plain word byte-swapping left C bitfields in reversed bit order on LE EE (`category`, `isModelProp`, `isActorProp`, `spriteId`, etc.), preventing cutscene actors from spawning. Rewrote `ps2_convert_cube_props` / `ps2_convert_other_nodes` to unpack BE bitfields into native struct fields, and replaced raw BE `((u16*)prop)` bit-shifts in `func_8032CD60`.
+4. **Model conversion completeness (`ps2_asset_convert.c`)**:
+   - Made `ps2_convert_geo_list` recursive with a visited bitmap across all `branch_offset` targets (`UNK0`, `SORT`, `BONE`, `CALL`, `LOD`, `SELECTOR`, `DRAWDIST`, `UNKE`, `CAMERA`) and fixed `next == 0` payload span.
+   - Added `ps2_convert_anim_vtx_list` (`off[9]`) and `ps2_convert_anim_tex_list` (`off[10]`) — unconverted `anim_vertices_list` in `ASSET_3A6_MODEL_INTRO_N64_CUBE` had been overwriting `geo_list`.
+   - Relaxed `vtx_count <= 0` -> `vtx_count < 0` so valid zero-vertex dummy models (`id=1081`) convert cleanly.
+5. **Stack overflow in `gfx_pc.c`**: `import_texture_*` allocated up to 32 KiB `rgba32_buf` arrays on thread5's N64-sized stack, crashing into `bk_rom_data`. Moved to a shared 32 KiB static buffer; also added `line_size_bytes == 0` divide-by-zero guard in `import_texture()`.
+6. **Textured 2-input combiner (`gfx_ps2_rapi.c`) + 2-cycle fold (`gfx_pc.c`)**: `draw_triangles_tex_col_col` was drawing `INPUT_2` (`ENV = white`) as an opaque base and additively blending `TEXEL0` on top, turning every textured mesh solid white. Changed to direct `TEXEL0 * INPUT_2` modulation with normal blending.
+7. **Sprite conversion ordering (`code_B3A80.c`, `code_BD100.c`, `ps2_asset_convert.c`)**: convert `BKSprite` in `codeB3A80_getSprite` and `func_80344A1C` before reading `frameCnt`/`unk8`/`unkA`, with BE pre-validation in `ps2_convert_sprite_fields`.
+
+### Verified state
+- `map=31` (`MAP_1F_CS_START_RAREWARE`): runs all 96 frames with **0 TLB misses**, rendering the soft-edged black circle iris transition, tilting blue/white skybox, lens flare glow, and white-out transition into `map=30`.
+- `map=30` (`MAP_1E_CS_START_NINTENDO`): spawns all intro actors (Banjo, Kazooie, etc.), runs 27+ frames with 0 traps.
+- Next frontier: `BKAnimationFileBin` byte-order conversion (`__anim_update_tripleBuffer` -> `animcommoncache_get` currently hits bogus ID `0x1d20` and NULL `animationfilebin_getBoneTransformList`).

@@ -201,6 +201,77 @@ void func_8032CD60(Prop *prop) {
     bool var_t5;
     s32 var_v1;
 
+#ifdef TARGET_PS2
+    /* [port] PS2: replace raw BE ((u16*)prop) shifts with native struct bitfields */
+    var_v0 = prop->isActorProp ? func_80330F50(prop->actorProp.marker)
+           : propModelList_getSprite(prop->spriteProp.spriteId);
+    if ((var_v0 != NULL) && ((var_v0->unkC.bit27 != 0))) {
+        sp48 = var_v0->unkC.bit31;
+        sp44 = var_v0->unkC.bit27;
+        sp40 = var_v0->unkC.bit24;
+        sp3C = var_v0->unkC.bit22;
+        frame_count = var_v0->frameCnt;
+        if (sp48 == 0 || frame_count <= 0) return;
+        sp34 = (sp44 == 1) || (sp44 == 2U);
+        sp30 = (sp44 == 3) ? frame_count : (frame_count - sp34) * 2;
+        if (sp30 <= 0) return;
+
+        sp2C = (s32)((u32)prop->spriteProp.unk8_10 * sp30) / 32;
+        var_v1 = (((globalTimer_getTime() % (sp30 * sp48)) / sp48) + sp2C) % sp30;
+        var_t5 = 0;
+        switch (sp40) {
+            default:
+                sp40 = 0;
+                break;
+            case 1:
+                sp40 = (prop->spriteProp.unk8_10 & 2) ? 1 : 0;
+                break;
+            case 2:
+                sp40 = 1;
+                break;
+            case 3:
+                sp40 = prop->spriteProp.isMirrored;
+                break;
+        }
+
+        switch(sp44){
+            case 4:
+                var_t5 = frame_count <= var_v1;
+            case 1:
+                sp3C = frame_count <= var_v1;
+                break;
+            case 2:
+                var_t5 = frame_count <= var_v1;
+            default:
+                switch (sp3C) {
+                    case 1:
+                        sp3C = (prop->spriteProp.unk8_10 & 1) ? 1 : 0;
+                        break;
+                    case 2:
+                        sp3C = 1;
+                        break;
+                    default:
+                        sp3C = prop->isActorProp ? prop->actorProp.isMirrored
+                                                 : prop->spriteProp.isMirrored;
+                        break;
+                }
+                break;
+        }
+
+        if ((sp3C ^ sp40 ^ var_t5)) {
+            var_v1 = sp30 - var_v1;
+        }
+
+        var_v1 += (sp34) ? sp40 : -sp40;
+        var_v1 = (var_v1 < 0) ? var_v1 + frame_count : var_v1 % frame_count;
+        prop->spriteProp.frame = var_v1;
+        if (prop->isActorProp) {
+            prop->spriteProp.unk8_5 = sp3C;
+        } else {
+            prop->spriteProp.isMirrored = sp3C;
+        }
+    }
+#else
     var_v0 = ((u32)(((u16*)prop)[5]) & 1) ? func_80330F50(prop->actorProp.marker)
            : propModelList_getSprite((u32)(((u16*)prop)[0]) >> 4);
     if ((var_v0 != NULL) && ((var_v0->unkC.bit27 != 0))) {
@@ -275,6 +346,7 @@ void func_8032CD60(Prop *prop) {
             prop->spriteProp.isMirrored = sp3C;
         }
     }
+#endif
 }
 
 void cube_sortAbsolute(Cube *cube){
@@ -920,6 +992,10 @@ void code7AF80_initCubeFromFile(File *file_ptr, Cube *cube) {
         cube->prop1Ptr = (NodeProp*) bk_malloc(cube1_count * sizeof(NodeProp));
         node_prop_ptr = (NodeProp*) bk_malloc(cube1_count * sizeof(NodeProp));
         file_getNBytes_ifExpected(file_ptr, CUBE_PROP_1_LIST_START_INDICATOR, node_prop_ptr, cube->prop1Cnt * sizeof(NodeProp));
+#ifdef TARGET_PS2
+        /* [port] raw block copy left the NodeProp list big-endian */
+        { extern void ps2_convert_cube_props(void *, s32, int); ps2_convert_cube_props(node_prop_ptr, cube->prop1Cnt, 1); }
+#endif
         __codeA5BC0_initPropPointerForCube(node_prop_ptr, cube, cube1_count);
         
     } else if (file_getByte_ifExpected(file_ptr, CUBE_PROP_1_OTHER_INDICATOR, &cube1_count)) {
@@ -927,12 +1003,19 @@ void code7AF80_initCubeFromFile(File *file_ptr, Cube *cube) {
         cube->prop1Ptr = (NodeProp*) bk_malloc(cube1_count * sizeof(OtherNode));
         node_prop_ptr = (NodeProp*) bk_malloc(cube1_count * sizeof(OtherNode));
         file_getNBytes_ifExpected(file_ptr, CUBE_PROP_1_OTHER_LIST_START_INDICATOR, node_prop_ptr, cube->prop1Cnt * sizeof(OtherNode));
+#ifdef TARGET_PS2
+        /* [port] raw block copy left the OtherNode/NodeProp list big-endian;
+         * ps2_convert_other_nodes applies the OtherNode bit-clear and converts
+         * the full 20-byte NodeProp layout. */
+        { extern void ps2_convert_other_nodes(void *, s32); ps2_convert_other_nodes(node_prop_ptr, cube->prop1Cnt); }
+#else
         for(other_prop_ptr = (OtherNode *)node_prop_ptr; other_prop_ptr < (OtherNode*)&node_prop_ptr[cube1_count]; other_prop_ptr++){
             if(other_prop_ptr->unk4_0 && !other_prop_ptr->unkC_0){
                 other_prop_ptr->unk4_17 = 0;
                 other_prop_ptr->unk10_4 = 0;
             }
         }
+#endif
         __codeA5BC0_initPropPointerForCube(node_prop_ptr, cube, cube1_count);
     }
 
@@ -950,6 +1033,10 @@ void code7AF80_initCubeFromFile(File *file_ptr, Cube *cube) {
         cube->prop2Cnt = prop2_count;
         cube->prop2Ptr = (Prop *) bk_malloc(prop2_count * sizeof(Prop));
         file_getNBytes_ifExpected(file_ptr, CUBE_PROP_2_LIST_START_INDICATOR, cube->prop2Ptr, cube->prop2Cnt * sizeof(Prop));
+#ifdef TARGET_PS2
+        /* [port] raw block copy left the Prop list big-endian */
+        { extern void ps2_convert_cube_props(void *, s32, int); ps2_convert_cube_props(cube->prop2Ptr, cube->prop2Cnt, 0); }
+#endif
         for(this_prop2 = cube->prop2Ptr; this_prop2 < cube->prop2Ptr + prop2_count; this_prop2++){
                 this_prop2->isNotFeatherEggOrNote = TRUE;
                 if (this_prop2->isModelProp) {
@@ -1259,7 +1346,12 @@ ActorMarker * func_8032FB80(f32 *pos, MarkerDrawFunc arg1, int arg2, enum asset_
     sp24[0] = pos[0];
     sp24[1] = pos[1];
     sp24[2] = pos[2];
+#ifdef TARGET_PS2
+    /* [port] IDO left $v0 from tail call; GCC -O2 treats missing return as UB */
+    return marker_init(sp24, arg1, arg2, model_id, arg4);
+#else
     marker_init(sp24, arg1, arg2, model_id, arg4);
+#endif
 }
 
 ActorMarker * func_8032FBE4(f32 *pos, MarkerDrawFunc arg1, int arg2, enum asset_e model_id){

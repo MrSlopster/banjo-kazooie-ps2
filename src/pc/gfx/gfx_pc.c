@@ -133,6 +133,9 @@ struct ColorCombiner {
     struct ShaderProgram *prg;
     uint8_t shader_input_mapping[2][4];
     bool tex_decal;
+#ifdef TARGET_PS2
+    bool ps2_fold_k;
+#endif
 };
 
 static struct ColorCombiner color_combiner_pool[64];
@@ -190,6 +193,13 @@ static struct RDP {
     bool viewport_or_scissor_changed;
     void *z_buf_address;
     void *color_image_address;
+#ifdef TARGET_PS2
+    /* [port] PS2: 2-cycle combine fold. The fold is recognised when the combine
+     * command is decoded, but only applied when the primitive is drawn in
+     * 2-cycle mode (the DL can set the cycle type after the combine). */
+    bool ps2_fold_ok;
+    uint32_t ps2_cc_folded;
+#endif
 } rdp;
 
 static struct RenderingState {
@@ -294,6 +304,9 @@ static struct ShaderProgram *gfx_lookup_or_create_shader_program(uint32_t shader
 static void gfx_generate_cc(struct ColorCombiner *comb, uint32_t cc_id) {
     uint8_t c[2][4];
     uint32_t shader_id = (cc_id >> 24) << 24;
+#ifdef TARGET_PS2
+    shader_id = ((cc_id >> 24) & 0xF) << 24; /* bit 28 is the 2-cycle fold flag, not a shader option */
+#endif
     uint8_t shader_input_mapping[2][4] = {{0}};
     for (int i = 0; i < 4; i++) {
         c[0][i] = (cc_id >> (i * 3)) & 7;
@@ -334,6 +347,9 @@ static void gfx_generate_cc(struct ColorCombiner *comb, uint32_t cc_id) {
         }
     }
     comb->cc_id = cc_id;
+#ifdef TARGET_PS2
+    comb->ps2_fold_k = (cc_id & (1u << 28)) != 0;
+#endif
     comb->prg = gfx_lookup_or_create_shader_program(shader_id);
     comb->tex_decal = (shader_id == 0x01045A00 || shader_id == 0x01200A00 || shader_id == 0x0000038D || shader_id == 0x0120038D); // HACK: use flags for this
     memcpy(comb->shader_input_mapping, shader_input_mapping, sizeof(shader_input_mapping));
@@ -392,8 +408,10 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     return false;
 }
 
+static uint8_t s_ps2_tex_import_buf[32768] __attribute__((aligned(16)));
+
 static inline void import_texture_rgba16_convert(const uint32_t width, const uint32_t height, const int tile) {
-    uint8_t rgba32_buf[8192];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
 
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes / 2; i++) {
         uint16_t col16 = (rdp.loaded_texture[tile].addr[2 * i] << 8) | rdp.loaded_texture[tile].addr[2 * i + 1];
@@ -411,7 +429,7 @@ static inline void import_texture_rgba16_convert(const uint32_t width, const uin
 }
 
 static inline void import_texture_rgba16_swap(const uint32_t width, const uint32_t height, const int tile) {
-    uint16_t rgba16_buf[4096];
+    uint16_t *rgba16_buf = (uint16_t *) s_ps2_tex_import_buf;
 
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes / 2; i++) {
         const uint16_t col16 = (rdp.loaded_texture[tile].addr[2 * i] << 8) | rdp.loaded_texture[tile].addr[2 * i + 1];
@@ -442,7 +460,7 @@ static void import_texture_rgba32(int tile) {
 }
 
 static void import_texture_ia4(int tile) {
-    uint8_t rgba32_buf[32768];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes * 2; i++) {
         uint8_t byte = rdp.loaded_texture[tile].addr[i / 2];
@@ -465,7 +483,7 @@ static void import_texture_ia4(int tile) {
 }
 
 static void import_texture_ia8(int tile) {
-    uint8_t rgba32_buf[32768];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
 
 #ifdef GFX_NO_MIRRORED_REPEAT
     // mirror the texture by hand
@@ -530,7 +548,7 @@ static void import_texture_ia8(int tile) {
 }
 
 static void import_texture_ia16(int tile) {
-    uint8_t rgba32_buf[8192];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes / 2; i++) {
         uint8_t intensity = rdp.loaded_texture[tile].addr[2 * i];
@@ -551,7 +569,7 @@ static void import_texture_ia16(int tile) {
 }
 
 static void import_texture_i4(int tile) {
-    uint8_t rgba32_buf[32768];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
 
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes * 2; i++) {
         uint8_t byte = rdp.loaded_texture[tile].addr[i / 2];
@@ -573,7 +591,7 @@ static void import_texture_i4(int tile) {
 }
 
 static void import_texture_i8(int tile) {
-    uint8_t rgba32_buf[16384];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
 
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes; i++) {
         uint8_t intensity = rdp.loaded_texture[tile].addr[i];
@@ -594,7 +612,7 @@ static void import_texture_i8(int tile) {
 
 
 static void import_texture_ci4(int tile) {
-    uint8_t rgba32_buf[32768];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes * 2; i++) {
         uint8_t byte = rdp.loaded_texture[tile].addr[i / 2];
@@ -617,7 +635,7 @@ static void import_texture_ci4(int tile) {
 }
 
 static void import_texture_ci8(int tile) {
-    uint8_t rgba32_buf[16384];
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes; i++) {
         uint8_t idx = rdp.loaded_texture[tile].addr[i];
@@ -641,6 +659,15 @@ static void import_texture_ci8(int tile) {
 static void import_texture(int tile) {
     uint8_t fmt = rdp.texture_tile.fmt;
     uint8_t siz = rdp.texture_tile.siz;
+
+#ifdef TARGET_PS2
+    /* [port] PS2: guard against line_size_bytes == 0 (MIPS divu traps on /0)
+     * and NULL texture pointers (e.g. unresolved segment). */
+    if (rdp.texture_tile.line_size_bytes == 0 || rdp.loaded_texture[tile].addr == NULL ||
+        rdp.loaded_texture[tile].size_bytes == 0) {
+        return;
+    }
+#endif
     
     if (gfx_texture_cache_lookup(tile, &rendering_state.textures[tile], rdp.loaded_texture[tile].addr, fmt, siz)) {
         return;
@@ -971,6 +998,11 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 
 static inline struct ColorCombiner *gfx_pick_combiner(bool *out_use_fog, bool *out_use_alpha) {
     uint32_t cc_id = rdp.combine_mode;
+#ifdef TARGET_PS2
+    if (rdp.ps2_fold_ok && ((rdp.other_mode_h >> 20) & 3) == G_CYC_2CYCLE) {
+        cc_id = rdp.ps2_cc_folded;
+    }
+#endif
 
     bool use_alpha = (rdp.other_mode_l & (G_BL_A_MEM << 18)) == 0;
     const bool use_fog = (rdp.other_mode_l >> 30) == G_BL_CLR_FOG;
@@ -1175,6 +1207,18 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                         color = &rdp.prim_color;
                         break;
                     case CC_SHADE:
+#ifdef TARGET_PS2
+                        if (comb->ps2_fold_k) {
+                            /* 2-cycle fold: colour = SHADE * K, K = (1 - PRIM) * ENV + PRIM */
+                            static union RGBA k_color;
+                            k_color.r = (uint8_t) ((v_arr[i]->color.r * (rdp.prim_color.r + rdp.env_color.r - (rdp.prim_color.r * rdp.env_color.r) / 255)) / 255);
+                            k_color.g = (uint8_t) ((v_arr[i]->color.g * (rdp.prim_color.g + rdp.env_color.g - (rdp.prim_color.g * rdp.env_color.g) / 255)) / 255);
+                            k_color.b = (uint8_t) ((v_arr[i]->color.b * (rdp.prim_color.b + rdp.env_color.b - (rdp.prim_color.b * rdp.env_color.b) / 255)) / 255);
+                            k_color.a = v_arr[i]->color.a;
+                            color = &k_color;
+                            break;
+                        }
+#endif
                         color = &v_arr[i]->color;
                         break;
                     case CC_ENV:
@@ -1967,6 +2011,59 @@ unsigned int ps2_gfx_op_count(unsigned int op) { return g_dbg_op[op & 0xFF]; }
 void ps2_gfx_op_reset(void) { memset(g_dbg_op, 0, sizeof g_dbg_op); }
 #endif
 
+#ifdef TARGET_PS2
+/* [port] PS2: fold BK's 2-cycle combine modes into the single (a-b)*c+d the
+ * interpreter can evaluate.
+ *
+ * The RDP runs pass 1 first; its output is COMBINED in pass 2. gfx_run_dl only
+ * decoded pass 1 and treated COMBINED as 0, so a mode whose pass 2 is
+ * "COMBINED * SHADE" collapsed to black — which is why the vertex-coloured
+ * gradient background rendered black.
+ *
+ * Mux layout for this GBI (gbi.h GCCc0/GCCc1), raw from the command words:
+ *   w0: a0[23:20] c0[19:15] Aa0[14:12] Ac0[11:9] a1[8:5] c1[4:0]
+ *   w1: b0[31:28] d0[17:15] Ab0[14:12] Ad0[11:9] b1[27:24] Aa1[23:21] Ac1[20:18] d1[8:6] Ab1[5:3] Ad1[2:0]
+ * Both intro modes are the same family:
+ *   pass 1 rgb = (M - PRIM)*ENV + PRIM, alpha = pass-1 expression
+ *   pass 2 rgb = COMBINED * SHADE,  alpha = COMBINED * ENV_A
+ * with M = TEXEL0 (textured) or M = 1 (G_CCMUX_1 == 6: plain vertex colour).
+ * Result: rgb = M' * SHADE, where M' is TEXEL0, or a constant K = (1-PRIM)*ENV+PRIM
+ * applied to the vertex colour on the CPU (ps2_fold_k), so it tracks later
+ * SetPrim/SetEnv. The alpha's "* ENV_A" is dropped (assumed opaque). */
+#define PS2_CC_FOLD_K (1u << 28)
+static void ps2_fold_combine(Gfx *cmd) {
+    uint32_t w0 = cmd->words.w0, w1 = cmd->words.w1;
+    uint32_t a0 = (w0 >> 20) & 0xF, c0 = (w0 >> 15) & 0x1F, Aa0 = (w0 >> 12) & 7, Ac0 = (w0 >> 9) & 7;
+    uint32_t a1 = (w0 >> 5) & 0xF, c1 = w0 & 0x1F;
+    uint32_t b0 = (w1 >> 28) & 0xF, d0 = (w1 >> 15) & 7, Ab0 = (w1 >> 12) & 7, Ad0 = (w1 >> 9) & 7;
+    uint32_t b1 = (w1 >> 24) & 0xF, Aa1 = (w1 >> 21) & 7, Ac1 = (w1 >> 18) & 7;
+    uint32_t d1 = (w1 >> 6) & 7, Ab1 = (w1 >> 3) & 7, Ad1 = w1 & 7;
+    uint32_t rgb, alpha;
+
+    rdp.ps2_fold_ok = false;
+    /* pass 2: rgb = (COMBINED - 0) * SHADE + 0 ; alpha = (COMBINED - 0) * ENV_A + 0 */
+    if (!(a1 == 0 && b1 == 0xF && d1 == 7 && c1 == G_CCMUX_SHADE)) return;
+    if (!(Aa1 == 0 && Ab1 == 7 && Ad1 == 7 && Ac1 == G_ACMUX_ENVIRONMENT)) return;
+    /* pass 1 wrapper: (M - PRIM) * ENV + PRIM */
+    if (!(b0 == G_CCMUX_PRIMITIVE && c0 == G_CCMUX_ENVIRONMENT && d0 == G_CCMUX_PRIMITIVE)) return;
+
+    if (a0 == G_CCMUX_TEXEL0) {
+        /* TEXEL0 * SHADE: the backend's textured-modulate path */
+        rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
+    } else if (a0 == G_CCMUX_1) {
+        /* K * SHADE with K = (1 - PRIM) * ENV + PRIM a per-primitive constant:
+         * emitted as the single SHADE input, with K applied on the CPU when the
+         * vertex colour is built (the backend cannot multiply two vertex inputs). */
+        rgb = color_comb(0, 0, 0, G_CCMUX_SHADE) | PS2_CC_FOLD_K;
+    } else {
+        return;
+    }
+    alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
+    rdp.ps2_cc_folded = rgb | (alpha << 12);
+    rdp.ps2_fold_ok = true;
+}
+#endif
+
 static void gfx_run_dl(Gfx* cmd) {
     int dummy = 0;
 #ifdef TARGET_PS2
@@ -2138,6 +2235,9 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_dp_set_blend_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
             case G_SETCOMBINE:
+#ifdef TARGET_PS2
+                ps2_fold_combine(cmd);
+#endif
                 gfx_dp_set_combine_mode(
                     color_comb(C0(20, 4), C1(28, 4), C0(15, 5), C1(15, 3)),
                     color_comb(C0(12, 3), C1(12, 3), C0(9, 3), C1(9, 3)));
