@@ -558,3 +558,16 @@ level/cutscene asset class feeding them is still big-endian.
   - `map=31` (Rareware) → `map=30` (N64 intro) → press Start (`Return`) → **`mode=7 map=2` (Banjo-Kazooie™ Title Screen**, full-color logo, `©1998 NINTENDO/RARE`, Mumbo's Mountain background) → press Start (`Return`) → **`map=145` (`MAP_91_FILE_SELECT` — Banjo's House**, rendering Tooty's framed picture, daisy wallpaper, and flower vase).
 - **Native N64 ROM**: byte-exact match preserved (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).
 - **Next frontier**: 3D near-plane clipping (diagonal cut on polygons crossing near plane / GS XYZ2 bounds), NULL `Mtx*` guard in `gfx_run_dl` (`0x2a42f4`), and `audsrv` audio output.
+
+## 2026-12-22 (part 4) — 0 TLB misses through Title Screen -> File Select -> New Game 1
+
+### Root causes fixed
+- **`gfx_pc.c`**:
+  - Added NULL pointer guards in `gfx_sp_matrix`, `gfx_sp_vertex`, and `G_DL` branch/call targets, plus a zero-word (`opcode 00, w0=0, w1=0`) bailout in `gfx_run_dl` so a NULL/zero display list cannot wedge the graphics thread.
+  - Fixed `if (!clip_or && clip_and)` -> `if (!clip_or)` in `gfx_clip_triangle` so in-frustum triangles take the fast path.
+
+### Verified state
+- **PS2 PCSX2**: **0 TLB misses** across a full 60-second / 1,025-frame run through 5 consecutive maps:
+  - `map=31` (Rareware logo) → `map=30` (N64 intro) → press Start → `mode=7 map=2` (Banjo-Kazooie™ Title Screen) → press Start → `map=145` (`MAP_91_FILE_SELECT` — Banjo's House, rendering Banjo, Kazooie, Tooty's picture, wallpaper, and vase) → press A twice → `map=123` (`MAP_7B_CS_INTRO_GL_DINGPOT_1` — New Game 1 opening cutscene).
+- **Native N64 ROM**: untouched (`src/pc/gfx/gfx_pc.c` is PS2-only); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
+- **Next frontier**: diagnose the diagonal missing-geometry cut in 3D scenes, and wire up `audsrv` audio output.

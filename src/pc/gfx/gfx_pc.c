@@ -809,6 +809,7 @@ static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
 
 static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
     float matrix[4][4];
+    if (addr == NULL) return;
 #ifndef GBI_FLOATS
     // Original GBI where fixed point matrices are used
     for (int i = 0; i < 4; i++) {
@@ -883,6 +884,7 @@ static float gfx_adjust_x_for_aspect_ratio(float x) {
 }
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *vertices) {
+    if (vertices == NULL) return;
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
         const Vtx_t *v = &vertices[i].v;
         const Vtx_tn *vn = &vertices[i].n;
@@ -1370,7 +1372,7 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
 
     const uint8_t clip_or = v1->clip_rej | v2->clip_rej | v3->clip_rej;
 
-    if (!clip_or && clip_and) return false; // triangle fully in frustum
+    if (!clip_or) return false; // triangle fully in frustum
 
     struct LoadedVertex v_buf[2][12] = { { *v1, *v2, *v3 } };
     int v_num[2] = { 3, 0 };
@@ -2130,15 +2132,18 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_sp_vertex((C0(0, 16)) / sizeof(Vtx), C0(16, 4), seg_addr(cmd->words.w1));
 #endif
                 break;
-            case G_DL:
+            case G_DL: {
+                Gfx *sub = (Gfx *)seg_addr(cmd->words.w1);
                 if (C0(16, 1) == 0) {
                     // Push return address
-                    gfx_run_dl((Gfx *)seg_addr(cmd->words.w1));
+                    if (sub != NULL) gfx_run_dl(sub);
                 } else {
-                    cmd = (Gfx *)seg_addr(cmd->words.w1);
+                    if (sub == NULL) return;
+                    cmd = sub;
                     --cmd; // increase after break
                 }
                 break;
+            }
             case (uint8_t)G_ENDDL:
                 return;
             case G_RDPPIPESYNC:  /* [port] PS2: RDP syncs only order GS state
@@ -2311,6 +2316,9 @@ static void gfx_run_dl(Gfx* cmd) {
                         printf("[dl] first sighting of opcode %02X at %p\n", (unsigned) opcode, (void *) cmd);
                     }
                     unknown_count++;
+                    if (opcode == 0 && cmd->words.w0 == 0 && cmd->words.w1 == 0) {
+                        return;
+                    }
                 }
                 break;
         }
