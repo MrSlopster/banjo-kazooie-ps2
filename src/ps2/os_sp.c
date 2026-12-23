@@ -12,6 +12,7 @@
 #ifdef TARGET_PS2
 #include <stdio.h>
 #include <stdint.h>
+#include "ps2_prof.h"
 
 /* Layout mirror of lib/ultralib/include/PR/sptask.h OSTask_t (shim TU rule:
  * no <ultra64.h>). Only the fields we read matter; order copied verbatim. */
@@ -193,9 +194,17 @@ void osSpTaskStartGo(void *task) {
             extern void gfx_start_frame(void);
             extern void gfx_run(void *commands);
             extern void gfx_end_frame(void);
+            extern unsigned int ps2_gfx_take_tris(unsigned int *draws);
+            ps2_prof_push(PS2_PROF_GFX);
             gfx_start_frame();
             gfx_run((void *) t->data_ptr);
             gfx_end_frame();
+            ps2_prof_pop();
+            {
+                unsigned int draws = 0;
+                unsigned int tris = ps2_gfx_take_tris(&draws);
+                ps2_prof_frame(tris, draws);
+            }
 #if PS2_TRACE
             {   /* [triage] geometry actually reaching the backend? */
                 extern unsigned int ps2_gfx_take_tris(unsigned int *draws);
@@ -251,7 +260,10 @@ void osSpTaskStartGo(void *task) {
         ps2_fire_event_noblock(9); /* OS_EVENT_DP */
     } else if (t->type == M_AUDTASK) {
         g_aud_tasks++;
+        ps2_prof_note_aud_task();
+        ps2_prof_push(PS2_PROF_AUD);
         run_audio_acmd_list(t);
+        ps2_prof_pop();
 #if PS2_TRACE
         if (g_aud_tasks == 1 || (g_aud_tasks % 300) == 0) {
             printf("ps2sp: audio task #%d, acmds=%u (mixed via n_audio HLE)\n",

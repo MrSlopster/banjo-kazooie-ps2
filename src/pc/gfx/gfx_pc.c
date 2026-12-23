@@ -16,6 +16,9 @@
 #include "gfx_window_manager_api.h"
 #include "gfx_rendering_api.h"
 #include "gfx_screen_config.h"
+#ifdef TARGET_PS2
+#include "../../ps2/ps2_prof.h"
+#endif
 
 #define SUPPORT_CHECK(x) assert(x)
 
@@ -822,6 +825,7 @@ static void import_texture(int tile) {
     }
     
     int t0 = get_time();
+    ps2_prof_push(PS2_PROF_TEX);
     if (fmt == G_IM_FMT_RGBA) {
         if (siz == G_IM_SIZ_16b) {
             import_texture_rgba16(tile);
@@ -829,6 +833,7 @@ static void import_texture(int tile) {
             import_texture_rgba32(tile);
         } else {
             static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            ps2_prof_pop();
             return;
         }
     } else if (fmt == G_IM_FMT_IA) {
@@ -840,6 +845,7 @@ static void import_texture(int tile) {
             import_texture_ia16(tile);
         } else {
             static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            ps2_prof_pop();
             return;
         }
     } else if (fmt == G_IM_FMT_CI) {
@@ -849,6 +855,7 @@ static void import_texture(int tile) {
             import_texture_ci8(tile);
         } else {
             static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            ps2_prof_pop();
             return;
         }
     } else if (fmt == G_IM_FMT_I) {
@@ -858,12 +865,15 @@ static void import_texture(int tile) {
             import_texture_i8(tile);
         } else {
             static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            ps2_prof_pop();
             return;
         }
     } else {
         static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+        ps2_prof_pop();
         return;
     }
+    ps2_prof_pop();
     int t1 = get_time();
     //printf("Time diff: %d\n", t1 - t0);
 }
@@ -1071,7 +1081,6 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 
 #ifdef TARGET_PS2
         vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
-        vec4 vu_out;
         uint32_t vclip_flags;
         asm __volatile__ (
             "lqc2         $vf6, 0x00(%2)     \n"
@@ -1085,12 +1094,10 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             "vnop                            \n"
             "vnop                            \n"
             "cfc2         %0, $18            \n"
-            : "=r" (vclip_flags) : "r" (vu_out), "r" (vu_in) : "memory"
+            : "=r" (vclip_flags) : "r" (&d->x), "r" (vu_in) : "memory"
         );
-        float x = vu_out[0];
-        float y = vu_out[1];
-        float z = vu_out[2];
-        float w = vu_out[3];
+        float z = d->z;
+        float w = d->w;
 #else
         float x = v->ob[0] * rsp.MP_matrix[0][0] + v->ob[1] * rsp.MP_matrix[1][0] + v->ob[2] * rsp.MP_matrix[2][0] + rsp.MP_matrix[3][0];
         float y = v->ob[0] * rsp.MP_matrix[0][1] + v->ob[1] * rsp.MP_matrix[1][1] + v->ob[2] * rsp.MP_matrix[2][1] + rsp.MP_matrix[3][1];
@@ -1192,11 +1199,12 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         if (z >  w) d->clip_rej |= CLIP_NEAR;
 #endif
         
+#ifndef TARGET_PS2
         d->x = x;
         d->y = y;
         d->z = z;
         d->w = w;
-#ifdef TARGET_PS2
+#else
         d->inv_w = (w != 0.0f) ? (1.0f / w) : 0.0f;
 #endif
         
@@ -1295,10 +1303,129 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
 
 #ifdef TARGET_PS2
-    const bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER) && ((rdp.other_mode_l & Z_CMP) != 0);
+    static uint32_t s_c_gm, s_c_oml, s_c_omh, s_c_cc, s_c_ccfold;
+    static bool s_c_foldok, s_c_use_fog, s_c_use_alpha, s_c_use_tex, s_c_solid_tex;
+    static bool s_c_mirror_u, s_c_mirror_v, s_c_linear;
+    static uint8_t s_c_num_inputs;
+    static struct ColorCombiner *s_c_comb;
+    static float s_c_inv_tw, s_c_inv_th;
+
+    uint8_t num_inputs;
+    bool use_fog, use_alpha, use_texture, solid_texture;
+#ifdef GFX_NO_MIRRORED_REPEAT
+    bool mirror_u, mirror_v;
+#endif
+    struct ColorCombiner *comb;
+    float inv_tex_width, inv_tex_height;
+    const bool z_is_from_0_to_1 = true;
+
+    if (buf_vbo_num_tris > 0 &&
+        rsp.geometry_mode == s_c_gm &&
+        rdp.other_mode_l == s_c_oml &&
+        rdp.other_mode_h == s_c_omh &&
+        rdp.combine_mode == s_c_cc &&
+        rdp.ps2_cc_folded == s_c_ccfold &&
+        rdp.ps2_fold_ok == s_c_foldok &&
+        !rdp.viewport_or_scissor_changed &&
+        !rdp.textures_changed[0] &&
+        !rdp.textures_changed[1]) {
+        comb = s_c_comb;
+        num_inputs = s_c_num_inputs;
+        use_fog = s_c_use_fog;
+        use_alpha = s_c_use_alpha;
+        use_texture = s_c_use_tex;
+        solid_texture = s_c_solid_tex;
+        inv_tex_width = s_c_inv_tw;
+        inv_tex_height = s_c_inv_th;
+#ifdef GFX_NO_MIRRORED_REPEAT
+        mirror_u = s_c_mirror_u;
+        mirror_v = s_c_mirror_v;
+#endif
+    } else {
+        const bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER) && ((rdp.other_mode_l & Z_CMP) != 0);
+        if (depth_test != rendering_state.depth_test) {
+            gfx_flush();
+            gfx_rapi->set_depth_test(depth_test);
+            rendering_state.depth_test = depth_test;
+        }
+
+        const bool z_upd = (rdp.other_mode_l & Z_UPD) == Z_UPD;
+        if (z_upd != rendering_state.depth_mask) {
+            gfx_flush();
+            gfx_rapi->set_depth_mask(z_upd);
+            rendering_state.depth_mask = z_upd;
+        }
+
+        const bool zmode_decal = (rdp.other_mode_l & ZMODE_DEC) == ZMODE_DEC;
+        if (zmode_decal != rendering_state.decal_mode) {
+            gfx_flush();
+            gfx_rapi->set_zmode_decal(zmode_decal);
+            rendering_state.decal_mode = zmode_decal;
+        }
+
+        if (rdp.viewport_or_scissor_changed) {
+            if (memcmp(&rdp.viewport, &rendering_state.viewport, sizeof(rdp.viewport)) != 0) {
+                gfx_flush();
+                gfx_rapi->set_viewport(rdp.viewport.x, rdp.viewport.y, rdp.viewport.width, rdp.viewport.height);
+                rendering_state.viewport = rdp.viewport;
+            }
+            if (memcmp(&rdp.scissor, &rendering_state.scissor, sizeof(rdp.scissor)) != 0) {
+                gfx_flush();
+                gfx_rapi->set_scissor(rdp.scissor.x, rdp.scissor.y, rdp.scissor.width, rdp.scissor.height);
+                rendering_state.scissor = rdp.scissor;
+            }
+            rdp.viewport_or_scissor_changed = false;
+        }
+
+        bool used_textures[2];
+        comb = gfx_pick_combiner(&use_fog, &use_alpha);
+        gfx_rapi->shader_get_info(rendering_state.shader_program, &num_inputs, used_textures);
+        if (ps2_gfx_flat_shading && num_inputs < 1) num_inputs = 1;
+
+        const bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+        use_texture = gfx_update_textures(used_textures, linear_filter);
+        if (ps2_gfx_flat_shading) use_texture = false;
+
+        uint32_t tex_width = (rdp.texture_tile.lrs - rdp.texture_tile.uls + 4) >> 2;
+        uint32_t tex_height = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
+#ifdef GFX_ROUND_NPOT_UV
+        if (!is_pot(tex_width)) tex_width = next_pot(tex_width);
+        if (!is_pot(tex_height)) tex_height = next_pot(tex_height);
+#endif
+#ifdef GFX_NO_MIRRORED_REPEAT
+        mirror_u = (rdp.texture_tile.cms & G_TX_MIRROR);
+        mirror_v = (rdp.texture_tile.cmt & G_TX_MIRROR);
+        s_c_mirror_u = mirror_u;
+        s_c_mirror_v = mirror_v;
+#endif
+        static uint32_t s_last_tw = 0, s_last_th = 0;
+        static float s_inv_tw = 1.f, s_inv_th = 1.f;
+        if (use_texture) {
+            if (tex_width != s_last_tw)  { s_last_tw = tex_width;  s_inv_tw = 1.f / (float)tex_width; }
+            if (tex_height != s_last_th) { s_last_th = tex_height; s_inv_th = 1.f / (float)tex_height; }
+        }
+        inv_tex_width = s_inv_tw;
+        inv_tex_height = s_inv_th;
+        solid_texture = use_texture && !comb->tex_decal && (num_inputs < 2);
+
+        s_c_gm = rsp.geometry_mode;
+        s_c_oml = rdp.other_mode_l;
+        s_c_omh = rdp.other_mode_h;
+        s_c_cc = rdp.combine_mode;
+        s_c_ccfold = rdp.ps2_cc_folded;
+        s_c_foldok = rdp.ps2_fold_ok;
+        s_c_comb = comb;
+        s_c_num_inputs = num_inputs;
+        s_c_use_fog = use_fog;
+        s_c_use_alpha = use_alpha;
+        s_c_use_tex = use_texture;
+        s_c_solid_tex = solid_texture;
+        s_c_inv_tw = inv_tex_width;
+        s_c_inv_th = inv_tex_height;
+        s_c_linear = linear_filter;
+    }
 #else
     const bool depth_test = (rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER;
-#endif
     if (depth_test != rendering_state.depth_test) {
         gfx_flush();
         gfx_rapi->set_depth_test(depth_test);
@@ -1338,17 +1465,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 
     struct ColorCombiner *comb = gfx_pick_combiner(&use_fog, &use_alpha);
     gfx_rapi->shader_get_info(rendering_state.shader_program, &num_inputs, used_textures);
-#ifdef TARGET_PS2
-    /* flat shading still needs one colour per vertex, even for combiners that
-     * are pure texture (num_inputs == 0) */
-    if (ps2_gfx_flat_shading && num_inputs < 1) num_inputs = 1;
-#endif
 
     const bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
     bool use_texture = gfx_update_textures(used_textures, linear_filter);
-#ifdef TARGET_PS2
-    if (ps2_gfx_flat_shading) use_texture = false;
-#endif
 
     uint32_t tex_width = (rdp.texture_tile.lrs - rdp.texture_tile.uls + 4) >> 2;
     uint32_t tex_height = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
@@ -1368,6 +1487,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     const bool z_is_from_0_to_1 = gfx_rapi->z_is_from_0_to_1();
 
     const bool solid_texture = use_texture && !comb->tex_decal && (num_inputs < 2);
+#endif
 
     for (int i = 0; i < 3; i++) {
         const float w = v_arr[i]->w;

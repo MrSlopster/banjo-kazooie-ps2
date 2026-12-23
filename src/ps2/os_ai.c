@@ -8,6 +8,7 @@
 #include <loadfile.h>
 #include <sbv_patches.h>
 #include <audsrv.h>
+#include "ps2_prof.h"
 
 extern unsigned char ps2_libsd_irx[];
 extern unsigned char ps2_libsd_irx_end[];
@@ -72,22 +73,31 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     if (!s_audsrv_ready || buf == NULL || size == 0) {
         return 0;
     }
-    /* Stream the full PCM chunk to audsrv without dropping 33ms frames.
-     * With osAiGetLength() reporting real audsrv_queued(), BK's 552/736
-     * adaptive sample pacing keeps the 9400-byte ring buffer comfortably
-     * cushioned (~30-55ms), so audsrv_wait_audio() almost never waits. */
-    const char *p = (const char *)buf;
-    int rem = (int)size;
-    while (rem > 0) {
-        int played = audsrv_play_audio(p, rem);
-        if (played <= 0) {
-            audsrv_wait_audio(rem > 2048 ? 2048 : rem);
-            played = audsrv_play_audio(p, rem);
-            if (played <= 0) break;
+    unsigned int t0, t1;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(t0));
+    /* Work around ps2sdk audsrv_available() returning 0 when writepos == readpos
+     * (empty underrun): check audsrv_queued() instead! Only drop if >= 6400 bytes
+     * are already buffered. If audsrv_play_audio() returns 0 while queued == 0,
+     * reset the audsrv stream so sound can never permanently stall after a hitch. */
+    int q_before = audsrv_queued();
+    int waited = 0;
+    if (q_before < 6400) {
+        int sent = audsrv_play_audio((const char *)buf, (int)size);
+        if (sent <= 0 && q_before == 0) {
+            struct audsrv_fmt_t fmt;
+            fmt.freq = s_audsrv_freq;
+            fmt.bits = 16;
+            fmt.channels = 2;
+            audsrv_set_format(&fmt);
+            audsrv_play_audio((const char *)buf, (int)size);
+            waited = 1;
         }
-        p += played;
-        rem -= played;
+    } else {
+        waited = 1; /* count overflow drop in telemetry */
     }
+    int q = audsrv_queued();
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(t1));
+    ps2_prof_note_ai_send(q, waited, t1 - t0);
     s_ai_buffers_sent++;
 #if PS2_TRACE
     if (s_ai_buffers_sent == 1 || (s_ai_buffers_sent % 120) == 0) {
@@ -99,7 +109,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
             if (v > peak) peak = v;
         }
         printf("ps2ai: streamed #%u (%u bytes, peak=%d, queued=%d avail=%d)\n",
-               s_ai_buffers_sent, size, peak, audsrv_queued(), audsrv_available());
+               s_ai_buffers_sent, size, peak, q, avail);
     }
 #endif
     return 0;
@@ -109,10 +119,10 @@ unsigned int osAiGetLength(void) {
     if (!s_audsrv_ready) {
         return 0x380;
     }
-    /* Report audsrv's real buffered depth minus a 2048-byte (~23ms) cushion
-     * so BK's 312-sample (1248-byte) threshold keeps ~3300 bytes (~37ms)
-     * buffered in audsrv's 9400-byte ring buffer: zero underruns, zero drops. */
-    int q = audsrv_queued() - 2048;
+    /* Report audsrv's real buffered depth minus a 1600-byte (~18ms) cushion
+     * so BK's 312-sample (1248-byte) threshold keeps ~2850 bytes (~32ms)
+     * buffered in audsrv's 9400-byte ring buffer without filling it. */
+    int q = audsrv_queued() - 1600;
     return (q > 0) ? (unsigned int)q : 0;
 }
 

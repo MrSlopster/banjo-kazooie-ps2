@@ -29,6 +29,7 @@
 
 #include "gfx_rendering_api.h"
 #include "gfx_cc.h"
+#include "../../ps2/ps2_prof.h"
 
 #define ALIGN(VAL_, ALIGNMENT_) (((VAL_) + ((ALIGNMENT_) - 1)) & ~((ALIGNMENT_) - 1))
 
@@ -274,6 +275,7 @@ static void gfx_ps2_select_texture(int tile, uint32_t texture_id) {
 }
 
 static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height, int fmt, int bpp, const uint8_t *pal) {
+    ps2_prof_note_tex_upload();
     if (last_tex->tex.Vram || last_tex->tex.VramClut) {
         gsKit_TexManager_invalidate(gs_global, &last_tex->tex);
     }
@@ -330,6 +332,7 @@ static void gfx_ps2_upload_texture(const uint8_t *rgba32_buf, int width, int hei
 }
 
 static void gfx_ps2_flush_textures(void) {
+    ps2_prof_note_tex_flush();
     /* Flush any in-flight VU1/PATH1 and queued PATH3 GS draws before
      * resetting the texture pool and EE texture cache. */
     while (*(volatile u32 *)0x10009000u & 0x100u) { }
@@ -1473,6 +1476,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
 }
 
 static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
+    ps2_prof_push(PS2_PROF_VU1);
     const size_t vtx_stride = buf_vbo_len / (buf_vbo_num_tris * 3);
     const size_t tri_stride = vtx_stride * 3;
 
@@ -1480,7 +1484,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
     const int ztest = z_test + zge + 1;
 
     if (cur_shader->used_textures[0]) {
-        if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return;
+        if (!cur_tex[0] || !cur_tex[0]->tex.Mem) { ps2_prof_pop(); return; }
         const void *prev_cur = gs_global->Os_Queue->pool_cur;
         gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
         if (gs_global->Os_Queue->pool_cur != prev_cur) {
@@ -1490,11 +1494,11 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     if (s_vu1_ready) {
         switch (cur_shader->draw_fn) {
-            case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0, ztest); return;
-            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest); return;
-            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0, ztest); return;
-            case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, ztest); return;
-            case DRAW_COL0:            vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 4, ztest);          return;
+            case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0, ztest); ps2_prof_pop(); return;
+            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest); ps2_prof_pop(); return;
+            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0, ztest); ps2_prof_pop(); return;
+            case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, ztest); ps2_prof_pop(); return;
+            case DRAW_COL0:            vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 4, ztest);          ps2_prof_pop(); return;
             default: break;
         }
     }
@@ -1526,6 +1530,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
         case DRAW_COL0_FOG:        draw_triangles_col_fog(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 0); break;
         default:                   draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 0); break;
     }
+    ps2_prof_pop();
 }
 
 static void gfx_ps2_init(void) {
