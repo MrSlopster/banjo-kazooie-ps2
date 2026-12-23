@@ -136,6 +136,7 @@ struct ColorCombiner {
     bool tex_decal;
 #ifdef TARGET_PS2
     bool ps2_fold_k;
+    bool ps2_fold_env_a;
 #endif
 };
 
@@ -163,6 +164,9 @@ static struct RSP {
         // U0.16
         uint16_t s, t;
     } texture_scaling_factor;
+#ifdef TARGET_PS2
+    uint8_t render_tile;
+#endif
     
     struct LoadedVertex loaded_vertices[MAX_VERTICES + 4];
 } rsp;
@@ -174,6 +178,7 @@ static struct RDP {
         const uint8_t *addr;
         uint8_t siz;
         uint8_t tile_number;
+        uint32_t line_size_bytes;
     } texture_to_load;
     struct {
         const uint8_t *addr;
@@ -187,6 +192,16 @@ static struct RDP {
         uint16_t uls, ult, lrs, lrt; // U10.2
         uint32_t line_size_bytes;
     } texture_tile;
+#ifdef TARGET_PS2
+    struct {
+        uint8_t fmt;
+        uint8_t siz;
+        uint8_t palette;
+        uint8_t cms, cmt;
+        uint16_t uls, ult, lrs, lrt; // U10.2
+        uint32_t line_size_bytes;
+    } tiles[8];
+#endif
     bool textures_changed[2];
     
     uint32_t other_mode_l, other_mode_h;
@@ -353,6 +368,7 @@ static void gfx_generate_cc(struct ColorCombiner *comb, uint32_t cc_id) {
     comb->cc_id = cc_id;
 #ifdef TARGET_PS2
     comb->ps2_fold_k = (cc_id & (1u << 28)) != 0;
+    comb->ps2_fold_env_a = (cc_id & (1u << 29)) != 0;
 #endif
     comb->prg = gfx_lookup_or_create_shader_program(shader_id);
     comb->tex_decal = (shader_id == 0x01045A00 || shader_id == 0x01200A00 || shader_id == 0x0000038D || shader_id == 0x0120038D); // HACK: use flags for this
@@ -448,8 +464,10 @@ static inline void import_texture_rgba16_convert(const uint32_t width, const uin
 
 static inline void import_texture_rgba16_swap(const uint32_t width, const uint32_t height, const int tile) {
     uint16_t *rgba16_buf = (uint16_t *) s_ps2_tex_import_buf;
+    uint32_t npix = width * height;
+    if (npix > sizeof(s_ps2_tex_import_buf) / 2) npix = sizeof(s_ps2_tex_import_buf) / 2;
 
-    for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes / 2; i++) {
+    for (uint32_t i = 0; i < npix; i++) {
         const uint16_t col16 = (rdp.loaded_texture[tile].addr[2 * i] << 8) | rdp.loaded_texture[tile].addr[2 * i + 1];
         const uint8_t a = col16 & 1;
         const uint8_t r = (col16 >> 11) & 0x1f;
@@ -463,7 +481,12 @@ static inline void import_texture_rgba16_swap(const uint32_t width, const uint32
 
 static void import_texture_rgba16(int tile) {
     const uint32_t width = rdp.texture_tile.line_size_bytes / 2;
-    const uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
+    uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
+#ifdef TARGET_PS2
+    uint32_t tile_h = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
+    if (tile_h > 0 && height > tile_h) height = tile_h;
+    if (width == 0 || height == 0) return;
+#endif
 
     if (gfx_rapi->upload_texture_ext)
         import_texture_rgba16_swap(width, height, tile);
@@ -647,6 +670,9 @@ static void import_texture_ci4(int tile) {
     if (rdp.palette == NULL) return;
     uint32_t width = rdp.texture_tile.line_size_bytes * 2;
     uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
+    uint32_t tile_h = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
+    if (tile_h > 0 && height > tile_h) height = tile_h;
+    if (width == 0 || height == 0) return;
     /* gDPLoadTLUT_pal16 passes a 16-entry palette directly while setting
      * tile.palette to its TMEM slot (0,4,8,12). Only offset into rdp.palette
      * when a larger (e.g. 256-entry) TLUT was loaded. */
@@ -681,7 +707,7 @@ static void import_texture_ci4(int tile) {
 #endif
 
     uint8_t *rgba32_buf = s_ps2_tex_import_buf;
-    uint32_t npix = rdp.loaded_texture[tile].size_bytes * 2;
+    uint32_t npix = width * height;
     if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
 
     for (uint32_t i = 0; i < npix; i++) {
@@ -900,6 +926,9 @@ static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
 static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
     mat4 matrix;
     if (addr == NULL) return;
+#ifdef TARGET_PS2
+    if ((uintptr_t)addr < 0x00100000u || (uintptr_t)addr >= 0x02000000u || ((uintptr_t)addr & 3u) != 0) return;
+#endif
 #ifndef GBI_FLOATS
     // Original GBI where fixed point matrices are used
     for (int i = 0; i < 4; i++) {
@@ -1139,12 +1168,16 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 static inline struct ColorCombiner *gfx_pick_combiner(bool *out_use_fog, bool *out_use_alpha) {
     uint32_t cc_id = rdp.combine_mode;
 #ifdef TARGET_PS2
-    if (rdp.ps2_fold_ok && ((rdp.other_mode_h >> 20) & 3) == G_CYC_2CYCLE) {
+    const bool is_2cycle = (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE;
+    if (rdp.ps2_fold_ok && is_2cycle) {
         cc_id = rdp.ps2_cc_folded;
     }
-#endif
-
+    bool use_alpha = is_2cycle
+        ? (((rdp.other_mode_l >> 16) & 3) == G_BL_1MA && (rdp.other_mode_l & FORCE_BL) != 0)
+        : ((rdp.other_mode_l & (G_BL_A_MEM << 18)) == 0);
+#else
     bool use_alpha = (rdp.other_mode_l & (G_BL_A_MEM << 18)) == 0;
+#endif
     const bool use_fog = (rdp.other_mode_l >> 30) == G_BL_CLR_FOG;
     const bool texture_edge = (rdp.other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA;
     const bool use_noise = (rdp.other_mode_l & G_AC_DITHER) == G_AC_DITHER;
@@ -1205,7 +1238,11 @@ static inline bool gfx_update_textures(const bool used_textures[2], const bool l
 static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, const struct LoadedVertex *restrict v2, const struct LoadedVertex *restrict v3) {
     const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
 
+#ifdef TARGET_PS2
+    const bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER) && ((rdp.other_mode_l & Z_CMP) != 0);
+#else
     const bool depth_test = (rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER;
+#endif
     if (depth_test != rendering_state.depth_test) {
         gfx_flush();
         gfx_rapi->set_depth_test(depth_test);
@@ -1331,14 +1368,33 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             union RGBA out = (union RGBA) { { 0x80, 0x80, 0x80, GFX_ALPHA_ONE } };
 #endif
             for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
-                switch (comb->shader_input_mapping[k][j]) {
+                uint8_t src = comb->shader_input_mapping[k][j];
+#ifdef TARGET_PS2
+                /* [port] PS2: For alpha (k == 1), if slot j has no alpha source
+                 * mapped (e.g. DRAW_TEX0_COL0_COL1 reads slot j=1 while alpha
+                 * was mapped to j=0), fall back to slot 0's alpha source so
+                 * PRIM/ENV/SHADE alpha isn't lost. If NO slot has an alpha
+                 * color input (alpha comes from TEXEL0 or constant 1), leave
+                 * out.a = GFX_ALPHA_ONE instead of clobbering it to 0. */
+                if (k == 1 && src == 0) {
+                    if (j > 0 && comb->shader_input_mapping[1][0] != 0) {
+                        src = comb->shader_input_mapping[1][0];
+                    } else {
+                        out.a = GFX_ALPHA_ONE;
+                        continue;
+                    }
+                }
+#endif
+                switch (src) {
                     case CC_PRIM:
 #ifdef TARGET_PS2
                         /* [port] PS2: BK often leaves PRIM black and carries the
-                         * real colour in the vertex shade; with no texture to
-                         * modulate, PRIM-only combiners would render black.
-                         * Prefer the shade when PRIM is black. */
-                        if (rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
+                         * real colour in the vertex shade (2-cycle combiner
+                         * folded to 1-cycle). Prefer shade for RGB (k == 0)
+                         * when PRIM is black, but NEVER for alpha (k == 1) so
+                         * PRIM.a == 0 invisible objects stay truly invisible. */
+                        if (k == 0 &&
+                            rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
                             (v_arr[i]->color.r || v_arr[i]->color.g || v_arr[i]->color.b)) {
                             color = &v_arr[i]->color;
                             break;
@@ -1445,6 +1501,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                 }
             }
 #ifdef TARGET_PS2
+            if (use_alpha && comb->ps2_fold_env_a) {
+                out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) / 255u);
+            }
             /* [port] PS2 flat-shading milestone: lighting/colour inputs are not
              * converted yet, so lit geometry resolves to (0,0,0,0). With alpha
              * blending that leaves the destination untouched — the prim is
@@ -1455,12 +1514,13 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             {   /* [port] PS2: applies to the FLAT and TEXTURED paths alike — BK's
                  * vertex alpha is normally 0 (the combiner takes alpha from the
                  * texture), so without this every prim blends to nothing. */
-                if (out.a == 0) {
+                if (ps2_gfx_flat_shading && out.a == 0) {
                     /* BK's vertex alpha is often 0 in the source data: the
                      * combiner supplies alpha from the texture. With textures
                      * off that makes every prim fully transparent (opaque
                      * draw, invisible result). Force opaque for the flat
-                     * milestone. */
+                     * milestone only — never on textured/blended draws, or
+                     * alpha=0 invisible objects pop back to solid opaque. */
                     out.a = GFX_ALPHA_ONE;
                 }
             }
@@ -1768,6 +1828,14 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uint32_t data) {
 static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile, uint8_t on) {
     rsp.texture_scaling_factor.s = sc;
     rsp.texture_scaling_factor.t = tc;
+#ifdef TARGET_PS2
+    if (on) {
+        rsp.render_tile = tile & 7;
+        memcpy(&rdp.texture_tile, &rdp.tiles[rsp.render_tile], sizeof(rdp.texture_tile));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+    }
+#endif
 }
 
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
@@ -1790,6 +1858,24 @@ static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t wi
 }
 
 static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t tmem, uint8_t tile, uint32_t palette, uint32_t cmt, uint32_t maskt, uint32_t shiftt, uint32_t cms, uint32_t masks, uint32_t shifts) {
+#ifdef TARGET_PS2
+    uint8_t tid = tile & 7;
+    rdp.tiles[tid].fmt = fmt;
+    rdp.tiles[tid].siz = siz;
+    rdp.tiles[tid].palette = palette;
+    rdp.tiles[tid].cms = cms;
+    rdp.tiles[tid].cmt = cmt;
+    rdp.tiles[tid].line_size_bytes = line * 8;
+    if (tid == rsp.render_tile) {
+        memcpy(&rdp.texture_tile, &rdp.tiles[tid], sizeof(rdp.texture_tile));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+    }
+    if (tile == G_TX_LOADTILE) {
+        rdp.texture_to_load.tile_number = (tmem / 256) & 1;
+        rdp.texture_to_load.line_size_bytes = line * 8;
+    }
+#else
     if (tile == G_TX_RENDERTILE) {
         rdp.texture_tile.fmt = fmt;
         rdp.texture_tile.siz = siz;
@@ -1803,10 +1889,24 @@ static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t t
     
     if (tile == G_TX_LOADTILE || tile == 6) {
         rdp.texture_to_load.tile_number = (tmem / 256) & 1;
+        rdp.texture_to_load.line_size_bytes = line * 8;
     }
+#endif
 }
 
 static void gfx_dp_set_tile_size(uint8_t tile, uint16_t uls, uint16_t ult, uint16_t lrs, uint16_t lrt) {
+#ifdef TARGET_PS2
+    uint8_t tid = tile & 7;
+    rdp.tiles[tid].uls = uls;
+    rdp.tiles[tid].ult = ult;
+    rdp.tiles[tid].lrs = lrs;
+    rdp.tiles[tid].lrt = lrt;
+    if (tid == rsp.render_tile) {
+        memcpy(&rdp.texture_tile, &rdp.tiles[tid], sizeof(rdp.texture_tile));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+    }
+#else
     if (tile == G_TX_RENDERTILE) {
         rdp.texture_tile.uls = uls;
         rdp.texture_tile.ult = ult;
@@ -1815,13 +1915,14 @@ static void gfx_dp_set_tile_size(uint8_t tile, uint16_t uls, uint16_t ult, uint1
         rdp.textures_changed[0] = true;
         rdp.textures_changed[1] = true;
     }
+#endif
 }
 
 static void gfx_dp_load_tlut(uint8_t tile, uint32_t high_index) {
     SUPPORT_CHECK(tile == G_TX_LOADTILE);
     SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
     rdp.palette = rdp.texture_to_load.addr;
-    rdp.tlut_count = (uint16_t)((high_index >> 2) + 1);
+    rdp.tlut_count = (uint16_t)(high_index + 1);
     rdp.textures_changed[0] = true;
     rdp.textures_changed[1] = true;
 }
@@ -1862,25 +1963,31 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
     SUPPORT_CHECK(uls == 0);
     SUPPORT_CHECK(ult == 0);
 
-    uint32_t npix = ((lrs >> G_TEXTURE_IMAGE_FRAC) + 1) * ((lrt >> G_TEXTURE_IMAGE_FRAC) + 1);
+    uint32_t nrows = ((lrt - ult) >> G_TEXTURE_IMAGE_FRAC) + 1;
+    uint32_t npix = (((lrs - uls) >> G_TEXTURE_IMAGE_FRAC) + 1) * nrows;
     uint32_t size_bytes;
-    switch (rdp.texture_to_load.siz) {
-        case G_IM_SIZ_4b:
-            size_bytes = (npix + 1) >> 1;
-            break;
-        case G_IM_SIZ_8b:
-            size_bytes = npix;
-            break;
-        case G_IM_SIZ_16b:
-            size_bytes = npix << 1;
-            break;
-        case G_IM_SIZ_32b:
-            size_bytes = npix << 2;
-            break;
-        default:
-            size_bytes = npix;
-            break;
+    if (rdp.texture_to_load.line_size_bytes > 0) {
+        size_bytes = nrows * rdp.texture_to_load.line_size_bytes;
+    } else {
+        switch (rdp.texture_to_load.siz) {
+            case G_IM_SIZ_4b:
+                size_bytes = (npix + 1) >> 1;
+                break;
+            case G_IM_SIZ_8b:
+                size_bytes = npix;
+                break;
+            case G_IM_SIZ_16b:
+                size_bytes = npix << 1;
+                break;
+            case G_IM_SIZ_32b:
+                size_bytes = npix << 2;
+                break;
+            default:
+                size_bytes = npix;
+                break;
+        }
     }
+    if (size_bytes > 4096) size_bytes = 4096;
     rdp.loaded_texture[rdp.texture_to_load.tile_number].size_bytes = size_bytes;
 
     assert(size_bytes <= 4096 && "bug: too big texture");
@@ -2040,6 +2147,15 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
 }
 
 static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint8_t tile, int16_t uls, int16_t ult, int16_t dsdx, int16_t dtdy, bool flip) {
+#ifdef TARGET_PS2
+    uint8_t saved_render_tile = rsp.render_tile;
+    if ((tile & 7) != rsp.render_tile) {
+        rsp.render_tile = tile & 7;
+        memcpy(&rdp.texture_tile, &rdp.tiles[rsp.render_tile], sizeof(rdp.texture_tile));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+    }
+#endif
     uint32_t saved_combine_mode = rdp.combine_mode;
     if ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY) {
         // Per RDP Command Summary Set Tile's shift s and this dsdx should be set to 4 texels
@@ -2089,6 +2205,14 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
     
     gfx_draw_rectangle(ulx, uly, lrx, lry);
     rdp.combine_mode = saved_combine_mode;
+#ifdef TARGET_PS2
+    if (saved_render_tile != rsp.render_tile) {
+        rsp.render_tile = saved_render_tile;
+        memcpy(&rdp.texture_tile, &rdp.tiles[rsp.render_tile], sizeof(rdp.texture_tile));
+        rdp.textures_changed[0] = true;
+        rdp.textures_changed[1] = true;
+    }
+#endif
 }
 
 static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
@@ -2162,7 +2286,8 @@ void ps2_gfx_op_reset(void) { memset(g_dbg_op, 0, sizeof g_dbg_op); }
  * Result: rgb = M' * SHADE, where M' is TEXEL0, or a constant K = (1-PRIM)*ENV+PRIM
  * applied to the vertex colour on the CPU (ps2_fold_k), so it tracks later
  * SetPrim/SetEnv. The alpha's "* ENV_A" is dropped (assumed opaque). */
-#define PS2_CC_FOLD_K (1u << 28)
+#define PS2_CC_FOLD_K    (1u << 28)
+#define PS2_CC_FOLD_ENVA (1u << 29)
 static void ps2_fold_combine(Gfx *cmd) {
     uint32_t w0 = cmd->words.w0, w1 = cmd->words.w1;
     uint32_t a0 = (w0 >> 20) & 0xF, c0 = (w0 >> 15) & 0x1F, Aa0 = (w0 >> 12) & 7, Ac0 = (w0 >> 9) & 7;
@@ -2171,28 +2296,39 @@ static void ps2_fold_combine(Gfx *cmd) {
     uint32_t b1 = (w1 >> 24) & 0xF, Aa1 = (w1 >> 21) & 7, Ac1 = (w1 >> 18) & 7;
     uint32_t d1 = (w1 >> 6) & 7, Ab1 = (w1 >> 3) & 7, Ad1 = w1 & 7;
     uint32_t rgb, alpha;
+    uint32_t env_a_flag = 0;
 
     rdp.ps2_fold_ok = false;
-    /* pass 2: rgb = (COMBINED - 0) * SHADE + 0 ; alpha = (COMBINED - 0) * ENV_A + 0 */
-    if (!(a1 == 0 && b1 == 0xF && d1 == 7 && c1 == G_CCMUX_SHADE)) return;
-    if (!(Aa1 == 0 && Ab1 == 7 && Ad1 == 7 && Ac1 == G_ACMUX_ENVIRONMENT)) return;
-    /* pass 1 wrapper: (M - PRIM) * ENV + PRIM */
-    if (!(b0 == G_CCMUX_PRIMITIVE && c0 == G_CCMUX_ENVIRONMENT && d0 == G_CCMUX_PRIMITIVE)) return;
+    /* Check if pass 2 alpha multiplies COMBINED by ENV_A: (COMBINED - 0) * ENV + 0 */
+    if (Aa1 == 0 && Ab1 == 7 && Ad1 == 7 && Ac1 == G_ACMUX_ENVIRONMENT) {
+        env_a_flag = PS2_CC_FOLD_ENVA;
+    }
 
-    if (a0 == G_CCMUX_TEXEL0) {
-        /* TEXEL0 * SHADE: the backend's textured-modulate path */
-        rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
-    } else if (a0 == G_CCMUX_1) {
-        /* K * SHADE with K = (1 - PRIM) * ENV + PRIM a per-primitive constant:
-         * emitted as the single SHADE input, with K applied on the CPU when the
-         * vertex colour is built (the backend cannot multiply two vertex inputs). */
-        rgb = color_comb(0, 0, 0, G_CCMUX_SHADE) | PS2_CC_FOLD_K;
-    } else {
+    /* pass 2: rgb = (COMBINED - 0) * SHADE + 0 */
+    if (a1 == 0 && b1 == 0xF && d1 == 7 && c1 == G_CCMUX_SHADE &&
+        b0 == G_CCMUX_PRIMITIVE && c0 == G_CCMUX_ENVIRONMENT && d0 == G_CCMUX_PRIMITIVE) {
+        if (a0 == G_CCMUX_TEXEL0) {
+            /* TEXEL0 * SHADE: the backend's textured-modulate path */
+            rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
+        } else if (a0 == G_CCMUX_1) {
+            /* K * SHADE with K = (1 - PRIM) * ENV + PRIM */
+            rgb = color_comb(0, 0, 0, G_CCMUX_SHADE) | PS2_CC_FOLD_K;
+        } else {
+            return;
+        }
+        alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
+        rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
+        rdp.ps2_fold_ok = true;
         return;
     }
-    alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
-    rdp.ps2_cc_folded = rgb | (alpha << 12);
-    rdp.ps2_fold_ok = true;
+
+    /* pass 2 RGB is identity (0-0)*0 + COMBINED, with pass 2 alpha = COMBINED * ENV_A */
+    if (env_a_flag && d1 == 0 && (c1 == 0x1F || a1 == b1)) {
+        rgb = color_comb(a0, b0, c0, d0);
+        alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
+        rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
+        rdp.ps2_fold_ok = true;
+    }
 }
 #endif
 

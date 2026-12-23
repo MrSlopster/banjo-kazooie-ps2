@@ -308,9 +308,10 @@ static void ps2_convert_geo_walk(u8 *base, u32 avail, u32 start_off, int depth) 
                 }
                 break;
             case GEO_CMD_UNKE:
-                if (span >= 22) {
+                /* struct geo_cmd_E_s is 20 bytes: hdr(8) + pos[3](6) + dist(2) + branch_offset(2) + anim_mtx_id(2). */
+                if (span >= 20) {
                     br1 = (s16) ps2_rd_be16(q + 16);
-                    for (int i = 0; i < 7; i++) bswap16_at(q + 8 + i * 2);
+                    for (int i = 0; i < 6; i++) bswap16_at(q + 8 + i * 2);
                 }
                 break;
             case GEO_CMD_CAMERA:

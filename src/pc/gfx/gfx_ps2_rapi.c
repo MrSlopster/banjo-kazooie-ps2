@@ -688,6 +688,13 @@ static inline void draw_update_env(const bool atest, const int ztest, const bool
         gs_global->Test->ATE = 1;
         gs_global->Test->ATST = 6; // ATEST_METHOD_GREATER
         gs_global->Test->AREF = 0x40;
+    } else if (do_blend) {
+        /* Discard alpha == 0 pixels during blended draws so invisible objects
+         * (ENV_A = 0) and transparent texture edges never write to Z and punch
+         * holes in geometry behind them. */
+        gs_global->Test->ATE = 1;
+        gs_global->Test->ATST = 6; // ATEST_METHOD_GREATER
+        gs_global->Test->AREF = 0x00;
     } else {
         gs_global->Test->ATE = 0;
         gs_global->Test->ATST = 1; // ATEST_METHOD_ALLPASS
