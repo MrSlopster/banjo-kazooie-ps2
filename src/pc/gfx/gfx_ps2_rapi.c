@@ -149,6 +149,7 @@ static float z_offset = 0.f;
 
 static bool a_test = false;
 static bool do_blend = false;
+static bool s_gskit_dirty = false;
 
 static const uint64_t c_white = GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0x00);
 static const uint64_t c_black = GS_SETREG_RGBAQ(0x00, 0x00, 0x00, 0x80, 0x00);
@@ -370,18 +371,15 @@ static inline void draw_apply_zmask(const bool mask) {
 
     *p_data++ = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, mask);
     *p_data++ = GS_ZBUF_1 + gs_global->PrimContext;
+    s_gskit_dirty = true;
 }
 
 static void gfx_ps2_set_depth_test(bool depth_test) {
     z_test = depth_test;
-    /* [port] PS2 GS: ZTST=ALWAYS still writes Z unless ZMSK=1; match
-     * OpenGL/N64 semantics where disabled depth test never updates Z. */
-    draw_apply_zmask(z_mask || !z_test);
 }
 
 static void gfx_ps2_set_depth_mask(bool z_upd) {
     z_mask = !z_upd;
-    draw_apply_zmask(z_mask || !z_test);
 }
 
 #define PS2_Z_MAX 16777000.0f
@@ -410,6 +408,7 @@ static inline void draw_set_scissor(const int x0, const int y0, const int x1, co
 
     *p_data++ = GS_SETREG_SCISSOR_1(x0, x1, y0, y1);
     *p_data++ = GS_SCISSOR_1 + gs_global->PrimContext;
+    s_gskit_dirty = true;
 }
 
 static void gfx_ps2_set_scissor(int x, int y, int width, int height) {
@@ -432,11 +431,14 @@ static inline void draw_set_blendmode(const u64 blend) {
 
     *p_data++ = gs_global->PrimAlpha;
     *p_data++ = GS_ALPHA_1 + gs_global->PrimContext;
+    s_gskit_dirty = true;
 }
 
 static void gfx_ps2_set_use_alpha(bool use_alpha) {
     do_blend = use_alpha;
-    draw_set_blendmode(do_blend ? BMODE_BLEND : 0);
+    gs_global->PrimAlphaEnable = do_blend;
+    gs_global->PrimAlpha = do_blend ? BMODE_BLEND : 0;
+    gs_global->PABE = 0;
 }
 
 static void gfx_ps2_set_fog_color(const uint8_t r, const uint8_t g, const uint8_t b) {
@@ -447,6 +449,7 @@ static void gfx_ps2_set_fog_color(const uint8_t r, const uint8_t g, const uint8_
 
     *p_data++ = GS_SETREG_FOGCOL(r, g, b);
     *p_data++ = GS_FOGCOL;
+    s_gskit_dirty = true;
 }
 
 static inline void viewport_transform(float *v) {
@@ -1185,12 +1188,13 @@ static void vu1_upload_microprogram(void) {
 
 static inline void vu1_flush_gskit_if_pending(void) {
     /* Only stall PATH1/PATH3 when gsKit actually has queued PATH3 commands
-     * (e.g. VRAM texture uploads, clear, ZBUF/ALPHA/SCISSOR state changes). */
-    if (gs_global->Os_Queue->pool_cur != gs_global->Os_Queue->pool[0]) {
+     * (e.g. VRAM texture uploads, clear, SCISSOR, FOGCOL, or non-VU1 fallback). */
+    if (s_gskit_dirty) {
         vu1_dma_wait();
         gsKit_queue_exec(gs_global);
         gsKit_queue_reset(gs_global->Os_Queue);
         dmaKit_wait(DMA_CHANNEL_GIF, 0);
+        s_gskit_dirty = false;
     }
 }
 
@@ -1216,6 +1220,10 @@ static inline void vu1_emit_u64(u32 **pp, u64 v) {
 static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, int ztest) {
     const int ctx = gs_global->PrimContext;
     const u64 test_reg = vu1_make_test_reg(a_test, ztest);
+    /* [port] PS2 GS: ZTST=ALWAYS still writes Z unless ZMSK=1; match
+     * OpenGL/N64 semantics where disabled depth test never updates Z. */
+    const u64 zbuf_reg = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, z_mask || !z_test);
+    const u64 alpha_reg = gs_global->PrimAlpha;
     if (t != NULL) {
         const GSTEXTURE *tex = &t->tex;
         int tw, th;
@@ -1236,25 +1244,29 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
             : GS_SETREG_TEX0(tex->Vram / 256, tex->TBW, tex->PSM, tw, th, 1, 0,
                              tex->VramClut / 256, tex->ClutPSM, 0, 0, GS_CLUT_STOREMODE_LOAD);
 
-        const u64 gif_ad4 = GIF_TAG_AD(4);
+        const u64 gif_ad6 = GIF_TAG_AD(6);
         *(*pp)++ = VIF_FLUSHE;
         *(*pp)++ = VIF_NOP;
         *(*pp)++ = VIF_NOP;
-        *(*pp)++ = VIF_DIRECT(5); /* 1 GIFTAG + 4 A+D qwords */
-        vu1_emit_u64(pp, gif_ad4);
+        *(*pp)++ = VIF_DIRECT(7); /* 1 GIFTAG + 6 A+D qwords */
+        vu1_emit_u64(pp, gif_ad6);
         vu1_emit_u64(pp, GIF_AD);
+        vu1_emit_u64(pp, zbuf_reg);  vu1_emit_u64(pp, GS_ZBUF_1  + ctx);
+        vu1_emit_u64(pp, alpha_reg); vu1_emit_u64(pp, GS_ALPHA_1 + ctx);
         vu1_emit_u64(pp, test_reg);  vu1_emit_u64(pp, GS_TEST_1  + ctx);
         vu1_emit_u64(pp, clamp_reg); vu1_emit_u64(pp, GS_CLAMP_1 + ctx);
         vu1_emit_u64(pp, tex1_reg);  vu1_emit_u64(pp, GS_TEX1_1  + ctx);
         vu1_emit_u64(pp, tex0_reg);  vu1_emit_u64(pp, GS_TEX0_1  + ctx);
     } else {
-        const u64 gif_ad1 = GIF_TAG_AD(1);
+        const u64 gif_ad3 = GIF_TAG_AD(3);
         *(*pp)++ = VIF_FLUSHE;
         *(*pp)++ = VIF_NOP;
         *(*pp)++ = VIF_NOP;
-        *(*pp)++ = VIF_DIRECT(2); /* 1 GIFTAG + 1 A+D qword */
-        vu1_emit_u64(pp, gif_ad1);
+        *(*pp)++ = VIF_DIRECT(4); /* 1 GIFTAG + 3 A+D qwords */
+        vu1_emit_u64(pp, gif_ad3);
         vu1_emit_u64(pp, GIF_AD);
+        vu1_emit_u64(pp, zbuf_reg);  vu1_emit_u64(pp, GS_ZBUF_1  + ctx);
+        vu1_emit_u64(pp, alpha_reg); vu1_emit_u64(pp, GS_ALPHA_1 + ctx);
         vu1_emit_u64(pp, test_reg);  vu1_emit_u64(pp, GS_TEST_1  + ctx);
     }
 }
@@ -1467,7 +1479,11 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     if (cur_shader->used_textures[0]) {
         if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return;
+        const void *prev_cur = gs_global->Os_Queue->pool_cur;
         gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
+        if (gs_global->Os_Queue->pool_cur != prev_cur) {
+            s_gskit_dirty = true;
+        }
     }
 
     if (s_vu1_ready) {
@@ -1483,10 +1499,13 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     /* Non-VU1 fallback (fog/decal/tex1): wait for prior async VU1 before PATH3 */
     vu1_dma_wait();
+    draw_apply_zmask(z_mask || !z_test);
+    draw_set_blendmode(do_blend ? BMODE_BLEND : 0);
     draw_update_env(a_test, ztest, cur_shader->use_fog);
     if (cur_shader->used_textures[0]) {
         draw_set_clamp(cur_tex[0]);
     }
+    s_gskit_dirty = true;
 
     switch (cur_shader->draw_fn) {
         case DRAW_TEX0_TEX1_COL0:  draw_triangles_tex_tex_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride); break;
@@ -1545,10 +1564,12 @@ static void gfx_ps2_on_resize(void) {
 
 static void gfx_ps2_start_frame(void) {
     draw_clear(c_black);
+    s_gskit_dirty = true;
 }
 
 static void gfx_ps2_end_frame(void) {
     vu1_dma_wait();
+    s_gskit_dirty = false;
 }
 
 static void gfx_ps2_finish_render(void) {

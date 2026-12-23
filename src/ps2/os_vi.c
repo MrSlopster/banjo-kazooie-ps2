@@ -51,8 +51,12 @@ static void retrace_entry(void *arg) {
     extern int g_blackbox_printed;
     int frames = 0;
     for (;;) {
-        /* 60 Hz NTSC frame */
-        DelayThread(16667);
+        /* Exact 59.94 Hz NTSC hardware GS VSync once GS is initialized;
+         * fall back to 16.67ms software delay during early boot. */
+        extern int ps2_vsync_wait(void);
+        if (!ps2_vsync_wait()) {
+            DelayThread(16667);
+        }
         retrace_count++;
         if (g_vi_pending_fb != NULL && g_vi_pending_fb != g_vi_current_fb) {
             g_vi_current_fb = g_vi_pending_fb; /* retrace promotes pending -> current */
@@ -166,6 +170,12 @@ void ps2_fire_event(int event) {
      * block is short backpressure, never a drop (REVIEW round-2). */
     if (event >= 0 && event < SHIM_NUM_EVENTS && g_event_table[event].queue) {
         osSendMesg(g_event_table[event].queue, g_event_table[event].msg, OS_MESG_BLOCK);
+    }
+}
+
+void ps2_fire_event_noblock(int event) {
+    if (event >= 0 && event < SHIM_NUM_EVENTS && g_event_table[event].queue) {
+        osSendMesg(g_event_table[event].queue, g_event_table[event].msg, OS_MESG_NOBLOCK);
     }
 }
 #endif

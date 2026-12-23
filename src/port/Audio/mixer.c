@@ -631,6 +631,63 @@ void aEnvMixerImpl(uint8_t flags, ENVMIX_STATE state, int16_t rvol) {
 #define XOR 1
 #endif
 
+#ifdef TARGET_PS2
+    /* Fast path when both envelope ramps have already reached target (common
+     * steady-state case): hoist gains outside the sample loop and use 128-bit
+     * EE MMI saturating adds (paddsh) 8 samples per iteration. */
+    if (rate[0] == 0 && rate[1] == 0) {
+        const int32_t g0 = clamp16((((t[0] >> 16) * voldry) + 0x4000) >> 15);
+        const int32_t g1 = clamp16((((t[1] >> 16) * voldry) + 0x4000) >> 15);
+        const int32_t g2 = clamp16((((t[0] >> 16) * volwet) + 0x4000) >> 15);
+        const int32_t g3 = clamp16((((t[1] >> 16) * volwet) + 0x4000) >> 15);
+        int16_t *d0 = dry[0], *d1 = dry[1], *w0 = wet[0], *w1 = wet[1];
+        int16_t *src = in;
+        int rem = nsamples;
+        while (rem >= 8) {
+            int16_t s0[8] __attribute__((aligned(16)));
+            int16_t s1[8] __attribute__((aligned(16)));
+            int16_t s2[8] __attribute__((aligned(16)));
+            int16_t s3[8] __attribute__((aligned(16)));
+            for (int k = 0; k < 8; k++) {
+                int32_t x = src[k];
+                s0[k] = (int16_t)((x * g0) >> 15);
+                s1[k] = (int16_t)((x * g1) >> 15);
+                s2[k] = (int16_t)((x * g2) >> 15);
+                s3[k] = (int16_t)((x * g3) >> 15);
+            }
+            asm __volatile__ (
+                "lq     $8,  0(%0)  \n"
+                "lq     $9,  0(%4)  \n"
+                "paddsh $8,  $8, $9 \n"
+                "sq     $8,  0(%0)  \n"
+                "lq     $8,  0(%1)  \n"
+                "lq     $9,  0(%5)  \n"
+                "paddsh $8,  $8, $9 \n"
+                "sq     $8,  0(%1)  \n"
+                "lq     $8,  0(%2)  \n"
+                "lq     $9,  0(%6)  \n"
+                "paddsh $8,  $8, $9 \n"
+                "sq     $8,  0(%2)  \n"
+                "lq     $8,  0(%3)  \n"
+                "lq     $9,  0(%7)  \n"
+                "paddsh $8,  $8, $9 \n"
+                "sq     $8,  0(%3)  \n"
+                : : "r"(d0), "r"(d1), "r"(w0), "r"(w1),
+                    "r"(s0), "r"(s1), "r"(s2), "r"(s3)
+                : "$8", "$9", "memory"
+            );
+            src += 8; d0 += 8; d1 += 8; w0 += 8; w1 += 8;
+            rem -= 8;
+        }
+        for (int k = 0; k < rem; k++) {
+            int32_t x = src[k];
+            d0[k] = clamp16(d0[k] + ((x * g0) >> 15));
+            d1[k] = clamp16(d1[k] + ((x * g1) >> 15));
+            w0[k] = clamp16(w0[k] + ((x * g2) >> 15));
+            w1[k] = clamp16(w1[k] + ((x * g3) >> 15));
+        }
+    } else
+#endif
     for (int i = 0; i < nsamples; ++i) {
         int16_t gain[4];
         int16_t vol[2];
@@ -684,6 +741,44 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
     int32_t sample;
 #endif
 
+#ifdef TARGET_PS2
+    if ((((uintptr_t)in | (uintptr_t)out) & 15u) == 0) {
+        if (gain == -0x8000) {
+            while (nbytes > 0) {
+                asm __volatile__ (
+                    "lq     $8, 0(%0)   \n"
+                    "lq     $9, 0(%1)   \n"
+                    "psubsh $8, $8, $9  \n"
+                    "sq     $8, 0(%0)   \n"
+                    : : "r"(out), "r"(in)
+                    : "$8", "$9", "memory"
+                );
+                out += 8;
+                in += 8;
+                nbytes -= 8 * sizeof(int16_t);
+            }
+            return;
+        }
+        while (nbytes > 0) {
+            int16_t scaled[8] __attribute__((aligned(16)));
+            for (i = 0; i < 8; i++) {
+                scaled[i] = (int16_t)(((int32_t)in[i] * (int32_t)gain + 0x4000) >> 15);
+            }
+            asm __volatile__ (
+                "lq     $8, 0(%0)   \n"
+                "lq     $9, 0(%1)   \n"
+                "paddsh $8, $8, $9  \n"
+                "sq     $8, 0(%0)   \n"
+                : : "r"(out), "r"(scaled)
+                : "$8", "$9", "memory"
+            );
+            out += 8;
+            in += 8;
+            nbytes -= 8 * sizeof(int16_t);
+        }
+        return;
+    }
+#endif
 #if !HAS_NEON
     if (gain == -0x8000) {
         while (nbytes > 0) {

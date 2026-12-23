@@ -38,6 +38,7 @@ struct OSTask_t_shim {
 #define M_AUDTASK 2
 
 void ps2_fire_event(int event);
+void ps2_fire_event_noblock(int event);
 
 /* [port] PS2: the decomp's scheduler expects task-completion events to arrive
  * ASYNCHRONOUSLY (on N64 the RSP finishes after StartGo returns; sUnkFlag1 is
@@ -195,6 +196,7 @@ void osSpTaskStartGo(void *task) {
             gfx_start_frame();
             gfx_run((void *) t->data_ptr);
             gfx_end_frame();
+#if PS2_TRACE
             {   /* [triage] geometry actually reaching the backend? */
                 extern unsigned int ps2_gfx_take_tris(unsigned int *draws);
                 static unsigned int n;
@@ -219,7 +221,9 @@ void osSpTaskStartGo(void *task) {
                 }
                 if ((n & 0x1F) == 0) { extern void ps2_gfx_op_reset(void); ps2_gfx_op_reset(); }
             }
+#endif
         }
+#if PS2_TRACE
         {   /* [triage] compare the task's own view of the DL */
             static int wdump;
             if (!wdump) {
@@ -238,20 +242,26 @@ void osSpTaskStartGo(void *task) {
             }
             printf("\n");
         }
-        ps2_sp_pending_sp();
-        ps2_sp_pending_dp(); /* Phase-1 renderer consumes the DL synchronously: RDP sync is immediate */
+#endif
+        /* Enqueue SP/DP completions immediately into thread5's message queue
+         * (thread5 is the caller and sole consumer, so it will set sUnkFlag1
+         * before dequeuing these messages — no race, and zero 16.67ms VSync
+         * delay on GFX/AUDIO task handoff). */
+        ps2_fire_event_noblock(4); /* OS_EVENT_SP */
+        ps2_fire_event_noblock(9); /* OS_EVENT_DP */
     } else if (t->type == M_AUDTASK) {
         g_aud_tasks++;
         run_audio_acmd_list(t);
+#if PS2_TRACE
         if (g_aud_tasks == 1 || (g_aud_tasks % 300) == 0) {
             printf("ps2sp: audio task #%d, acmds=%u (mixed via n_audio HLE)\n",
                    g_aud_tasks, t->data_size / 8);
         }
-        ps2_sp_pending_sp(); /* [port] REVIEW R2-1: audio completion must reach
-                                thread5 or sUnkFlag1 stays AUDIO_TASK forever */
+#endif
+        ps2_fire_event_noblock(4); /* OS_EVENT_SP */
     } else {
         printf("ps2sp: UNKNOWN task type %u (data_size=%u)\n", t->type, t->data_size << 3);
-        ps2_sp_pending_sp();
+        ps2_fire_event_noblock(4);
     }
 }
 

@@ -42,17 +42,20 @@ static const struct VidMode vid_modes[] = {
 
 GSGLOBAL *gs_global;
 
-static int vsync_sema_1st_id;
-static int vsync_sema_2nd_id;
 static int vsync_sema_id = -1;
+static volatile int s_vsync_ready = 0;
 
 static const struct VidMode *vid_mode;
 
-/* Copy of gsKit_sync_flip, but without the 'flip' */
-static void gsKit_sync(GSGLOBAL *gsGlobal)
+/* Hardware GS VSync wait exported for os_vi.c's 60Hz retrace thread.
+ * Returns 1 if waited on hardware VSync, 0 if GS is not initialized yet. */
+int ps2_vsync_wait(void)
 {
-    WaitSema(vsync_sema_1st_id);
-    WaitSema(vsync_sema_2nd_id);
+    if (!s_vsync_ready || vsync_sema_id < 0) {
+        return 0;
+    }
+    WaitSema(vsync_sema_id);
+    return 1;
 }
 
 /* Copy of gsKit_sync_flip, but without the 'sync' */
@@ -75,27 +78,22 @@ static void gsKit_flip(GSGLOBAL *gsGlobal)
 }
 
 /* PRIVATE METHODS */
-static int vsync_handler()
+static int vsync_handler(int cause)
 {
-   iSignalSema(vsync_sema_id ? vsync_sema_2nd_id : vsync_sema_1st_id);
-   vsync_sema_id ^= 1;
-
+   (void)cause;
+   if (vsync_sema_id >= 0) {
+       iSignalSema(vsync_sema_id);
+   }
    ExitHandler();
    return 0;
 }
 
-static void prepare_sema() {
-    ee_sema_t sema_1st;
-    sema_1st.init_count = 0;
-    sema_1st.max_count = 1;
-    sema_1st.option = 0;
-    vsync_sema_1st_id = CreateSema(&sema_1st);
-
-    ee_sema_t sema_2nd;
-    sema_2nd.init_count = 0;
-    sema_2nd.max_count = 1;
-    sema_2nd.option = 0;
-    vsync_sema_2nd_id = CreateSema(&sema_2nd);
+static void prepare_sema(void) {
+    ee_sema_t sema;
+    sema.init_count = 0;
+    sema.max_count = 2;
+    sema.option = 0;
+    vsync_sema_id = CreateSema(&sema);
 }
 
 static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
@@ -109,7 +107,7 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
 #if defined(VERSION_EU)
     vid_mode = &vid_modes[2]; // PAL
 #else
-    vid_mode = &vid_modes[0]; // NTCS
+    vid_mode = &vid_modes[0]; // NTSC
 #endif
 
     gs_global->Mode = vid_mode->mode;
@@ -125,6 +123,10 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
 
     gsKit_init_screen(gs_global);
     gsKit_TexManager_init(gs_global);
+
+    prepare_sema();
+    gsKit_add_vsync_handler(vsync_handler);
+    s_vsync_ready = 1;
 }
 
 static void gfx_ps2_set_fullscreen_changed_callback(void (*on_fullscreen_changed)(bool is_now_fullscreen)) {
@@ -157,19 +159,20 @@ static bool gfx_ps2_start_frame(void) {
 }
 
 static void gfx_ps2_swap_buffers_begin(void) {
-    if (vsync_sema_id != -1) return;
-
-    prepare_sema();
-    vsync_sema_id = 0;
-    gsKit_add_vsync_handler(vsync_handler);
 }
 
 static void gfx_ps2_swap_buffers_end(void) {
-    /* How SM64 expect to run at 30 PFS we need to wait for 2 vsync */
-    gsKit_sync(gs_global);
+    /* Banjo-Kazooie's viMgr already paces the game to 30fps via 60Hz VI
+     * retraces driven by vsync_handler -> ps2_vsync_wait(). Do NOT block
+     * here for 2 VSyncs inside osSpTaskStartGo(), which double-stalled the
+     * frame loop and starved M_AUDTASK audio synthesis. */
+    gsKit_queue_exec(gs_global);
+    gsKit_queue_reset(gs_global->Os_Queue);
+    dmaKit_wait(DMA_CHANNEL_GIF, 0);
 
     gsKit_flip(gs_global);
     gsKit_queue_exec(gs_global);
+    gsKit_queue_reset(gs_global->Os_Queue);
     gsKit_TexManager_nextFrame(gs_global);
 }
 

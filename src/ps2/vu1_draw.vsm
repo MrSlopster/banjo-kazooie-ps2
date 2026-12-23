@@ -55,9 +55,12 @@ tex_loop:
     miniz.z vf06, vf06, vf03z   nop
     miniz.z vf07, vf07, vf03z   nop
     nop                         nop
-    ftoi4.xyz vf08, vf05        nop                         ; X,Y -> 12.4, Z -> Z<<4 (w stays 0)
-    ftoi4.xyz vf09, vf06        nop
-    ftoi4.xyz vf10, vf07        nop
+    ftoi4.xy vf08, vf05         nop                         ; X,Y -> 12.4
+    ftoi4.xy vf09, vf06         nop
+    ftoi4.xy vf10, vf07         nop
+    ftoi0.z  vf08, vf05         nop                         ; Z -> 32-bit int (XYZ2 is unshifted!)
+    ftoi0.z  vf09, vf06         nop
+    ftoi0.z  vf10, vf07         nop
     nop                         isubiu vi02, vi02, 3
     nop                         sq.xyzw vf08, 2(vi01)
     nop                         sq.xyzw vf09, 5(vi01)
@@ -102,9 +105,12 @@ col_loop:
     miniz.z vf06, vf06, vf03z   nop
     miniz.z vf07, vf07, vf03z   nop
     nop                         nop
-    ftoi4.xyz vf08, vf05        nop
-    ftoi4.xyz vf09, vf06        nop
-    ftoi4.xyz vf10, vf07        nop
+    ftoi4.xy vf08, vf05         nop
+    ftoi4.xy vf09, vf06         nop
+    ftoi4.xy vf10, vf07         nop
+    ftoi0.z  vf08, vf05         nop
+    ftoi0.z  vf09, vf06         nop
+    ftoi0.z  vf10, vf07         nop
     nop                         isubiu vi02, vi02, 3
     nop                         sq.xyzw vf08, 1(vi01)
     nop                         sq.xyzw vf09, 3(vi01)
