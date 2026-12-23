@@ -1794,9 +1794,8 @@ static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t t
         rdp.texture_tile.fmt = fmt;
         rdp.texture_tile.siz = siz;
         rdp.texture_tile.palette = palette;
-        /* On N64 RDP, mask == 0 (G_TX_NOMASK) disables wrapping (clamps). */
-        rdp.texture_tile.cms = (masks == 0) ? (cms | G_TX_CLAMP) : cms;
-        rdp.texture_tile.cmt = (maskt == 0) ? (cmt | G_TX_CLAMP) : cmt;
+        rdp.texture_tile.cms = cms;
+        rdp.texture_tile.cmt = cmt;
         rdp.texture_tile.line_size_bytes = line * 8;
         rdp.textures_changed[0] = true;
         rdp.textures_changed[1] = true;

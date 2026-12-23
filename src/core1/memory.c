@@ -619,6 +619,24 @@ void bk_free(void *ptr) {
 #endif
 
         sPtr = (HeapHeader *) ptr - 1;
+#ifdef TARGET_PS2
+        {
+            u32 lo = (u32) gHeapBase;
+            u32 hi = (u32) &gHeapBase[LAST_HEAP_BLOCK] + sizeof(EmptyHeapBlock);
+            if ((u32) sPtr < lo || (u32) sPtr >= hi ||
+                (u32) sPtr->next < lo || (u32) sPtr->next > hi ||
+                (u32) sPtr->prev < lo || (u32) sPtr->prev >= hi ||
+                sPtr->unkC_7 == HEAP_BLOCK_EMPTY) {
+                static int s_bad_free;
+                if (s_bad_free++ < 10) {
+                    osSyncPrintf("[heap] BAD bk_free(%p) next=%p prev=%p unk=%u caller=%p\n",
+                                 ptr, (void *) sPtr->next, (void *) sPtr->prev,
+                                 sPtr->unkC_7, __builtin_return_address(0));
+                }
+                return;
+            }
+        }
+#endif
         heap_occupiedBytes =  heap_occupiedBytes - (u32)((u8*)sPtr->next - (u8*)ptr) - sizeof(HeapHeader);
         
         func_8025456C(sPtr);

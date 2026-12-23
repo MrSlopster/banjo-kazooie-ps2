@@ -690,3 +690,20 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: Pipelined VU1 microprogram (`80 insns`, `tex=0 col=40`) + UCAB DMA + MMI SIMD audio verified with **0 TLB misses** and clean dynamic PCM peaks (`peak=0 -> 3328 -> 6999 -> 4942`).
 - **Native N64 ROM**: untouched (PS2-only files + `#ifdef TARGET_PS2` blocks only).
+
+
+## 2026-12-23 (part 7) — In-game bold/dialog text (`print_init`), `bk_free` guard & 3D terrain repeat fix
+
+### Changes
+1. **Re-enabled in-game text (`src/core2/print.c`)**:
+   - Re-enabled `print_init()`, `print_setBoldFontTexture()`, and `_printbuffer_push_new()` now that `sprite_getFramePtr()` auto-converts `BKSprite` headers.
+   - Fixed `print_setBoldFontTexturePixel()` under `#ifdef TARGET_PS2` for little-endian `u16` RGB5551 texel loads and `u8[4]` RGBA8888 pixel writes.
+   - Cast `switch((u8)letter)` in `_printbuffer_draw_letter()` under `#ifdef TARGET_PS2` so font control codes `0xFD`/`0xFE`/`0xFF` match on signed-`char` PS2 GCC.
+2. **Heap safety (`src/core1/memory.c`)**:
+   - Added `#ifdef TARGET_PS2` bounds + double-free guard in `bk_free()` to prevent `_heap_defragEmptyBlock` NULL-deref faults on invalid frees.
+3. **3D terrain repeat fix (`src/pc/gfx/gfx_pc.c`)**:
+   - Removed the `masks == 0 → G_TX_CLAMP` override in `gfx_dp_set_tile()` so repeating 3D terrain textures with `G_TX_NOMASK` tile properly instead of clamping into stretched stripes (`#define G_TX_CLAMP 2` + `GS_CMODE_REGION_CLAMP` on NPOT textures already handles seamless sprite borders).
+
+### Verified state
+- **PS2 PCSX2**: File Select renders live in-game text (`"USE THE CONTROL STICK TO SELECT A GAME"`, `"GAME 1 EMPTY"`), Spiral Mountain (`map=1`, `tick=1153..1665`) runs cleanly with live SPU2 audio (`peak=0 -> 10769 -> 6209 -> 5260`).
+- **Native N64 ROM**: byte-exact match verified (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).

@@ -248,6 +248,24 @@ void print_setBoldFontTexturePixel(BKSpriteTextureBlock *texture, u32 *font, s32
     
     pixel = ((u16*)(texture + 1)) + x + y * texture->w;
 
+#ifdef TARGET_PS2
+    {
+        u16 p16 = (u16)((*pixel >> 8) | (*pixel << 8));
+        u8 *fb = (u8 *)font;
+        r5 = ((p16 >> 11) & 0x1F);
+        g5 = ((p16 >> 6) & 0x1F);
+        b5 = ((p16 >> 1) & 0x1F);
+        a8 = fb[3];
+        i8 = fb[2];
+        r5 *= (i8 / 0x1F);
+        g5 *= (i8 / 0x1F);
+        b5 *= (i8 / 0x1F);
+        fb[0] = (u8)r5;
+        fb[1] = (u8)g5;
+        fb[2] = (u8)b5;
+        fb[3] = (u8)a8;
+    }
+#else
     r5 = ((*pixel >> 11) & 0x1F);
     g5 = ((*pixel >> 6) & 0x1F);
     b5 = ((*pixel >> 1) & 0x1F);
@@ -260,6 +278,7 @@ void print_setBoldFontTexturePixel(BKSpriteTextureBlock *texture, u32 *font, s32
     b5*=(i8/ 0x1F);
 
     *font = (r5 << 0x18) | (g5 << 0x10) | (b5 << 8) | (a8 << 0);
+#endif
 }
 
 //this function applies the texture to the font alpha mask.
@@ -390,10 +409,7 @@ void print_clearPrintBufferStrings(void){
 
 void print_setBoldFontTexture(s32 textureId){
 #ifdef TARGET_PS2
-    /* [port] PS2: bypass until Task 9 sprite conversion — this re-parses BE
-     * sprite assets and writes into the NULL print buffer (R1 C1). */
-    (void) textureId;
-    return;
+    if (print_sFontSpriteAssets[FONT_SPRITE_ASSETS_1_BOLD_FONT_NUMBERS_ALPHAMASK] == NULL) return;
 #endif
     s32 tmp_a2;
     tmp_a2 = func_802546E4(print_sFontSpriteAssets[FONT_SPRITE_ASSETS_1_BOLD_FONT_NUMBERS_ALPHAMASK]);
@@ -430,17 +446,6 @@ void print_resetBoldFontTexture(void){
 }
 
 void print_init(void){
-#ifdef TARGET_PS2
-    /* [port] PS2: print_init parses BKSprite assets whose header fields are
-     * big-endian; the sprite conversion (pixels plan Task 9) hasn't landed,
-     * so sprite_getFramePtr walks garbage chunk pointers and faults. The
-     * on-screen debug font is unused for the geometry milestone (osSyncPrintf
-     * renders via the shim's vprintf). Bypass the font parsing; the draw
-     * path guards on NULL sFonts below. */
-    { s32 k; for (k = 0; k < FONTS_4_MAX; k++) { print_sFonts[k] = NULL; } }
-    print_sCurrentFont = NULL;
-    return;
-#endif
     s32 i, j;
     s32 length;
     int found;
@@ -611,7 +616,11 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
 
     if(!valid_letter || print_sInFontFormatMode){
         print_sInFontFormatMode = FALSE;
+#ifdef TARGET_PS2
+        switch((u8)letter){
+#else
         switch(letter){
+#endif
             case ' '://802F5818
                 *xPtr += ((print_sMonospacedModeEnabled) ? maxFontLetterWidths[print_sCurrentFont]: maxFontLetterWidths[print_sCurrentFont]*0.8) * scale;
                 break;
@@ -932,9 +941,7 @@ void printbuffer_draw(Gfx **gfx, Mtx **mtx, Vtx **vtx) {
 //adds a new string to the print buffer and updates string buffer end ptr
 void _printbuffer_push_new(s32 x, s32 y, u8 * string) {
 #ifdef TARGET_PS2
-    /* [port] PS2: print subsystem bypassed (Task 9) — drop strings */
-    (void) x; (void) y; (void) string;
-    return;
+    if (print_sPrintBuffer == NULL) return;
 #endif
     for(print_sCurrentPtr = print_sPrintBuffer; print_sCurrentPtr < print_sPrintBuffer + PRINT_BUFFER_COUNT && print_sCurrentPtr->string; print_sCurrentPtr++) {
     }
