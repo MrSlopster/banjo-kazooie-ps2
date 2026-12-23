@@ -469,6 +469,7 @@ static void import_texture_rgba32(int tile) {
     uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     const uint8_t *src = rdp.loaded_texture[tile].addr;
     uint32_t npix = width * height;
+    if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
     for (uint32_t i = 0; i < npix; i++) {
         rgba32_buf[4*i + 0] = src[4*i + 0];
         rgba32_buf[4*i + 1] = src[4*i + 1];
@@ -702,7 +703,8 @@ static void import_texture(int tile) {
         } else if (siz == G_IM_SIZ_32b) {
             import_texture_rgba32(tile);
         } else {
-            abort();
+            static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            return;
         }
     } else if (fmt == G_IM_FMT_IA) {
         if (siz == G_IM_SIZ_4b) {
@@ -712,7 +714,8 @@ static void import_texture(int tile) {
         } else if (siz == G_IM_SIZ_16b) {
             import_texture_ia16(tile);
         } else {
-            abort();
+            static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            return;
         }
     } else if (fmt == G_IM_FMT_CI) {
         if (siz == G_IM_SIZ_4b) {
@@ -720,7 +723,8 @@ static void import_texture(int tile) {
         } else if (siz == G_IM_SIZ_8b) {
             import_texture_ci8(tile);
         } else {
-            abort();
+            static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            return;
         }
     } else if (fmt == G_IM_FMT_I) {
         if (siz == G_IM_SIZ_4b) {
@@ -728,10 +732,12 @@ static void import_texture(int tile) {
         } else if (siz == G_IM_SIZ_8b) {
             import_texture_i8(tile);
         } else {
-            abort();
+            static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+            return;
         }
     } else {
-        abort();
+        static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
+        return;
     }
     int t1 = get_time();
     //printf("Time diff: %d\n", t1 - t0);

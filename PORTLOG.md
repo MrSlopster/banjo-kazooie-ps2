@@ -603,3 +603,19 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: **0 TLB misses** with both VU0 COP2 and VU1 PATH1 `XGKICK` (`[vu1] microprogram uploaded (80 insns, tex=0 col=40)`) active across Rareware (`map=31`), N64 intro (`map=30`), Title Screen (`mode=7 map=2`, soft translucent dust puff under logo), and Banjo's House File Select (`map=145`, smooth translucent HUD bars & cloud, solid blue frame).
 - **Native N64 ROM**: untouched (only PS2-only files touched); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
+
+## 2026-12-23 (part 2) — Playable Spiral Mountain (`map=1`) + Pause Menu (`mode=4`)
+
+### Root causes fixed
+1. **Universal `BKSprite` BE→LE conversion (`src/core1/sprite.c`, `src/ps2/ps2_asset_convert.c`)**:
+   - `fxlifescore_draw` / `func_80348044` loaded HUD sprite `0x7E0` directly via `sprite_getFramePtr` (bypassing `spriteRender_drawWithSegment`), leaving `chunkCnt` big-endian and wedging `do { ... } while (sp10C != 0)` on the first gameplay frame of Spiral Mountain.
+   - Hooked stateless `ps2_sprite_convert_ptr()` directly into `sprite_getFramePtr` and `sprite_getFrameCount` under `#ifdef TARGET_PS2`, and added alignment + chunk-size bounds guards in `ps2_convert_sprite_fields`.
+2. **`import_texture_rgba32` buffer overflow & `abort()` guards (`src/pc/gfx/gfx_pc.c`)**:
+   - Clamped `import_texture_rgba32` pixel count to `sizeof(s_ps2_tex_import_buf) / 4` (preventing BSS corruption into adjacent state that caused a null-pointer jump / BIOS reboot in Spiral Mountain).
+   - Replaced `abort()` on unsupported `(fmt, siz)` in `import_texture` with a rate-limited warning and clean `return`.
+3. **Intro cutscene skip on fresh PS2 boots (`src/core2/code_956B0.c`)**:
+   - Allowed `Start` to skip the 4-minute opening cutscene (`cutscene_skipIntroCutsceneCheck`) even before an EEPROM save exists under `#ifdef TARGET_PS2`.
+
+### Verified state
+- **PS2 PCSX2**: Reached playable **Spiral Mountain (`map=1`)** outside Banjo's House with **0 TLB misses in Spiral Mountain**, opened and closed the **Pause Menu (`mode=4`)** (rendering Banjo/Kazooie, 5 golden honeycombs, life/Jiggy/Tooty/note/button icons), and resumed live gameplay (`tick=1025..1601`, 600+ frames).
+- **Native N64 ROM**: byte-exact match verified (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).

@@ -26,9 +26,15 @@ u8 D_80383190;
 /* .code */
 // func_8031C640
 bool cutscene_skipIntroCutsceneCheck(void) {
+#ifdef TARGET_PS2
+    if (controller_getStartButtonSafe(0) == 1) {
+        return TRUE;
+    }
+#else
     if ((controller_getStartButtonSafe(0) == 1) && (gameFile_anyNonEmpty() != 0)) {
         return TRUE;
     }
+#endif
     return FALSE;
 }
 

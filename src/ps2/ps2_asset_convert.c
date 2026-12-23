@@ -98,6 +98,7 @@ static void ps2_convert_sprite_fields(u8 *base) {
 
     for (s32 i = 0; i < frameCnt; i++) {
         u8 *frame = offs_end + offsets[i];
+        if (((u32) frame & 1u) != 0) return;
         s16 *fp = (s16 *) frame;
         for (int k = 0; k < 10; k++) {
             fp[k] = ps2_swap16(fp[k]); /* unk0..unk12 (sizeof=20) */
@@ -115,13 +116,14 @@ static void ps2_convert_sprite_fields(u8 *base) {
             chunk += palette_bytes;
         }
         for (s32 c = 0; c < chunkCnt; c++) {
+            if (((u32) chunk & 1u) != 0) return;
             s16 *cp = (s16 *) chunk;
             cp[0] = ps2_swap16(cp[0]); /* x */
             cp[1] = ps2_swap16(cp[1]); /* y */
             cp[2] = ps2_swap16(cp[2]); /* w */
             cp[3] = ps2_swap16(cp[3]); /* h */
             s32 chunk_size = cp[2] * cp[3];
-            if (chunk_size < 0) return;
+            if (chunk_size < 0 || chunk_size > 0x100000) return;
             s32 texels = (texel_step < 0) ? (chunk_size + 1) / 2 : chunk_size * texel_step;
             u32 nxt = (u32) (chunk + 8);
             while (nxt % 8) nxt++;
