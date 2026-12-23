@@ -538,12 +538,18 @@ void func_803268B4(void) {
                 if (!actor->despawn_flag) {
                     if (marker->unk2C_2) {
                         marker->actorUpdate2Func(actor);
+#ifdef TARGET_PS2
+                        actor = &suBaddieActorArray->data[temp_v1];
+#endif
                         if (anim_ctrl != NULL) {
                                 actor->sound_timer = anctrl_getAnimTimer(anim_ctrl);
                         }
                     } else if (!temp_s1 || (temp_s1 && func_803296D8(actor, temp_s1))) {
                         if ( marker->actorUpdateFunc != NULL) {
                              marker->actorUpdateFunc(actor);
+#ifdef TARGET_PS2
+                             actor = &suBaddieActorArray->data[temp_v1];
+#endif
                             if (anim_ctrl != NULL) {
                                     actor->sound_timer = anctrl_getAnimTimer(anim_ctrl);
                             }
@@ -571,7 +577,22 @@ void func_803268B4(void) {
                     if (actor->unk124_11) {
                         func_80326324(actor);
                     }
+#ifdef TARGET_PS2
+                    actor = &suBaddieActorArray->data[temp_v1];
+#endif
                     if (actor->unk148) {
+#ifdef TARGET_PS2
+                        if ((u32)actor->unk148 < 0x00100000u || (u32)actor->unk148 >= 0x02000000u || ((u32)actor->unk148 & 3u) != 0) {
+                            static int s_bad_sa_logged = 0;
+                            if (s_bad_sa_logged < 8) {
+                                s_bad_sa_logged++;
+                                osSyncPrintf("[actor] BAD unk148=%p actor=%p idx=%d id=0x%x marker=0x%x\n",
+                                    (void *)actor->unk148, (void *)actor, (int)temp_v1,
+                                    (unsigned)actor_info->actorId, (unsigned)marker->id);
+                            }
+                            actor->unk148 = NULL;
+                        } else
+#endif
                         if (!actor->despawn_flag) {
                             skeletalAnim_update(actor->unk148, time_getDelta(), marker->unk14_21);
                         } else {

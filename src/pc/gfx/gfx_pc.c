@@ -979,8 +979,8 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
         for (int j = 0; j < 4; j += 2) {
             int32_t int_part = addr[i * 2 + j / 2];
             uint32_t frac_part = addr[8 + i * 2 + j / 2];
-            matrix[i][j] = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16)) / 65536.0f;
-            matrix[i][j + 1] = (int32_t)((int_part << 16) | (frac_part & 0xffff)) / 65536.0f;
+            matrix[i][j] = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16)) * (1.0f / 65536.0f);
+            matrix[i][j + 1] = (int32_t)((int_part << 16) | (frac_part & 0xffff)) * (1.0f / 65536.0f);
         }
     }
 #else
@@ -1082,19 +1082,24 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 #ifdef TARGET_PS2
         vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
         uint32_t vclip_flags;
+        uint32_t vu_inv_w_bits;
         asm __volatile__ (
-            "lqc2         $vf6, 0x00(%2)     \n"
+            "lqc2         $vf6, 0x00(%3)     \n"
             "vmulax.xyzw  $ACC, $vf1, $vf6   \n"
             "vmadday.xyzw $ACC, $vf2, $vf6   \n"
             "vmaddaz.xyzw $ACC, $vf3, $vf6   \n"
             "vmaddw.xyzw  $vf6, $vf4, $vf0   \n"
             "vclipw.xyz   $vf6, $vf6         \n"
-            "sqc2         $vf6, 0x00(%1)     \n"
+            "vdiv         $Q, $vf0w, $vf6w   \n"
+            "sqc2         $vf6, 0x00(%2)     \n"
             "vnop                            \n"
             "vnop                            \n"
             "vnop                            \n"
             "cfc2         %0, $18            \n"
-            : "=r" (vclip_flags) : "r" (&d->x), "r" (vu_in) : "memory"
+            "vwaitq                          \n"
+            "cfc2         %1, $22            \n"
+            : "=r" (vclip_flags), "=r" (vu_inv_w_bits)
+            : "r" (&d->x), "r" (vu_in) : "memory"
         );
         float z = d->z;
         float w = d->w;
@@ -1211,7 +1216,13 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         d->z = z;
         d->w = w;
 #else
-        d->inv_w = (w != 0.0f) ? (1.0f / w) : 0.0f;
+        if (w != 0.0f) {
+            union { uint32_t u; float f; } inv_u;
+            inv_u.u = vu_inv_w_bits;
+            d->inv_w = inv_u.f;
+        } else {
+            d->inv_w = 0.0f;
+        }
 #endif
         
         if (rsp.geometry_mode & G_FOG) {
@@ -1756,7 +1767,10 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
 
     if (!clip_or) return false; // triangle fully in frustum
 
-    struct LoadedVertex v_buf[2][12] = { { *v1, *v2, *v3 } };
+    struct LoadedVertex v_buf[2][12];
+    v_buf[0][0] = *v1;
+    v_buf[0][1] = *v2;
+    v_buf[0][2] = *v3;
     int v_num[2] = { 3, 0 };
     int v_idx = 0;
 

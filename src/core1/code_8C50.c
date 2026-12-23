@@ -268,8 +268,15 @@ void thread5_handleVIRetraceEvent(void) {
     sTask7Handled = FALSE;
 
     if ((++audiotimer_trigger & 1) == 0) {
+#ifdef TARGET_PS2
+        /* [port] PS2: no hardware RSP to time-slice 6 ms into the frame;
+         * post the 30 Hz audio tick directly on every 2nd VI retrace so
+         * osStopTimer can never cancel an unfired timer under heavy gfx load. */
+        osSendMesg(&sThread5MesgQueue, (OSMesg) THREAD5_MESSAGE_EVENT_AUDIO_TIMER, OS_MESG_NOBLOCK);
+#else
         osStopTimer(&sAudioTimer);
         osSetTimer(&sAudioTimer, OS_NSEC_TO_CYCLES(5973334LL), 0, &sThread5MesgQueue, (OSMesg) THREAD5_MESSAGE_EVENT_AUDIO_TIMER);
+#endif
     }
 
     if (sEnableControllerTimer) {

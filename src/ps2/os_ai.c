@@ -76,12 +76,20 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     unsigned int t0, t1;
     __asm__ __volatile__("mfc0 %0, $9" : "=r"(t0));
     /* Work around ps2sdk audsrv_available() returning 0 when writepos == readpos
-     * (empty underrun): check audsrv_queued() instead! Only drop if >= 6400 bytes
-     * are already buffered. If audsrv_play_audio() returns 0 while queued == 0,
-     * reset the audsrv stream so sound can never permanently stall after a hitch. */
+     * (empty underrun), AND audsrv_queued() wrapping to ~9200..9400 on underrun:
+     * reset the audsrv stream on both q_before >= 8800 (underrun wrap) and
+     * (sent <= 0 && q_before == 0) so sound never drops or stalls. */
     int q_before = audsrv_queued();
     int waited = 0;
-    if (q_before < 6400) {
+    if (q_before >= 8800) {
+        struct audsrv_fmt_t fmt;
+        fmt.freq = s_audsrv_freq;
+        fmt.bits = 16;
+        fmt.channels = 2;
+        audsrv_set_format(&fmt);
+        audsrv_play_audio((const char *)buf, (int)size);
+        waited = 1;
+    } else if (q_before < 7200) {
         int sent = audsrv_play_audio((const char *)buf, (int)size);
         if (sent <= 0 && q_before == 0) {
             struct audsrv_fmt_t fmt;
@@ -93,7 +101,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
             waited = 1;
         }
     } else {
-        waited = 1; /* count overflow drop in telemetry */
+        waited = 1; /* count genuine burst overflow drop in telemetry */
     }
     int q = audsrv_queued();
     __asm__ __volatile__("mfc0 %0, $9" : "=r"(t1));
@@ -119,10 +127,10 @@ unsigned int osAiGetLength(void) {
     if (!s_audsrv_ready) {
         return 0x380;
     }
-    /* Report audsrv's real buffered depth minus a 1600-byte (~18ms) cushion
-     * so BK's 312-sample (1248-byte) threshold keeps ~2850 bytes (~32ms)
-     * buffered in audsrv's 9400-byte ring buffer without filling it. */
-    int q = audsrv_queued() - 1600;
+    /* Report audsrv's real buffered depth minus an 800-byte (~9ms) cushion
+     * so BK's 312-sample (1248-byte) threshold keeps ~2050..5000 bytes
+     * buffered in audsrv's ~9400-byte ring buffer with ample burst headroom. */
+    int q = audsrv_queued() - 800;
     return (q > 0) ? (unsigned int)q : 0;
 }
 
