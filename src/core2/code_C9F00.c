@@ -52,12 +52,32 @@ extern void func_8038B790(void *, Struct68s *, f32);
 extern void chZubbaDocile_update(void *, Struct68s *, f32);
 extern void func_80352114(void *, Struct68s *, f32);
 
+#ifdef TARGET_PS2
+/* [port] PS2: on N64, overlays share 0x803863F0+, so CC's ring callbacks
+ * (CC_func_80387960 / CC_func_80387A40 in src/CC/code_13C0.c) happened to
+ * alias GV_func_80387960 and CCW's chZubbaDocile_update. With all overlays
+ * statically linked on PS2, calling chZubbaDocile_update with a Struct_CC_13C0_1*
+ * crashed with AdES (BadVAddr=0x33) during the title-screen CC demo. */
+extern void CC_func_80387960(void *, Struct68s *);
+extern void CC_func_80387A40(void *, Struct68s *, f32);
+#endif
+
 Struct_Core2_C9F00_0 D_803725F4[] = {
     {         NULL,          NULL}, 
     {(void (*)(void *, Struct68s *))func_80351DE0, (void (*)(void *, Struct68s *, f32))func_80351E60}, 
     {chTumblar_init, chTumblar_update},
     {         NULL,          NULL}, 
     {         NULL, func_8038B790}, 
+#ifdef TARGET_PS2
+    {func_80387940, CC_func_80387A40},
+    {CC_func_80387960, CC_func_80387A40},
+    {func_80387980, CC_func_80387A40},
+    {func_803879A0, CC_func_80387A40},
+    {func_803879C0, CC_func_80387A40},
+    {CC_func_803879E0, CC_func_80387A40},
+    {CC_func_80387A00, CC_func_80387A40},
+    {CC_func_80387A20, CC_func_80387A40},
+#else
     {func_80387940, chZubbaDocile_update}, 
     {GV_func_80387960, chZubbaDocile_update}, 
     {func_80387980, chZubbaDocile_update}, 
@@ -66,6 +86,7 @@ Struct_Core2_C9F00_0 D_803725F4[] = {
     {CC_func_803879E0, chZubbaDocile_update}, 
     {CC_func_80387A00, chZubbaDocile_update}, 
     {CC_func_80387A20, chZubbaDocile_update}, 
+#endif
     {func_80351FE0, func_80352114}
 };
 

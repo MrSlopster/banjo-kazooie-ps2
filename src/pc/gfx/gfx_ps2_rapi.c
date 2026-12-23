@@ -1292,12 +1292,11 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
         u32 nverts = (u32)(chunk_tris * 3);
 
-        vu1_dma_wait();
         u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
         s_vif1_idx ^= 1;
         u32 *p = base;
 
-        /* Emit GS TEST/CLAMP/TEX1/TEX0 via VIF1 PATH2 DIRECT on first chunk */
+        /* Emit GS ZBUF/ALPHA/TEST/CLAMP/TEX1/TEX0 via VIF1 PATH2 DIRECT on first chunk */
         if (done == 0) {
             vu1_emit_gs_state_direct(&p, cur_tex[0], ztest);
         }
@@ -1379,6 +1378,9 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
+        /* Overlap EE packet construction with prior VU1/DMA kick; wait only
+         * right before starting the next DMA transfer. */
+        vu1_dma_wait();
         vu1_dma_send(base, qwc);
         done += chunk_tris;
     }
@@ -1398,7 +1400,6 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
         u32 nverts = (u32)(chunk_tris * 3);
 
-        vu1_dma_wait();
         u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
         s_vif1_idx ^= 1;
         u32 *p = base;
@@ -1465,6 +1466,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
+        vu1_dma_wait();
         vu1_dma_send(base, qwc);
         done += chunk_tris;
     }

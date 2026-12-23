@@ -263,10 +263,12 @@ static void ps2_convert_geo_walk(u8 *base, u32 avail, u32 start_off, int depth) 
                 if (span >= 10) bswap16_at(q + 8);
                 break;
             case GEO_CMD_SKINNING:
+                /* modelRender_geoCmd_SKINNING always runs gfx_index[0] (which
+                 * can legitimately be 0!) and only stops on 0 for i >= 1. */
                 for (u8 *s = q + 8; (u32) (s - q) + 2 <= span; s += 2) {
                     u16 v = ps2_rd_be16(s);
                     bswap16_at(s);
-                    if (v == 0) break;
+                    if (s > q + 8 && v == 0) break;
                 }
                 break;
             case GEO_CMD_CALL:

@@ -117,6 +117,9 @@ struct LoadedVertex {
     float u, v;
     union RGBA color;
     uint8_t clip_rej;
+#ifdef TARGET_PS2
+    float inv_w;
+#endif
 } __attribute__((__aligned__(16)));
 
 struct TextureHashmapNode {
@@ -1135,7 +1138,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
                 intensity += vn->n[0] * rsp.current_lights_coeffs[i][0];
                 intensity += vn->n[1] * rsp.current_lights_coeffs[i][1];
                 intensity += vn->n[2] * rsp.current_lights_coeffs[i][2];
-                intensity /= 127.0f;
+                intensity *= (1.0f / 127.0f);
                 if (intensity > 0.0f) {
                     r += intensity * rsp.current_lights[i].col[0];
                     g += intensity * rsp.current_lights[i].col[1];
@@ -1193,6 +1196,9 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         d->y = y;
         d->z = z;
         d->w = w;
+#ifdef TARGET_PS2
+        d->inv_w = (w != 0.0f) ? (1.0f / w) : 0.0f;
+#endif
         
         if (rsp.geometry_mode & G_FOG) {
             if (fabsf(w) < 0.001f) {
@@ -1366,7 +1372,11 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     for (int i = 0; i < 3; i++) {
         const float w = v_arr[i]->w;
 #ifdef GFX_W_PREMULT
+#ifdef TARGET_PS2
+        const float inv_w = v_arr[i]->inv_w;
+#else
         const float inv_w = 1.f / w;
+#endif
 #endif
 
         float z = v_arr[i]->z;
@@ -1457,9 +1467,12 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                         if (comb->ps2_fold_k) {
                             /* 2-cycle fold: colour = SHADE * K, K = (1 - PRIM) * ENV + PRIM */
                             static union RGBA k_color;
-                            k_color.r = (uint8_t) ((v_arr[i]->color.r * (rdp.prim_color.r + rdp.env_color.r - (rdp.prim_color.r * rdp.env_color.r) / 255)) / 255);
-                            k_color.g = (uint8_t) ((v_arr[i]->color.g * (rdp.prim_color.g + rdp.env_color.g - (rdp.prim_color.g * rdp.env_color.g) / 255)) / 255);
-                            k_color.b = (uint8_t) ((v_arr[i]->color.b * (rdp.prim_color.b + rdp.env_color.b - (rdp.prim_color.b * rdp.env_color.b) / 255)) / 255);
+                            const uint32_t kr = rdp.prim_color.r + rdp.env_color.r - ((rdp.prim_color.r * rdp.env_color.r) >> 8);
+                            const uint32_t kg = rdp.prim_color.g + rdp.env_color.g - ((rdp.prim_color.g * rdp.env_color.g) >> 8);
+                            const uint32_t kb = rdp.prim_color.b + rdp.env_color.b - ((rdp.prim_color.b * rdp.env_color.b) >> 8);
+                            k_color.r = (uint8_t) ((v_arr[i]->color.r * kr) >> 8);
+                            k_color.g = (uint8_t) ((v_arr[i]->color.g * kg) >> 8);
+                            k_color.b = (uint8_t) ((v_arr[i]->color.b * kb) >> 8);
                             k_color.a = v_arr[i]->color.a;
                             color = &k_color;
                             break;
@@ -1552,7 +1565,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             }
 #ifdef TARGET_PS2
             if (use_alpha && comb->ps2_fold_env_a) {
-                out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) / 255u);
+                out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) >> 8);
             }
             /* [port] PS2 flat-shading milestone: lighting/colour inputs are not
              * converted yet, so lit geometry resolves to (0,0,0,0). With alpha
@@ -1649,6 +1662,9 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
                     xv->y = flerp(vthis->y, vnext->y, t);
                     xv->z = flerp(vthis->z, vnext->z, t);
                     xv->w = flerp(vthis->w, vnext->w, t);
+#ifdef TARGET_PS2
+                    xv->inv_w = (xv->w != 0.0f) ? (1.0f / xv->w) : 0.0f;
+#endif
                     xv->u = flerp(vthis->u, vnext->u, t);
                     xv->v = flerp(vthis->v, vnext->v, t);
                     xv->color = rgba_lerp(vthis->color, vnext->color, t);
@@ -1659,6 +1675,9 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
                     xv->y = flerp(vnext->y, vthis->y, t);
                     xv->z = flerp(vnext->z, vthis->z, t);
                     xv->w = flerp(vnext->w, vthis->w, t);
+#ifdef TARGET_PS2
+                    xv->inv_w = (xv->w != 0.0f) ? (1.0f / xv->w) : 0.0f;
+#endif
                     xv->u = flerp(vnext->u, vthis->u, t);
                     xv->v = flerp(vnext->v, vthis->v, t);
                     xv->color = rgba_lerp(vnext->color, vthis->color, t);
@@ -1705,10 +1724,18 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
     }
 
     if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
+#ifdef TARGET_PS2
+        const float iw1 = v1->inv_w, iw2 = v2->inv_w, iw3 = v3->inv_w;
+        float dx1 = v1->x * iw1 - v2->x * iw2;
+        float dy1 = v1->y * iw1 - v2->y * iw2;
+        float dx2 = v3->x * iw3 - v2->x * iw2;
+        float dy2 = v3->y * iw3 - v2->y * iw2;
+#else
         float dx1 = v1->x / (v1->w) - v2->x / (v2->w);
         float dy1 = v1->y / (v1->w) - v2->y / (v2->w);
         float dx2 = v3->x / (v3->w) - v2->x / (v2->w);
         float dy2 = v3->y / (v3->w) - v2->y / (v2->w);
+#endif
         float cross = dx1 * dy2 - dy1 * dx2;
 
         if ((v1->w < 0) ^ (v2->w < 0) ^ (v3->w < 0)) {
@@ -2174,6 +2201,9 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     ur->y = ulyf;
     ur->z = -1.0f;
     ur->w = 1.0f;
+#ifdef TARGET_PS2
+    ul->inv_w = ll->inv_w = lr->inv_w = ur->inv_w = 1.0f;
+#endif
     
     // The coordinates for texture rectangle shall bypass the viewport setting
     struct XYWidthHeight default_viewport = {0, 0, gfx_current_dimensions.width, gfx_current_dimensions.height};
