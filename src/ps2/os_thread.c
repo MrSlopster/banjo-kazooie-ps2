@@ -183,6 +183,13 @@ void ps2_dump_thread_stacks(void) {
 }
 
 void ps2_fault_capture_install(void) {
+    /* [port] PS2: disabled — dereferencing GetSyscallHandler(13) (KSEG0
+     * 0x800009C0) from user mode raises AdEL on real PS2 hardware, and
+     * ps2link already provides a full on-screen exception handler. */
+}
+
+#if 0
+void ps2_fault_capture_install_legacy(void) {
     /* same table harvest as ps2sdk's GetExceptionHandler (getkernel.c):
        syscall 13 = SetVTLBRefillHandler, whose code embeds the table address */
     u32 addr = (u32) GetSyscallHandler(13);
@@ -199,6 +206,7 @@ void ps2_fault_capture_install(void) {
     printf("[fault] capture installed (table %p, saved tlbl=%p tlbs=%p)\n",
            (void *) table_addr, (void *) ps2_fault_saved_tlbl, (void *) ps2_fault_saved_tlbs);
 }
+#endif
 
 void ps2_fault_report_if_any(void) {
     static int printed = 0;
