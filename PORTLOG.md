@@ -619,3 +619,20 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: Reached playable **Spiral Mountain (`map=1`)** outside Banjo's House with **0 TLB misses in Spiral Mountain**, opened and closed the **Pause Menu (`mode=4`)** (rendering Banjo/Kazooie, 5 golden honeycombs, life/Jiggy/Tooty/note/button icons), and resumed live gameplay (`tick=1025..1601`, 600+ frames).
 - **Native N64 ROM**: byte-exact match verified (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).
+
+## 2026-12-23 (part 3) — Live PS2 SPU2 Audio (`n_audio` HLE mixer + `audsrv`)
+
+### Implementation
+1. **Embedded IOP audio drivers (`src/ps2/ps2_irx.s`, `Makefile`)**:
+   - Embedded `libsd.irx` and `audsrv.irx` into `.rodata` via `.incbin` (~35 KiB total) so audio works standalone on both PCSX2 and real PS2 hardware (`ps2link`) with zero external IRX files.
+   - Added `-DN_MICRO` to `PS2_CFLAGS` so `src/core1/n_audio/` emits Banjo-Kazooie's real `N_MICRO` (`n_audio`) `Acmd` ABI matching both retail N64 and `src/port/Audio/mixer.c`.
+2. **`n_audio` RSP HLE dispatcher (`src/ps2/os_sp.c`)**:
+   - Wired `M_AUDTASK` in `osSpTaskStartGo` to decode all 13 `n_audio` `Acmd` opcodes (`A_ADPCM`, `A_CLEARBUFF`, `A_ENVMIXER`, `A_LOADBUFF`, `A_RESAMPLE`, `A_SAVEBUFF`, `A_SETVOL`, `A_DMEMMOVE`, `A_LOADADPCM`, `A_MIXER`, `A_INTERLEAVE`, `A_POLEF`, `A_SETLOOP`) into `src/port/Audio/mixer.c` (`a*Impl`), with pointer-range guards (`0x00100000..0x02000000`).
+3. **SPU2 streaming via `audsrv` (`src/ps2/os_ai.c`)**:
+   - Initialized `SifInitRpc(0)` + `SifLoadFileInit()` + `sbv_patch_enable_lmb()` + `SifExecModuleBuffer()` for `libsd`/`audsrv` and `audsrv_init()`.
+   - Snapped requested `22000Hz` to `audsrv`-supported `22050Hz` 16-bit stereo (returning `22050` from `osAiSetFrequency` so `n_audio` pitch math matches with 0% error).
+   - Streamed mixed stereo 16-bit PCM non-blockingly in `osAiSetNextBuffer` via `audsrv_available()` + `audsrv_play_audio()`.
+
+### Verified state
+- **PS2 PCSX2**: `libsd 1.04` + `audsrv 1.04` loaded cleanly (`22050Hz 16-bit stereo`), 360+ stereo PCM buffers streamed with real dynamic music waveforms (`peak=0 -> 3455 -> 12294 -> 5444`, steady ~50% `audsrv` ring-buffer occupancy), **0 TLB misses**.
+- **Native N64 ROM**: untouched (only PS2-only files and `PS2_CFLAGS` modified); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).

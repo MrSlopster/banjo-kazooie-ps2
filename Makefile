@@ -493,7 +493,7 @@ ifeq ($(TARGET_PS2),1)
     -MMD -MP \
     -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
     -DPS2_TRACE=0 \
-    -D_EE -DTARGET_PS2 -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG \
+    -D_EE -DTARGET_PS2 -DF3DEX_GBI -DN_MICRO -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
     $(PS2_INCLUDES)
@@ -523,6 +523,11 @@ ifeq ($(TARGET_PS2),1)
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 
+  # Embedded IOP IRX modules (libsd.irx, audsrv.irx)
+  $(PS2_BUILD_DIR)/ps2_irx.s.o: src/ps2/ps2_irx.s
+	@mkdir -p $(dir $@)
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
   # VU1 microprogram (dvp-as)
   $(PS2_BUILD_DIR)/vu1_draw.vsm.o: src/ps2/vu1_draw.vsm
 	@mkdir -p $(dir $@)
@@ -530,6 +535,6 @@ ifeq ($(TARGET_PS2),1)
 
   .DEFAULT_GOAL := ps2elf
   ps2elf: $(PS2_ELF)
-  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
-	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
+  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
 endif

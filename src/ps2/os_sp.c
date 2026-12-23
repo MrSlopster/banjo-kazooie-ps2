@@ -71,6 +71,114 @@ static void walk_gfx_dl(struct OSTask_t_shim *t) {
     }
 }
 
+/* Software HLE n_audio RSP Acmd interpreter -> src/port/Audio/mixer.c */
+extern void aClearBufferImpl(uint16_t addr, int nbytes);
+extern void aLoadADPCMImpl(int num_entries_times_16, const int16_t *book_source_addr);
+extern void aDMEMMoveImpl(uint16_t in_addr, uint16_t out_addr, int nbytes);
+extern void aSetLoopImpl(void *adpcm_loop_state);
+extern void aADPCMdecImpl(uint8_t flags, void *state, int nbytes, uint16_t inofs, uint16_t outofs);
+extern void aResampleImpl(uint8_t flags, uint16_t pitch, void *state, uint16_t inofs, uint8_t outflag);
+extern void aLoadBufferImpl(const void *source_addr, uint16_t dest_addr, uint16_t nbytes);
+extern void aSaveBufferImpl(uint16_t source_addr, int16_t *dest_addr, uint16_t nbytes);
+extern void aInterleaveImpl(void);
+extern void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr);
+extern void aEnvMixerImpl(uint8_t flags, void *state, int16_t some_vol);
+extern void aSetVolumeImpl(uint8_t flags, int16_t v, int16_t t, int16_t r);
+extern void aPoleFilterImpl(uint8_t flags, uint16_t gain, uint8_t dmem_shift, void *state);
+
+static inline int ps2_aud_ptr_ok(uint32_t addr) {
+    return addr >= 0x00100000u && addr < 0x02000000u;
+}
+
+static void run_audio_acmd_list(struct OSTask_t_shim *t) {
+    if (!t->data_ptr || t->data_size == 0) return;
+    /* core1/code_8C50.c sets t->data_size = num_acmds * 8 (bytes) */
+    uint32_t count = t->data_size / 8;
+    if (count > 8192) count = 8192;
+    const uint32_t *w = (const uint32_t *)t->data_ptr;
+    for (uint32_t i = 0; i < count; i++, w += 2) {
+        uint32_t w0 = w[0];
+        uint32_t w1 = w[1];
+        uint32_t op = w0 >> 24;
+        switch (op) {
+            case 1: { /* A_ADPCM (n_aADPCMdec) */
+                uint32_t s = w0 & 0x00FFFFFFu;
+                if (ps2_aud_ptr_ok(s)) {
+                    aADPCMdecImpl((uint8_t)((w1 >> 28) & 0xFu), (void *)(uintptr_t)s,
+                                  (int)((w1 >> 16) & 0xFFFu), (uint16_t)((w1 >> 12) & 0xFu),
+                                  (uint16_t)(w1 & 0xFFFu));
+                }
+                break;
+            }
+            case 2: /* A_CLEARBUFF */
+                aClearBufferImpl((uint16_t)(w0 & 0xFFFFu), (int)(w1 & 0xFFFFu));
+                break;
+            case 3: /* A_ENVMIXER (n_aEnvMixer) */
+                if (ps2_aud_ptr_ok(w1)) {
+                    aEnvMixerImpl((uint8_t)((w0 >> 16) & 0xFFu), (void *)(uintptr_t)w1,
+                                  (int16_t)(w0 & 0xFFFFu));
+                }
+                break;
+            case 4: /* A_LOADBUFF (n_aLoadBuffer) */
+                if (ps2_aud_ptr_ok(w1)) {
+                    aLoadBufferImpl((const void *)(uintptr_t)w1,
+                                    (uint16_t)(w0 & 0xFFFu), (uint16_t)((w0 >> 12) & 0xFFFu));
+                }
+                break;
+            case 5: { /* A_RESAMPLE (n_aResample) */
+                uint32_t s = w0 & 0x00FFFFFFu;
+                if (ps2_aud_ptr_ok(s)) {
+                    aResampleImpl((uint8_t)((w1 >> 30) & 3u), (uint16_t)((w1 >> 14) & 0xFFFFu),
+                                  (void *)(uintptr_t)s, (uint16_t)((w1 >> 2) & 0xFFFu),
+                                  (uint8_t)(w1 & 3u));
+                }
+                break;
+            }
+            case 6: /* A_SAVEBUFF (n_aSaveBuffer) */
+                if (ps2_aud_ptr_ok(w1)) {
+                    aSaveBufferImpl((uint16_t)(w0 & 0xFFFu), (int16_t *)(uintptr_t)w1,
+                                    (uint16_t)((w0 >> 12) & 0xFFFu));
+                }
+                break;
+            case 9: /* A_SETVOL (n_aSetVolume) */
+                aSetVolumeImpl((uint8_t)((w0 >> 16) & 0xFFu), (int16_t)(w0 & 0xFFFFu),
+                               (int16_t)((w1 >> 16) & 0xFFFFu), (int16_t)(w1 & 0xFFFFu));
+                break;
+            case 10: /* A_DMEMMOVE */
+                aDMEMMoveImpl((uint16_t)(w0 & 0xFFFFu), (uint16_t)((w1 >> 16) & 0xFFFFu),
+                              (int)(w1 & 0xFFFFu));
+                break;
+            case 11: /* A_LOADADPCM (n_aLoadADPCM) */
+                if (ps2_aud_ptr_ok(w1)) {
+                    aLoadADPCMImpl((int)(w0 & 0x00FFFFFFu), (const int16_t *)(uintptr_t)w1);
+                }
+                break;
+            case 12: /* A_MIXER (aMix) */
+                aMixImpl((uint8_t)((w0 >> 16) & 0xFFu), (int16_t)(w0 & 0xFFFFu),
+                         (uint16_t)((w1 >> 16) & 0xFFFFu), (uint16_t)(w1 & 0xFFFFu));
+                break;
+            case 13: /* A_INTERLEAVE */
+                aInterleaveImpl();
+                break;
+            case 14: { /* A_POLEF (n_aPoleFilter) */
+                uint32_t s = w1 & 0x00FFFFFFu;
+                if (ps2_aud_ptr_ok(s)) {
+                    aPoleFilterImpl((uint8_t)((w0 >> 16) & 0xFFu), (uint16_t)(w0 & 0xFFFFu),
+                                    (uint8_t)((w1 >> 24) & 0xFFu), (void *)(uintptr_t)s);
+                }
+                break;
+            }
+            case 15: /* A_SETLOOP */
+                if (ps2_aud_ptr_ok(w1)) {
+                    aSetLoopImpl((void *)(uintptr_t)w1);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 void osSpTaskStartGo(void *task) {
     struct OSTask_t_shim *t = (struct OSTask_t_shim *) task;
     if (t->type == M_GFXTASK) {
@@ -134,9 +242,10 @@ void osSpTaskStartGo(void *task) {
         ps2_sp_pending_dp(); /* Phase-1 renderer consumes the DL synchronously: RDP sync is immediate */
     } else if (t->type == M_AUDTASK) {
         g_aud_tasks++;
-        if (g_aud_tasks % 60 == 0) {
-            printf("ps2sp: audio task #%d, data_size=%u (mixer wiring: Phase 3)\n",
-                   g_aud_tasks, t->data_size << 3);
+        run_audio_acmd_list(t);
+        if (g_aud_tasks == 1 || (g_aud_tasks % 300) == 0) {
+            printf("ps2sp: audio task #%d, acmds=%u (mixed via n_audio HLE)\n",
+                   g_aud_tasks, t->data_size / 8);
         }
         ps2_sp_pending_sp(); /* [port] REVIEW R2-1: audio completion must reach
                                 thread5 or sUnkFlag1 stays AUDIO_TASK forever */
