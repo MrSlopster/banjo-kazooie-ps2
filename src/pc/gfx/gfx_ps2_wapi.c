@@ -121,7 +121,7 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
     gs_global->DoubleBuffering = GS_SETTING_ON;
     gs_global->PrimAAEnable = GS_SETTING_OFF;
     gs_global->PSM = GS_PSM_CT24;
-    gs_global->PSMZ = GS_PSMZ_16; // 16-bit unsigned zbuffer
+    gs_global->PSMZ = GS_PSMZ_24; // 24-bit unsigned zbuffer
 
     gsKit_init_screen(gs_global);
     gsKit_TexManager_init(gs_global);

@@ -644,15 +644,45 @@ static void import_texture_i8(int tile) {
 
 
 static void import_texture_ci4(int tile) {
-    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     if (rdp.palette == NULL) return;
-    uint32_t npix = rdp.loaded_texture[tile].size_bytes * 2;
-    if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
+    uint32_t width = rdp.texture_tile.line_size_bytes * 2;
+    uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
     /* gDPLoadTLUT_pal16 passes a 16-entry palette directly while setting
      * tile.palette to its TMEM slot (0,4,8,12). Only offset into rdp.palette
      * when a larger (e.g. 256-entry) TLUT was loaded. */
     uint32_t pal_base = (uint32_t)rdp.texture_tile.palette << 4;
     if (pal_base + 16 > rdp.tlut_count) pal_base = 0;
+
+#ifdef TARGET_PS2
+    if (gfx_rapi->upload_texture_ext && (width & 1) == 0 && width > 0 && height > 0) {
+        /* Native PS2 GS PSMT4 + 16-entry CT16 CLUT (8x less VRAM/DMA than RGBA32).
+         * GS PSMT4 packs low nibble = even pixel, high nibble = odd pixel (opposite of N64). */
+        uint16_t clut16[16] __attribute__((aligned(16)));
+        for (uint32_t c = 0; c < 16; c++) {
+            uint32_t idx = pal_base + c;
+            uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1];
+            uint8_t a = col16 & 1;
+            uint8_t r = (col16 >> 11) & 0x1f;
+            uint8_t g = (col16 >> 6) & 0x1f;
+            uint8_t b = (col16 >> 1) & 0x1f;
+            clut16[c] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
+        }
+        uint32_t nbytes = (width * height) / 2;
+        if (nbytes > sizeof(s_ps2_tex_import_buf)) nbytes = sizeof(s_ps2_tex_import_buf);
+        const uint8_t *src = rdp.loaded_texture[tile].addr;
+        uint8_t *dst = s_ps2_tex_import_buf;
+        for (uint32_t i = 0; i < nbytes; i++) {
+            uint8_t b = src[i];
+            dst[i] = (uint8_t)((b >> 4) | (b << 4));
+        }
+        gfx_rapi->upload_texture_ext(dst, width, height, G_IM_FMT_CI, G_IM_SIZ_4b, (const uint8_t *)clut16);
+        return;
+    }
+#endif
+
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
+    uint32_t npix = rdp.loaded_texture[tile].size_bytes * 2;
+    if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
 
     for (uint32_t i = 0; i < npix; i++) {
         uint8_t byte = rdp.loaded_texture[tile].addr[i / 2];
@@ -668,15 +698,35 @@ static void import_texture_ci4(int tile) {
         rgba32_buf[4*i + 3] = GFX_TEXALPHA_BOOL(a);
     }
     
-    uint32_t width = rdp.texture_tile.line_size_bytes * 2;
-    uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
-    
     gfx_rapi->upload_texture(rgba32_buf, width, height);
 }
 
 static void import_texture_ci8(int tile) {
-    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     if (rdp.palette == NULL) return;
+    uint32_t width = rdp.texture_tile.line_size_bytes;
+    uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
+
+#ifdef TARGET_PS2
+    if (gfx_rapi->upload_texture_ext && width > 0 && height > 0) {
+        /* Native PS2 GS PSMT8 + 256-entry CSM1-swizzled CT16 CLUT (~3.5x less VRAM/DMA).
+         * GS CSM1 swaps entries 8..15 <-> 16..23 within every 32-entry block. */
+        uint16_t clut16[256] __attribute__((aligned(16)));
+        for (uint32_t idx = 0; idx < 256; idx++) {
+            uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1];
+            uint8_t a = col16 & 1;
+            uint8_t r = (col16 >> 11) & 0x1f;
+            uint8_t g = (col16 >> 6) & 0x1f;
+            uint8_t b = (col16 >> 1) & 0x1f;
+            uint32_t swiz = (idx & 0xE7u) | ((idx & 0x08u) << 1) | ((idx & 0x10u) >> 1);
+            clut16[swiz] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
+        }
+        gfx_rapi->upload_texture_ext(rdp.loaded_texture[tile].addr, width, height,
+                                     G_IM_FMT_CI, G_IM_SIZ_8b, (const uint8_t *)clut16);
+        return;
+    }
+#endif
+
+    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
     uint32_t npix = rdp.loaded_texture[tile].size_bytes;
     if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
 
@@ -692,9 +742,6 @@ static void import_texture_ci8(int tile) {
         rgba32_buf[4*i + 2] = SCALE_5_8(b);
         rgba32_buf[4*i + 3] = GFX_TEXALPHA_BOOL(a);
     }
-    
-    uint32_t width = rdp.texture_tile.line_size_bytes;
-    uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
     
     gfx_rapi->upload_texture(rgba32_buf, width, height);
 }

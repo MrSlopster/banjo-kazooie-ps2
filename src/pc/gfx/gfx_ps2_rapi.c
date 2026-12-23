@@ -260,6 +260,10 @@ static uint32_t gfx_ps2_new_texture(void) {
     }
 
     tex->tex.Mem = NULL;
+    tex->tex.Clut = NULL;
+    tex->tex.Vram = 0;
+    tex->tex.VramClut = 0;
+    tex->tex.ClutPSM = 0;
 
     return tid;
 }
@@ -269,32 +273,55 @@ static void gfx_ps2_select_texture(int tile, uint32_t texture_id) {
 }
 
 static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height, int fmt, int bpp, const uint8_t *pal) {
-    if (last_tex->tex.Vram) {
+    if (last_tex->tex.Vram || last_tex->tex.VramClut) {
         gsKit_TexManager_invalidate(gs_global, &last_tex->tex);
     }
 
     last_tex->tex.Width = width;
     last_tex->tex.Height = height;
     last_tex->tex.Filter = GS_FILTER_NEAREST;
+    last_tex->tex.Clut = NULL;
+    last_tex->tex.Vram = 0;
+    last_tex->tex.VramClut = 0;
+    last_tex->tex.ClutPSM = 0;
+    last_tex->tex.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
 
-    if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_16b)
+    uint32_t clut_size = 0;
+    if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_16b) {
         last_tex->tex.PSM = GS_PSM_CT16; // RGBA5551
-    else if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_32b)
+    } else if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_32b) {
         last_tex->tex.PSM = GS_PSM_CT32; // RGBA8888
+    } else if (fmt == G_IM_FMT_CI && bpp == G_IM_SIZ_4b && pal != NULL) {
+        last_tex->tex.PSM = GS_PSM_T4;
+        last_tex->tex.ClutPSM = GS_PSM_CT16;
+        clut_size = 16 * 2; // 32 bytes
+    } else if (fmt == G_IM_FMT_CI && bpp == G_IM_SIZ_8b && pal != NULL) {
+        last_tex->tex.PSM = GS_PSM_T8;
+        last_tex->tex.ClutPSM = GS_PSM_CT16;
+        clut_size = 256 * 2; // 512 bytes
+    } else {
+        last_tex->tex.PSM = GS_PSM_CT32;
+    }
 
     const uint32_t in_size = gsKit_texture_size_ee(width, height, last_tex->tex.PSM);
     // DMA has to copy from a 128-aligned address; cache base is 128-aligned, so we just align size to 128
     const uint32_t aligned_size = ALIGN(in_size, 128);
+    const uint32_t aligned_clut = clut_size ? ALIGN(clut_size, 128) : 0;
 
-    if (tex_cache_ptr + aligned_size > tex_cache_end) {
+    if (tex_cache_ptr + aligned_size + aligned_clut > tex_cache_end) {
         printf("gfx_ps2_upload_texture_ext(%p, %d, %d, %d, %d, %p): out of cache space!\n", buf, width, height, fmt, bpp, pal);
         tex_cache_ptr = tex_cache; // whatever, just continue from start
     }
 
     last_tex->tex.Mem = (void *)tex_cache_ptr;
     tex_cache_ptr += aligned_size;
-
     memcpy(last_tex->tex.Mem, buf, in_size);
+
+    if (clut_size) {
+        last_tex->tex.Clut = (void *)tex_cache_ptr;
+        tex_cache_ptr += aligned_clut;
+        memcpy(last_tex->tex.Clut, pal, clut_size);
+    }
 }
 
 static void gfx_ps2_upload_texture(const uint8_t *rgba32_buf, int width, int height) {
@@ -310,10 +337,13 @@ static void gfx_ps2_flush_textures(void) {
     cur_tex[0] = cur_tex[1] = NULL;
     last_tex = NULL;
     for (uint32_t i = 0; i < tex_pool_size; i++) {
-        if (tex_pool[i].tex.Vram) {
+        if (tex_pool[i].tex.Vram || tex_pool[i].tex.VramClut) {
             gsKit_TexManager_invalidate(gs_global, &tex_pool[i].tex);
         }
         tex_pool[i].tex.Mem = NULL;
+        tex_pool[i].tex.Clut = NULL;
+        tex_pool[i].tex.Vram = 0;
+        tex_pool[i].tex.VramClut = 0;
     }
     gsKit_TexManager_nextFrame(gs_global);
     tex_pool_size = 0; // return to start of pool, new_texture will handle the rest
@@ -353,9 +383,11 @@ static void gfx_ps2_set_depth_mask(bool z_upd) {
     draw_apply_zmask(z_mask || !z_test);
 }
 
+#define PS2_Z_MAX 16777000.0f
+
 static void gfx_ps2_set_zmode_decal(bool zmode_decal) {
     z_decal = zmode_decal;
-    z_offset = z_decal ? 2.f : 0.f;
+    z_offset = z_decal ? 256.f : 0.f;
 }
 
 static void gfx_ps2_set_viewport(int x, int y, int width, int height) {
@@ -419,7 +451,7 @@ static void gfx_ps2_set_fog_color(const uint8_t r, const uint8_t g, const uint8_
 static inline void viewport_transform(float *v) {
     v[0] = v[0] *  r_view.hw + r_view.cx;
     v[1] = v[1] * -r_view.hh + r_view.cy;
-    v[2] = fclamp((1.0f - v[2]) * 65535.f + z_offset, 0.f, 65535.f);
+    v[2] = fclamp((1.0f - v[2]) * PS2_Z_MAX + z_offset, 0.f, PS2_Z_MAX);
 }
 
 // these are exactly the same as their regular varieties, but the mapping type is set to ST (UV / w)
@@ -1193,17 +1225,17 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         /* XTOP+0: viewport scale */
         vu1_emit_f32(&p, r_view.hw);
         vu1_emit_f32(&p, -r_view.hh);
-        vu1_emit_f32(&p, -65535.0f);
+        vu1_emit_f32(&p, -PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         /* XTOP+1: viewport offset + GS XYOFFSET */
         vu1_emit_f32(&p, r_view.cx + off_x);
         vu1_emit_f32(&p, r_view.cy + off_y);
-        vu1_emit_f32(&p, 65535.0f + z_offset);
+        vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
         /* XTOP+2: Z max clamp */
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, 0.0f);
-        vu1_emit_f32(&p, 65535.0f);
+        vu1_emit_f32(&p, PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         /* XTOP+3: GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=3: ST, RGBAQ, XYZ2) */
         u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (3ULL << 60);
@@ -1295,15 +1327,15 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
 
         vu1_emit_f32(&p, r_view.hw);
         vu1_emit_f32(&p, -r_view.hh);
-        vu1_emit_f32(&p, -65535.0f);
+        vu1_emit_f32(&p, -PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, r_view.cx + off_x);
         vu1_emit_f32(&p, r_view.cy + off_y);
-        vu1_emit_f32(&p, 65535.0f + z_offset);
+        vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, 0.0f);
-        vu1_emit_f32(&p, 65535.0f);
+        vu1_emit_f32(&p, PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         /* GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=2: RGBAQ, XYZ2) */
         u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (2ULL << 60);

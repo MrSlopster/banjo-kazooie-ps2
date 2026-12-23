@@ -658,3 +658,18 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: Title Screen (`BANJO-KAZOOIE` logo completely seamless, natural grass/character exposure), Gruntilda's Lair cutscene (proper dark stone/moss exposure), and Spiral Mountain (`map=1`, Banjo's skeletal model intact with live SPU2 audio).
 - **Native N64 ROM**: byte-exact match verified (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).
+
+
+## 2026-12-23 (part 5) — Native PS2 GS CLUT (`PSMT4`/`PSMT8`) textures & 24-bit Z-buffer (`GS_PSMZ_24`)
+
+### Hardware upgrades
+1. **Native GS paletted textures (`src/pc/gfx/gfx_pc.c`, `src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - `import_texture_ci4()` now uploads N64 CI4 textures natively as `GS_PSM_T4` (nibble-swapped for GS low-nibble-first packing) with a 16-entry `GS_PSM_CT16` CLUT (32 bytes) instead of expanding to 32-bit RGBA — **8× less GS VRAM and GIF DMA**.
+   - `import_texture_ci8()` now uploads N64 CI8 textures natively as `GS_PSM_T8` with a 256-entry CSM1-swizzled `GS_PSM_CT16` CLUT (512 bytes) instead of expanding to 32-bit RGBA — **~3.5× less GS VRAM and GIF DMA**.
+   - Combined with existing `RGBA16` → `GS_PSM_CT16` uploads, VRAM pressure drops dramatically across all maps.
+2. **24-bit hardware Z-buffer (`src/pc/gfx/gfx_ps2_wapi.c`, `src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Upgraded `gs_global->PSMZ` from `GS_PSMZ_16` to `GS_PSMZ_24` (256× deeper Z precision) and updated `PS2_Z_MAX = 16777000.0f` across `viewport_transform()`, `vu1_draw_triangles_tex()`, and `vu1_draw_triangles_col()` (`ZMODE_DEC` offset `256.0f` = 0.0015% of Z range).
+
+### Verified state
+- **PS2 PCSX2**: Title Screen (CI8 `BANJO-KAZOOIE` logo rendered via `GS_PSM_T8` + CSM1 CLUT), File Select, and Gruntilda's Lair cutscene verified cleanly with 24-bit Z-buffer.
+- **Native N64 ROM**: untouched (PS2-only files + `#ifdef TARGET_PS2` blocks only).
