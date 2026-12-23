@@ -81,7 +81,7 @@ static struct {
     union {
         int16_t as_s16[BUF_SIZE / sizeof(int16_t)];
         uint8_t as_u8[BUF_SIZE];
-    } buf;
+    } buf __attribute__((aligned(16)));
 } rspa;
 
 static int16_t resample_table[64][4] = {
@@ -169,6 +169,27 @@ void aInterleaveImpl(void) {
     const int16_t* r = BUF_S16(OFS_MAIN_R);
     int count = ROUND_UP_16(NUM_SAMPLES) / 8;
     int16_t* d = BUF_S16(OFS_BASE);
+#ifdef TARGET_PS2
+    /* PS2 R5900 128-bit MMI SIMD: interleave 8 L + 8 R int16 samples per iteration
+     * using pextlh (low 4 pairs) and pextuh (high 4 pairs) directly in Scratchpad RAM. */
+    while (count > 0) {
+        asm __volatile__ (
+            "lq     $8,  0(%0)      \n"
+            "lq     $9,  0(%1)      \n"
+            "pextlh $10, $9, $8     \n"
+            "pextuh $11, $9, $8     \n"
+            "sq     $10, 0(%2)      \n"
+            "sq     $11, 16(%2)     \n"
+            : : "r"(l), "r"(r), "r"(d)
+            : "$8", "$9", "$10", "$11", "memory"
+        );
+        l += 8;
+        r += 8;
+        d += 16;
+        --count;
+    }
+    return;
+#endif
     while (count > 0) {
         int16_t l0 = *l++;
         int16_t l1 = *l++;

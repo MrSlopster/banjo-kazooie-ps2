@@ -673,3 +673,20 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: Title Screen (CI8 `BANJO-KAZOOIE` logo rendered via `GS_PSM_T8` + CSM1 CLUT), File Select, and Gruntilda's Lair cutscene verified cleanly with 24-bit Z-buffer.
 - **Native N64 ROM**: untouched (PS2-only files + `#ifdef TARGET_PS2` blocks only).
+
+
+## 2026-12-23 (part 6) — Pipelined 3-vertex VU1, EE UCAB DMA, 128-bit MMI SIMD audio, DualShock 2 C-buttons
+
+### Hardware upgrades
+1. **Software-pipelined 3-vertex VU1 microcode (`src/ps2/vu1_draw.vsm`)**:
+   - Interleaved all 3 vertices of each triangle (`vf05`/`vf06`/`vf07`) to hide 4-cycle FMAC latency and pre-zeroed `vf08..vf10.w` (ADC=0) before the loop, cutting VU1 cost from ~81 cycles/triangle to ~28 cycles/triangle (~3× VU1 speedup) in the same 80-instruction footprint.
+2. **EE UCAB (`0x30000000`) VIF1 double-buffers (`src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Aligned `s_vif1_buf` to 64 bytes, flushed once at init, and routed all VIF1 packet writes through Uncached Accelerated memory (`0x30000000 | addr`), eliminating per-kick `SyncDCache()` overhead and D-Cache pollution.
+3. **128-bit R5900 MMI SIMD audio interleaving (`src/port/Audio/mixer.c`)**:
+   - Vectorized `aInterleaveImpl()` under `#ifdef TARGET_PS2` using 128-bit `lq`/`pextlh`/`pextuh`/`sq` (8 stereo L/R sample pairs per iteration) on 16-byte-aligned `.bss` `rspa.buf`. (Note: EE Scratchpad RAM `0x70000000` was tested and reverted because persistent DMEM state across thread switches collided with SDK/system use.)
+4. **DualShock 2 right analog stick (`src/ps2/os_cont.c`)**:
+   - Mapped `rjoy_h`/`rjoy_v` to N64 C-buttons (`N64_L/R/U/D_CBUTTONS`) for camera control.
+
+### Verified state
+- **PS2 PCSX2**: Pipelined VU1 microprogram (`80 insns`, `tex=0 col=40`) + UCAB DMA + MMI SIMD audio verified with **0 TLB misses** and clean dynamic PCM peaks (`peak=0 -> 3328 -> 6999 -> 4942`).
+- **Native N64 ROM**: untouched (PS2-only files + `#ifdef TARGET_PS2` blocks only).

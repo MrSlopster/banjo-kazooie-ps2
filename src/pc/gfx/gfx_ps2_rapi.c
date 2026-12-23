@@ -1113,22 +1113,26 @@ extern u32 vu1_draw_col[];
 #define VU1_MAX_TRIS_PER_KICK 50
 #define VU1_VIF_BUF_U32S      2560 /* 10 KiB per half-buffer (> 454 qwords) */
 
-static u32 s_vif1_buf[2][VU1_VIF_BUF_U32S] __attribute__((aligned(16)));
+static u32 s_vif1_buf[2][VU1_VIF_BUF_U32S] __attribute__((aligned(64)));
 static int s_vif1_idx = 0;
 static u32 s_vu1_entry_tex = 0;
 static u32 s_vu1_entry_col = 0;
 static int s_vu1_ready = 0;
+
+/* Access VIF1 double-buffers through EE UCAB (0x30000000, Uncached Accelerated)
+ * to avoid D-Cache pollution and eliminate per-kick SyncDCache() overhead. */
+#define VU1_UCAB_PTR(buf) ((u32 *)((uintptr_t)(buf) | 0x30000000u))
 
 static inline void vu1_dma_wait(void) {
     while (*(volatile u32 *)0x10009000u & 0x100u) { }
 }
 
 static inline void vu1_dma_send(void *data, u32 qwc) {
-    SyncDCache(data, (void *)((u8 *)data + qwc * 16));
-    *(volatile u32 *)0x10009010u = (u32)(uintptr_t)data; /* D1_MADR */
-    *(volatile u32 *)0x10009020u = qwc;                  /* D1_QWC  */
     __asm__ __volatile__("sync.l");
-    *(volatile u32 *)0x10009000u = 0x101u;               /* D1_CHCR: DIR=1, Normal, STR=1 */
+    *(volatile u32 *)0x10009010u = (u32)((uintptr_t)data & 0x0FFFFFFFu); /* D1_MADR (physical) */
+    *(volatile u32 *)0x10009020u = qwc;                                  /* D1_QWC  */
+    __asm__ __volatile__("sync.l");
+    *(volatile u32 *)0x10009000u = 0x101u;                               /* D1_CHCR: DIR=1, Normal, STR=1 */
 }
 
 static void vu1_upload_microprogram(void) {
@@ -1139,9 +1143,12 @@ static void vu1_upload_microprogram(void) {
         return;
     }
 
+    /* Flush any stale cached lines once before switching s_vif1_buf to UCAB */
+    SyncDCache(s_vif1_buf, (void *)((u8 *)s_vif1_buf + sizeof(s_vif1_buf)));
     dmaKit_chan_init(DMA_CHANNEL_VIF1);
 
-    u32 *p = s_vif1_buf[0];
+    u32 *base = VU1_UCAB_PTR(s_vif1_buf[0]);
+    u32 *p = base;
     *p++ = VIF_FLUSHE;
     *p++ = VIF_BASE(0);
     *p++ = VIF_OFFSET(512);
@@ -1154,8 +1161,8 @@ static void vu1_upload_microprogram(void) {
     *p++ = VIF_NOP;
     *p++ = VIF_NOP;
 
-    u32 qwc = (u32)(p - s_vif1_buf[0]) / 4;
-    vu1_dma_send(s_vif1_buf[0], qwc);
+    u32 qwc = (u32)(p - base) / 4;
+    vu1_dma_send(base, qwc);
     vu1_dma_wait();
 
     s_vu1_entry_tex = (u32)(((uintptr_t)vu1_draw_tex - (uintptr_t)vu1_draw_start) / 8);
@@ -1212,7 +1219,7 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         u32 total_vq = nverts * 3; /* 3 qwords/vert: ST, RGBAQ, XYZ */
 
         vu1_dma_wait();
-        u32 *base = s_vif1_buf[s_vif1_idx];
+        u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
         s_vif1_idx ^= 1;
         u32 *p = base;
 
@@ -1316,7 +1323,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         u32 nverts = (u32)(chunk_tris * 3);
 
         vu1_dma_wait();
-        u32 *base = s_vif1_buf[s_vif1_idx];
+        u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
         s_vif1_idx ^= 1;
         u32 *p = base;
 

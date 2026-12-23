@@ -144,6 +144,11 @@ void osContGetReadData(void *pad_arr) {
     if (is_analog) {
         pads[0].stick_x = ps2_scale_axis(bs.ljoy_h, 0);
         pads[0].stick_y = ps2_scale_axis(bs.ljoy_v, 1);
+        /* Right analog stick -> N64 C-buttons (camera control) */
+        if (bs.rjoy_h < 0x40) n64_btn |= N64_L_CBUTTONS;
+        if (bs.rjoy_h > 0xC0) n64_btn |= N64_R_CBUTTONS;
+        if (bs.rjoy_v < 0x40) n64_btn |= N64_U_CBUTTONS;
+        if (bs.rjoy_v > 0xC0) n64_btn |= N64_D_CBUTTONS;
         /* Right stick -> N64 C-buttons */
         if (bs.rjoy_v < 72)  n64_btn |= N64_U_CBUTTONS;
         if (bs.rjoy_v > 184) n64_btn |= N64_D_CBUTTONS;
