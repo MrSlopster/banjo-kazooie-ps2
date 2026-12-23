@@ -636,3 +636,25 @@ level/cutscene asset class feeding them is still big-endian.
 ### Verified state
 - **PS2 PCSX2**: `libsd 1.04` + `audsrv 1.04` loaded cleanly (`22050Hz 16-bit stereo`), 360+ stereo PCM buffers streamed with real dynamic music waveforms (`peak=0 -> 3455 -> 12294 -> 5444`, steady ~50% `audsrv` ring-buffer occupancy), **0 TLB misses**.
 - **Native N64 ROM**: untouched (only PS2-only files and `PS2_CFLAGS` modified); `banjo.us.v10.z64` remains byte-exact (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
+
+
+## 2026-12-23 (part 4) — Skeletal models, exposure, seamless tile borders, CI textures & mixer bounds
+
+### Fixes
+1. **Skeletal/boned character models (`src/ps2/ps2_asset_convert.c`)**:
+   - Fixed `ps2_convert_animation_list()` starting at `p + 6` instead of `p + 8` (`BKAnimationList` has 2 bytes of struct padding before 4-byte-aligned `BKAnimation animations[]`). Eliminated stretched limbs and triangle spikes on Banjo and other skeletal characters.
+2. **200% overexposure on 2-input textured combiners (`src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - `gfx_pc.c` leaves `num_inputs >= 2` vertex colors unhalved (`0..255`), while PS2 GS `TFX = MODULATE` treats `0x80` as `1.0` (`0xFF` = 2× brightness). Halved RGB channels for `DRAW_TEX0_COL0_COL1` in both `vu1_draw_triangles_tex()` and `draw_triangles_tex_col_col()`.
+3. **Seamless tile borders (`src/pc/gfx/gfx_pc.c`, `src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Fixed `#define G_TX_CLAMP` in `gfx_ps2_rapi.c` from `(1 << 2)` (`4`) to `2` (matching N64 `gbi.h`), so clamped textures actually use `GS_CMODE_CLAMP` instead of `GS_CMODE_REPEAT`.
+   - Honored N64 `masks == 0` / `maskt == 0` (`G_TX_NOMASK` → clamp) in `gfx_dp_set_tile()`, and enabled PS2 GS hardware `GS_CMODE_REGION_CLAMP` (`MINU=0, MAXU=w-1`, `MINV=0, MAXV=h-1`) for non-power-of-two textures in `draw_set_clamp()` — eliminating seams on multi-chunk `BKSprite`s (`BANJO-KAZOOIE` logo).
+4. **CI texture cache & VRAM flush (`src/pc/gfx/gfx_pc.c`, `src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Keyed `gfx_texture_cache_lookup()` on `rdp.palette` and CI4 sub-palette index, tracked `rdp.tlut_count` from `G_LOADTLUT` (preventing `gDPLoadTLUT_pal16` out-of-bounds palette reads), fixed `G_IM_SIZ_4b` byte count in `gfx_dp_load_tile()`, bumped `gfx_texture_cache.pool` to 512, zeroed `pool` on flush, and executed `gsKit_queue_exec` + `gsKit_queue_reset` + `dmaKit_wait` + `gsKit_TexManager_invalidate` before resetting `tex_cache_ptr`.
+5. **Decal Z-offset poke-through (`src/pc/gfx/gfx_ps2_rapi.c`)**:
+   - Reduced `ZMODE_DEC` `z_offset` from `16.0f` to `2.0f` in 16-bit Z (`GS_PSMZ_16`) to stop decals/doors from poking through walls at mid/far distance.
+6. **`n_audio` HLE mixer DMEM bounds (`src/port/Audio/mixer.c`)**:
+   - Expanded `BUF_SIZE` from `3072` to `8192` and `adpcm_table` to 16 entries with bounds guards under `#ifdef TARGET_PS2`, preventing `.bss` overwrites during level transitions.
+
+### Verified state
+- **PS2 PCSX2**: Title Screen (`BANJO-KAZOOIE` logo completely seamless, natural grass/character exposure), Gruntilda's Lair cutscene (proper dark stone/moss exposure), and Spiral Mountain (`map=1`, Banjo's skeletal model intact with live SPU2 audio).
+- **Native N64 ROM**: byte-exact match verified (`1fe1632098865f639e22c11b9a81ee8f29c75d7a`, `banjo.us.v10.z64: OK`).

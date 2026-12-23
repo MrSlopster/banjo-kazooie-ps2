@@ -43,7 +43,11 @@
 #define ROUND_UP_8(v) (((v) + 7) & ~7)
 #define ROUND_DOWN_16(v) ((v) & ~0xf)
 
+#ifdef TARGET_PS2
+#define BUF_SIZE 8192
+#else
 #define BUF_SIZE 3072 // 2720 + slack
+#endif
 #define BUF_U8(a) (rspa.buf.as_u8 + (a))
 #define BUF_S16(a) (rspa.buf.as_s16 + (a) / sizeof(int16_t))
 
@@ -68,7 +72,11 @@ static struct {
 
     ADPCM_STATE* adpcm_loop_state;
 
+#ifdef TARGET_PS2
+    int16_t adpcm_table[16][2][8];
+#else
     int16_t adpcm_table[8][2][8];
+#endif
 
     union {
         int16_t as_s16[BUF_SIZE / sizeof(int16_t)];
@@ -122,18 +130,37 @@ static uint16_t naudio_dmem_addr(uint8_t dmem_shift) {
 
 void aClearBufferImpl(uint16_t addr, int nbytes) {
     nbytes = ROUND_UP_16(nbytes);
+#ifdef TARGET_PS2
+    if (addr >= BUF_SIZE || nbytes <= 0) return;
+    if ((int)addr + nbytes > BUF_SIZE) nbytes = BUF_SIZE - (int)addr;
+#endif
     memset(BUF_U8(addr), 0, nbytes);
 }
 
 void aLoadBufferImpl(const void* source_addr, uint16_t dest_addr, uint16_t nbytes) {
-    memcpy(BUF_U8(dest_addr), source_addr, ROUND_UP_8(nbytes));
+    uint32_t n = ROUND_UP_8(nbytes);
+#ifdef TARGET_PS2
+    if (dest_addr >= BUF_SIZE || n == 0) return;
+    if ((uint32_t)dest_addr + n > BUF_SIZE) n = BUF_SIZE - dest_addr;
+#endif
+    memcpy(BUF_U8(dest_addr), source_addr, n);
 }
 
 void aSaveBufferImpl(uint16_t source_addr, int16_t* dest_addr, uint16_t nbytes) {
-    memcpy(dest_addr, BUF_S16(source_addr), ROUND_UP_8(nbytes));
+    uint32_t n = ROUND_UP_8(nbytes);
+#ifdef TARGET_PS2
+    if (source_addr >= BUF_SIZE || n == 0) return;
+    if ((uint32_t)source_addr + n > BUF_SIZE) n = BUF_SIZE - source_addr;
+#endif
+    memcpy(dest_addr, BUF_S16(source_addr), n);
 }
 
 void aLoadADPCMImpl(int num_entries_times_16, const int16_t* book_source_addr) {
+#ifdef TARGET_PS2
+    if (num_entries_times_16 <= 0) return;
+    if ((size_t)num_entries_times_16 > sizeof(rspa.adpcm_table))
+        num_entries_times_16 = (int)sizeof(rspa.adpcm_table);
+#endif
     memcpy(rspa.adpcm_table, book_source_addr, num_entries_times_16);
 }
 
@@ -180,7 +207,13 @@ void aInterleaveImpl(void) {
 }
 
 void aDMEMMoveImpl(uint16_t in_addr, uint16_t out_addr, int nbytes) {
-    memmove(BUF_U8(out_addr), BUF_U8(in_addr), ROUND_UP_16(nbytes));
+    int n = ROUND_UP_16(nbytes);
+#ifdef TARGET_PS2
+    if (in_addr >= BUF_SIZE || out_addr >= BUF_SIZE || n <= 0) return;
+    if ((int)in_addr + n > BUF_SIZE) n = BUF_SIZE - (int)in_addr;
+    if ((int)out_addr + n > BUF_SIZE) n = BUF_SIZE - (int)out_addr;
+#endif
+    memmove(BUF_U8(out_addr), BUF_U8(in_addr), n);
 }
 
 void aSetLoopImpl(ADPCM_STATE* adpcm_loop_state) {

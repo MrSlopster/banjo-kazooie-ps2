@@ -116,7 +116,8 @@ struct TextureHashmapNode {
     struct TextureHashmapNode *next;
     
     const uint8_t *texture_addr;
-    uint8_t fmt, siz;
+    const uint8_t *palette_addr;
+    uint8_t fmt, siz, pal_idx;
     
     uint32_t texture_id;
     uint8_t cms, cmt;
@@ -124,7 +125,7 @@ struct TextureHashmapNode {
 };
 static struct {
     struct TextureHashmapNode *hashmap[1024];
-    struct TextureHashmapNode pool[256];
+    struct TextureHashmapNode pool[512];
     uint32_t pool_pos;
 } gfx_texture_cache;
 
@@ -168,6 +169,7 @@ static struct RSP {
 
 static struct RDP {
     const uint8_t *palette;
+    uint16_t tlut_count;
     struct {
         const uint8_t *addr;
         uint8_t siz;
@@ -180,6 +182,7 @@ static struct RDP {
     struct {
         uint8_t fmt;
         uint8_t siz;
+        uint8_t palette;
         uint8_t cms, cmt;
         uint16_t uls, ult, lrs, lrt; // U10.2
         uint32_t line_size_bytes;
@@ -377,11 +380,14 @@ static struct ColorCombiner *gfx_lookup_or_create_color_combiner(uint32_t cc_id)
 }
 
 static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, const uint8_t *orig_addr, uint32_t fmt, uint32_t siz) {
-    size_t hash = (uintptr_t)orig_addr;
+    const uint8_t *pal_addr = (fmt == G_IM_FMT_CI) ? rdp.palette : NULL;
+    uint8_t pal_idx = (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_4b) ? rdp.texture_tile.palette : 0;
+    size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8);
     hash = (hash >> 5) & 0x3ff;
     struct TextureHashmapNode **node = &gfx_texture_cache.hashmap[hash];
     while (*node != NULL && *node - gfx_texture_cache.pool < (int)gfx_texture_cache.pool_pos) {
-        if ((*node)->texture_addr == orig_addr && (*node)->fmt == fmt && (*node)->siz == siz) {
+        if ((*node)->texture_addr == orig_addr && (*node)->fmt == fmt && (*node)->siz == siz &&
+            (*node)->palette_addr == pal_addr && (*node)->pal_idx == pal_idx) {
             gfx_rapi->select_texture(tile, (*node)->texture_id);
             *n = *node;
             return true;
@@ -393,6 +399,7 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
         if (gfx_rapi->flush_textures) gfx_rapi->flush_textures();
         gfx_texture_cache.pool_pos = 0;
         memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
+        memset(gfx_texture_cache.pool, 0, sizeof(gfx_texture_cache.pool));
         rdp.textures_changed[0] = true;
         rdp.textures_changed[1] = true;
         rendering_state.textures[0] = NULL;
@@ -411,8 +418,10 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     (*node)->linear_filter = false;
     (*node)->next = NULL;
     (*node)->texture_addr = orig_addr;
+    (*node)->palette_addr = pal_addr;
     (*node)->fmt = fmt;
     (*node)->siz = siz;
+    (*node)->pal_idx = pal_idx;
     *n = *node;
     return false;
 }
@@ -636,10 +645,18 @@ static void import_texture_i8(int tile) {
 
 static void import_texture_ci4(int tile) {
     uint8_t *rgba32_buf = s_ps2_tex_import_buf;
-    
-    for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes * 2; i++) {
+    if (rdp.palette == NULL) return;
+    uint32_t npix = rdp.loaded_texture[tile].size_bytes * 2;
+    if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
+    /* gDPLoadTLUT_pal16 passes a 16-entry palette directly while setting
+     * tile.palette to its TMEM slot (0,4,8,12). Only offset into rdp.palette
+     * when a larger (e.g. 256-entry) TLUT was loaded. */
+    uint32_t pal_base = (uint32_t)rdp.texture_tile.palette << 4;
+    if (pal_base + 16 > rdp.tlut_count) pal_base = 0;
+
+    for (uint32_t i = 0; i < npix; i++) {
         uint8_t byte = rdp.loaded_texture[tile].addr[i / 2];
-        uint8_t idx = (byte >> (4 - (i % 2) * 4)) & 0xf;
+        uint32_t idx = pal_base | ((byte >> (4 - (i % 2) * 4)) & 0xf);
         uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1]; // Big endian load
         uint8_t a = col16 & 1;
         uint8_t r = col16 >> 11;
@@ -659,8 +676,11 @@ static void import_texture_ci4(int tile) {
 
 static void import_texture_ci8(int tile) {
     uint8_t *rgba32_buf = s_ps2_tex_import_buf;
-    
-    for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes; i++) {
+    if (rdp.palette == NULL) return;
+    uint32_t npix = rdp.loaded_texture[tile].size_bytes;
+    if (npix > sizeof(s_ps2_tex_import_buf) / 4) npix = sizeof(s_ps2_tex_import_buf) / 4;
+
+    for (uint32_t i = 0; i < npix; i++) {
         uint8_t idx = rdp.loaded_texture[tile].addr[i];
         uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1]; // Big endian load
         uint8_t a = col16 & 1;
@@ -1724,18 +1744,19 @@ static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t wi
 
 static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t tmem, uint8_t tile, uint32_t palette, uint32_t cmt, uint32_t maskt, uint32_t shiftt, uint32_t cms, uint32_t masks, uint32_t shifts) {
     if (tile == G_TX_RENDERTILE) {
-        SUPPORT_CHECK(palette == 0); // palette should set upper 4 bits of color index in 4b mode
         rdp.texture_tile.fmt = fmt;
         rdp.texture_tile.siz = siz;
-        rdp.texture_tile.cms = cms;
-        rdp.texture_tile.cmt = cmt;
+        rdp.texture_tile.palette = palette;
+        /* On N64 RDP, mask == 0 (G_TX_NOMASK) disables wrapping (clamps). */
+        rdp.texture_tile.cms = (masks == 0) ? (cms | G_TX_CLAMP) : cms;
+        rdp.texture_tile.cmt = (maskt == 0) ? (cmt | G_TX_CLAMP) : cmt;
         rdp.texture_tile.line_size_bytes = line * 8;
         rdp.textures_changed[0] = true;
         rdp.textures_changed[1] = true;
     }
     
-    if (tile == G_TX_LOADTILE) {
-        rdp.texture_to_load.tile_number = tmem / 256;
+    if (tile == G_TX_LOADTILE || tile == 6) {
+        rdp.texture_to_load.tile_number = (tmem / 256) & 1;
     }
 }
 
@@ -1754,6 +1775,9 @@ static void gfx_dp_load_tlut(uint8_t tile, uint32_t high_index) {
     SUPPORT_CHECK(tile == G_TX_LOADTILE);
     SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
     rdp.palette = rdp.texture_to_load.addr;
+    rdp.tlut_count = (uint16_t)((high_index >> 2) + 1);
+    rdp.textures_changed[0] = true;
+    rdp.textures_changed[1] = true;
 }
 
 static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt) {
@@ -1792,23 +1816,25 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
     SUPPORT_CHECK(uls == 0);
     SUPPORT_CHECK(ult == 0);
 
-    uint32_t word_size_shift;
+    uint32_t npix = ((lrs >> G_TEXTURE_IMAGE_FRAC) + 1) * ((lrt >> G_TEXTURE_IMAGE_FRAC) + 1);
+    uint32_t size_bytes;
     switch (rdp.texture_to_load.siz) {
         case G_IM_SIZ_4b:
-            word_size_shift = 0;
+            size_bytes = (npix + 1) >> 1;
             break;
         case G_IM_SIZ_8b:
-            word_size_shift = 0;
+            size_bytes = npix;
             break;
         case G_IM_SIZ_16b:
-            word_size_shift = 1;
+            size_bytes = npix << 1;
             break;
         case G_IM_SIZ_32b:
-            word_size_shift = 2;
+            size_bytes = npix << 2;
+            break;
+        default:
+            size_bytes = npix;
             break;
     }
-
-    uint32_t size_bytes = (((lrs >> G_TEXTURE_IMAGE_FRAC) + 1) * ((lrt >> G_TEXTURE_IMAGE_FRAC) + 1)) << word_size_shift;
     rdp.loaded_texture[rdp.texture_to_load.tile_number].size_bytes = size_bytes;
 
     assert(size_bytes <= 4096 && "bug: too big texture");

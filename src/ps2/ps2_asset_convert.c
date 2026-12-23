@@ -494,14 +494,15 @@ static void ps2_convert_camera_area_list(u8 *p, u32 avail) {
 
 static void ps2_convert_animation_list(u8 *p, u32 avail) {
     s16 count;
-    if (avail < 6) return;
+    if (avail < 8) return;
     count = (s16) ps2_rd_be16(p + 4);
     bswap32_at(p);                                            /* unk0 f32 */
     bswap16_at(p + 4);                                        /* count */
     if (count <= 0) return;
-    if (6 + (u32) count * 16 > avail) count = (s16) ((avail - 6) / 16);
+    /* BKAnimationList has 2 bytes of struct padding before animations[] (f32 aligned at +8). */
+    if (8 + (u32) count * 16 > avail) count = (s16) ((avail - 8) / 16);
     for (int i = 0; i < count; i++) {
-        u8 *e = p + 6 + i * 16;
+        u8 *e = p + 8 + i * 16;
         bswap32_at(e); bswap32_at(e + 4); bswap32_at(e + 8);  /* translation f32[3] */
         bswap16_at(e + 12); bswap16_at(e + 14);               /* bone_id, mtx_id */
     }

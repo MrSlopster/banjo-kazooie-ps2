@@ -24,7 +24,7 @@
 #define G_IM_SIZ_8b   1
 #define G_IM_SIZ_16b  2
 #define G_IM_SIZ_32b  3
-#define G_TX_CLAMP    (1 << 2)
+#define G_TX_CLAMP    2
 #define G_TX_MIRROR   (1 << 1)
 
 #include "gfx_rendering_api.h"
@@ -269,6 +269,10 @@ static void gfx_ps2_select_texture(int tile, uint32_t texture_id) {
 }
 
 static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height, int fmt, int bpp, const uint8_t *pal) {
+    if (last_tex->tex.Vram) {
+        gsKit_TexManager_invalidate(gs_global, &last_tex->tex);
+    }
+
     last_tex->tex.Width = width;
     last_tex->tex.Height = height;
     last_tex->tex.Filter = GS_FILTER_NEAREST;
@@ -298,9 +302,20 @@ static void gfx_ps2_upload_texture(const uint8_t *rgba32_buf, int width, int hei
 }
 
 static void gfx_ps2_flush_textures(void) {
+    /* Flush any queued GS draws that reference existing tex->tex.Mem / VRAM
+     * before resetting the texture pool and EE texture cache. */
+    gsKit_queue_exec(gs_global);
+    gsKit_queue_reset(gs_global->Os_Queue);
+    dmaKit_wait(DMA_CHANNEL_GIF, 0);
     cur_tex[0] = cur_tex[1] = NULL;
     last_tex = NULL;
-    gsKit_vram_clear(gs_global); // clear VRAM
+    for (uint32_t i = 0; i < tex_pool_size; i++) {
+        if (tex_pool[i].tex.Vram) {
+            gsKit_TexManager_invalidate(gs_global, &tex_pool[i].tex);
+        }
+        tex_pool[i].tex.Mem = NULL;
+    }
+    gsKit_TexManager_nextFrame(gs_global);
     tex_pool_size = 0; // return to start of pool, new_texture will handle the rest
     tex_cache_ptr = tex_cache; // reset texture cache as well
 }
@@ -340,7 +355,7 @@ static void gfx_ps2_set_depth_mask(bool z_upd) {
 
 static void gfx_ps2_set_zmode_decal(bool zmode_decal) {
     z_decal = zmode_decal;
-    z_offset = z_decal ? 16.f : 0.f;
+    z_offset = z_decal ? 2.f : 0.f;
 }
 
 static void gfx_ps2_set_viewport(int x, int y, int width, int height) {
@@ -690,9 +705,19 @@ static void draw_clear(const u64 color) {
     if (r_clip.x0 || r_clip.y0) draw_set_scissor(r_clip.x0, r_clip.y0, r_clip.x1, r_clip.y1); // restore clip
 }
 
-static void draw_set_clamp(const u32 clamp_s, const u32 clamp_t) {
-    gs_global->Clamp->WMS = clamp_s;
-    gs_global->Clamp->WMT = clamp_t;
+static void draw_set_clamp(const struct Texture *t) {
+    const int w = t->tex.Width;
+    const int h = t->tex.Height;
+    const int npot_w = (w > 0) && ((w & (w - 1)) != 0);
+    const int npot_h = (h > 0) && ((h & (h - 1)) != 0);
+
+    gs_global->Clamp->WMS  = npot_w ? GS_CMODE_REGION_CLAMP : t->clamp_s;
+    gs_global->Clamp->MINU = 0;
+    gs_global->Clamp->MAXU = npot_w ? (u32)(w - 1) : 0;
+
+    gs_global->Clamp->WMT  = npot_h ? GS_CMODE_REGION_CLAMP : t->clamp_t;
+    gs_global->Clamp->MINV = 0;
+    gs_global->Clamp->MAXV = npot_h ? (u32)(h - 1) : 0;
 
     u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
 
@@ -968,9 +993,14 @@ static void draw_triangles_tex_col_col(float buf_vbo[], const size_t buf_vbo_num
         v0 = p + 0;           viewport_transform(v0);
         v1 = v0 + vtx_stride; viewport_transform(v1);
         v2 = v1 + vtx_stride; viewport_transform(v2);
-        c0.rgba = ((u32 *)v0)[7]; c0.q = v0[3];
-        c1.rgba = ((u32 *)v1)[7]; c1.q = v1[3];
-        c2.rgba = ((u32 *)v2)[7]; c2.q = v2[3];
+        /* gfx_pc leaves num_inputs>=2 colors unhalved (0..255), but GS
+         * TFX=MODULATE treats 0x80 as 1.0 (0xFF = 2x overexposure). Halve RGB. */
+        u32 raw0 = ((u32 *)v0)[7];
+        u32 raw1 = ((u32 *)v1)[7];
+        u32 raw2 = ((u32 *)v2)[7];
+        c0.rgba = (raw0 & 0xFF000000u) | ((raw0 >> 1) & 0x007F7F7Fu); c0.q = v0[3];
+        c1.rgba = (raw1 & 0xFF000000u) | ((raw1 >> 1) & 0x007F7F7Fu); c1.q = v1[3];
+        c2.rgba = (raw2 & 0xFF000000u) | ((raw2 >> 1) & 0x007F7F7Fu); c2.q = v2[3];
         gsKit_prim_triangle_goraud_texture_3d_st(
             gs_global, &cur_tex[0]->tex,
             v0[0], v0[1], v0[2], v0[4], v0[5],
@@ -994,7 +1024,7 @@ static void draw_triangles_tex_tex_col(float buf_vbo[], const size_t buf_vbo_num
     // draw second texture with blending on top, don't need to transform this time
     // however use color as alpha, since alpha is fixed at 1 in that shader
 
-    draw_set_clamp(cur_tex[1]->clamp_s, cur_tex[1]->clamp_t);
+    draw_set_clamp(cur_tex[1]);
     gsKit_TexManager_bind(gs_global, &cur_tex[1]->tex);
 
     ColorQ c0 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
@@ -1134,7 +1164,7 @@ static inline void vu1_emit_f32(u32 **pp, float f) {
 }
 
 static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride,
-                                   int cofs, int force_white, int force_alpha_80) {
+                                   int cofs, int force_white, int force_alpha_80, int halve_rgb) {
     vu1_commit_gs_state(&cur_tex[0]->tex);
 
     const float off_x = (float)gs_global->OffsetX * (1.0f / 16.0f);
@@ -1207,9 +1237,13 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
                     *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u;
                 } else {
                     u32 rgba = ((u32 *)v)[cofs];
-                    *p++ = rgba & 0xFFu;
-                    *p++ = (rgba >> 8) & 0xFFu;
-                    *p++ = (rgba >> 16) & 0xFFu;
+                    u32 r = rgba & 0xFFu;
+                    u32 g = (rgba >> 8) & 0xFFu;
+                    u32 b = (rgba >> 16) & 0xFFu;
+                    if (halve_rgb) { r >>= 1; g >>= 1; b >>= 1; }
+                    *p++ = r;
+                    *p++ = g;
+                    *p++ = b;
                     *p++ = force_alpha_80 ? 0x80u : ((rgba >> 24) & 0xFFu);
                 }
                 /* NDC XYZ (transformed in place by VU1 into XYZ2) */
@@ -1328,16 +1362,16 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     if (cur_shader->used_textures[0]) {
         if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return;
-        draw_set_clamp(cur_tex[0]->clamp_s, cur_tex[0]->clamp_t);
+        draw_set_clamp(cur_tex[0]);
         gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
     }
 
     if (s_vu1_ready) {
         switch (cur_shader->draw_fn) {
-            case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0); return;
-            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0); return;
-            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1); return;
-            case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0); return;
+            case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0); return;
+            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1); return;
+            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0); return;
+            case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0); return;
             case DRAW_COL0:            vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 4);       return;
             default: break;
         }
