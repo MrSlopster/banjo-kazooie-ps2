@@ -1180,15 +1180,21 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         
         // trivial clip rejection
 #ifdef TARGET_PS2
-        /* VU0 vclipw.xyz outputs bits [0..5] = [+x, -x, +y, -y, +z, -z] against |w| */
-        d->clip_rej = (uint8_t)(
-            ((vclip_flags & 0x01u) ? CLIP_RIGHT  : 0) |
-            ((vclip_flags & 0x02u) ? CLIP_LEFT   : 0) |
-            ((vclip_flags & 0x04u) ? CLIP_TOP    : 0) |
-            ((vclip_flags & 0x08u) ? CLIP_BOTTOM : 0) |
-            ((vclip_flags & 0x10u) ? CLIP_NEAR   : 0) |
-            ((vclip_flags & 0x20u) ? CLIP_FAR    : 0));
-        if (w <= 0.0f) d->clip_rej |= CLIP_FAR;
+        /* VU0 vclipw.xyz outputs bits [0..5] = [+x, -x, +y, -y, +z, -z] against |w|.
+         * When w <= 0 (behind the camera), |w| hides the out-of-frustum planes, so
+         * mark all 6 clip bits to guarantee gfx_clip_triangle clips against near/far
+         * (prevents negative-w vertices reaching VU1 and causing vertex explosions). */
+        if (w <= 0.0f) {
+            d->clip_rej = CLIP_ALL;
+        } else {
+            d->clip_rej = (uint8_t)(
+                ((vclip_flags & 0x01u) ? CLIP_RIGHT  : 0) |
+                ((vclip_flags & 0x02u) ? CLIP_LEFT   : 0) |
+                ((vclip_flags & 0x04u) ? CLIP_TOP    : 0) |
+                ((vclip_flags & 0x08u) ? CLIP_BOTTOM : 0) |
+                ((vclip_flags & 0x10u) ? CLIP_NEAR   : 0) |
+                ((vclip_flags & 0x20u) ? CLIP_FAR    : 0));
+        }
 #else
         d->clip_rej = 0;
         if (x < -w) d->clip_rej |= CLIP_LEFT;
