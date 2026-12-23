@@ -32,8 +32,8 @@
 
 #define ALIGN(VAL_, ALIGNMENT_) (((VAL_) + ((ALIGNMENT_) - 1)) & ~((ALIGNMENT_) - 1))
 
-#define MAX_TEXTURES 512
-#define TEXCACHE_SIZE (2 * 1024 * 1024)
+#define MAX_TEXTURES 1024
+#define TEXCACHE_SIZE (3 * 1024 * 1024)
 
 // GS_SETREG_ALPHA(A, B, C, D, FIX)
 // A = 0 = Cs

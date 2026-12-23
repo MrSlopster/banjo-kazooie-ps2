@@ -389,6 +389,34 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
             vst1q_s16(out, result);
             out += 8;
         }
+#elif defined(TARGET_PS2)
+        const int32_t t00 = tbl[0][0], t01 = tbl[0][1], t02 = tbl[0][2], t03 = tbl[0][3];
+        const int32_t t04 = tbl[0][4], t05 = tbl[0][5], t06 = tbl[0][6], t07 = tbl[0][7];
+        const int32_t t10 = tbl[1][0], t11 = tbl[1][1], t12 = tbl[1][2], t13 = tbl[1][3];
+        const int32_t t14 = tbl[1][4], t15 = tbl[1][5], t16 = tbl[1][6], t17 = tbl[1][7];
+        for (i = 0; i < 2; i++) {
+            const int32_t prev1 = out[-1];
+            const int32_t prev2 = out[-2];
+            const uint8_t b0 = in[0], b1 = in[1], b2 = in[2], b3 = in[3];
+            in += 4;
+            const int32_t i0 = ((((int32_t)(int8_t)b0) >> 4) << shift);
+            const int32_t i1 = ((((int32_t)(int8_t)(b0 << 4)) >> 4) << shift);
+            const int32_t i2 = ((((int32_t)(int8_t)b1) >> 4) << shift);
+            const int32_t i3 = ((((int32_t)(int8_t)(b1 << 4)) >> 4) << shift);
+            const int32_t i4 = ((((int32_t)(int8_t)b2) >> 4) << shift);
+            const int32_t i5 = ((((int32_t)(int8_t)(b2 << 4)) >> 4) << shift);
+            const int32_t i6 = ((((int32_t)(int8_t)b3) >> 4) << shift);
+            const int32_t i7 = ((((int32_t)(int8_t)(b3 << 4)) >> 4) << shift);
+            out[0] = clamp16((t00 * prev2 + t10 * prev1 + (i0 << 11)) >> 11);
+            out[1] = clamp16((t01 * prev2 + t11 * prev1 + (i1 << 11) + t10 * i0) >> 11);
+            out[2] = clamp16((t02 * prev2 + t12 * prev1 + (i2 << 11) + t11 * i0 + t10 * i1) >> 11);
+            out[3] = clamp16((t03 * prev2 + t13 * prev1 + (i3 << 11) + t12 * i0 + t11 * i1 + t10 * i2) >> 11);
+            out[4] = clamp16((t04 * prev2 + t14 * prev1 + (i4 << 11) + t13 * i0 + t12 * i1 + t11 * i2 + t10 * i3) >> 11);
+            out[5] = clamp16((t05 * prev2 + t15 * prev1 + (i5 << 11) + t14 * i0 + t13 * i1 + t12 * i2 + t11 * i3 + t10 * i4) >> 11);
+            out[6] = clamp16((t06 * prev2 + t16 * prev1 + (i6 << 11) + t15 * i0 + t14 * i1 + t13 * i2 + t12 * i3 + t11 * i4 + t10 * i5) >> 11);
+            out[7] = clamp16((t07 * prev2 + t17 * prev1 + (i7 << 11) + t16 * i0 + t15 * i1 + t14 * i2 + t13 * i3 + t12 * i4 + t11 * i5 + t10 * i6) >> 11);
+            out += 8;
+        }
 #else
         for (i = 0; i < 2; i++) {
             int16_t ins[8];
@@ -550,6 +578,23 @@ void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state, uint16_t
     } while (nbytes > 0);
     in += vgetq_lane_u16(vreinterpretq_u16_u32(acc_a), 1);
     pitch_accumulator = vgetq_lane_u16(vreinterpretq_u16_u32(acc_a), 0);
+#elif defined(TARGET_PS2)
+    {
+        const uint32_t step = (uint32_t)pitch << 1;
+        do {
+            for (i = 0; i < 8; i++) {
+                tbl = resample_table[(pitch_accumulator >> 10) & 63u];
+                sample = ((in[0] * tbl[0] + 0x4000) >> 15) + ((in[1] * tbl[1] + 0x4000) >> 15) +
+                         ((in[2] * tbl[2] + 0x4000) >> 15) + ((in[3] * tbl[3] + 0x4000) >> 15);
+                *out++ = clamp16(sample);
+
+                pitch_accumulator += step;
+                in += pitch_accumulator >> 16;
+                pitch_accumulator &= 0xFFFFu;
+            }
+            nbytes -= 8 * sizeof(int16_t);
+        } while (nbytes > 0);
+    }
 #else
     do {
         for (i = 0; i < 8; i++) {

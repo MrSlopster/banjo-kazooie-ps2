@@ -203,6 +203,7 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
 #endif
     if (PollSema(send_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
+#if PS2_TRACE
         {   /* [triage] who is about to park on a full queue */
             static int stall_prints;
             if (stall_prints < 24) {
@@ -212,6 +213,7 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
                        __builtin_return_address(0), __builtin_return_address(1));
             }
         }
+#endif
         WaitSema(send_sem);
     }
     WaitSema(g_qlock);
@@ -239,6 +241,7 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
 #endif
     if (PollSema(recv_sem) < 0) {
         if (flags == OS_MESG_NOBLOCK) return -1;
+#if PS2_TRACE
         {   /* [triage] who is about to park on an empty queue */
             static int rstall;
             if (rstall < 24) {
@@ -248,6 +251,7 @@ int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
                        __builtin_return_address(0), __builtin_return_address(1));
             }
         }
+#endif
         WaitSema(recv_sem);
     }
     WaitSema(g_qlock);

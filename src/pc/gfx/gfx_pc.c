@@ -27,8 +27,15 @@
 #define SCALE_3_8(VAL_) ((VAL_) * 0x24)
 #define SCALE_8_3(VAL_) ((VAL_) / 0x24)
 
+#ifdef TARGET_PS2
+/* Banjo-Kazooie renders to a 292x216 framebuffer (not SM64's 320x240);
+ * matching it fills the PS2 4:3 CRT edge-to-edge with no black border. */
+#define SCREEN_WIDTH 292
+#define SCREEN_HEIGHT 216
+#else
 #define SCREEN_WIDTH 320
 #define SCREEN_HEIGHT 240
+#endif
 #define HALF_SCREEN_WIDTH (SCREEN_WIDTH / 2)
 #define HALF_SCREEN_HEIGHT (SCREEN_HEIGHT / 2)
 
@@ -124,8 +131,13 @@ struct TextureHashmapNode {
     bool linear_filter;
 };
 static struct {
+#ifdef TARGET_PS2
+    struct TextureHashmapNode *hashmap[2048];
+    struct TextureHashmapNode pool[1024];
+#else
     struct TextureHashmapNode *hashmap[1024];
     struct TextureHashmapNode pool[512];
+#endif
     uint32_t pool_pos;
 } gfx_texture_cache;
 
@@ -399,7 +411,11 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     const uint8_t *pal_addr = (fmt == G_IM_FMT_CI) ? rdp.palette : NULL;
     uint8_t pal_idx = (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_4b) ? rdp.texture_tile.palette : 0;
     size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8);
+#ifdef TARGET_PS2
+    hash = (hash >> 5) & 0x7ff;
+#else
     hash = (hash >> 5) & 0x3ff;
+#endif
     struct TextureHashmapNode **node = &gfx_texture_cache.hashmap[hash];
     while (*node != NULL && *node - gfx_texture_cache.pool < (int)gfx_texture_cache.pool_pos) {
         if ((*node)->texture_addr == orig_addr && (*node)->fmt == fmt && (*node)->siz == siz &&
@@ -442,10 +458,23 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     return false;
 }
 
+#ifdef TARGET_PS2
+/* Use EE 16 KiB Scratchpad RAM (0x70000000) for texture conversion when the
+ * output fits (all standard N64 <= 4 KiB TMEM textures), avoiding D-cache
+ * thrashing; fall back to s_ps2_tex_import_buf for oversized textures. */
+#define PS2_SPR_TEX_BUF ((uint8_t *)0x70000000u)
+#define PS2_SPR_TEX_MAX 16384u
 static uint8_t s_ps2_tex_import_buf[32768] __attribute__((aligned(16)));
+static inline uint8_t *ps2_tex_scratch(uint32_t bytes) {
+    return (bytes <= PS2_SPR_TEX_MAX) ? PS2_SPR_TEX_BUF : s_ps2_tex_import_buf;
+}
+#else
+static uint8_t s_ps2_tex_import_buf[32768] __attribute__((aligned(16)));
+static inline uint8_t *ps2_tex_scratch(uint32_t bytes) { (void)bytes; return s_ps2_tex_import_buf; }
+#endif
 
 static inline void import_texture_rgba16_convert(const uint32_t width, const uint32_t height, const int tile) {
-    uint8_t *rgba32_buf = s_ps2_tex_import_buf;
+    uint8_t *rgba32_buf = ps2_tex_scratch(rdp.loaded_texture[tile].size_bytes * 2);
 
     for (uint32_t i = 0; i < rdp.loaded_texture[tile].size_bytes / 2; i++) {
         uint16_t col16 = (rdp.loaded_texture[tile].addr[2 * i] << 8) | rdp.loaded_texture[tile].addr[2 * i + 1];
@@ -463,9 +492,9 @@ static inline void import_texture_rgba16_convert(const uint32_t width, const uin
 }
 
 static inline void import_texture_rgba16_swap(const uint32_t width, const uint32_t height, const int tile) {
-    uint16_t *rgba16_buf = (uint16_t *) s_ps2_tex_import_buf;
     uint32_t npix = width * height;
     if (npix > sizeof(s_ps2_tex_import_buf) / 2) npix = sizeof(s_ps2_tex_import_buf) / 2;
+    uint16_t *rgba16_buf = (uint16_t *) ps2_tex_scratch(npix * 2);
 
     for (uint32_t i = 0; i < npix; i++) {
         const uint16_t col16 = (rdp.loaded_texture[tile].addr[2 * i] << 8) | rdp.loaded_texture[tile].addr[2 * i + 1];
@@ -1001,7 +1030,12 @@ static void gfx_sp_pop_matrix(uint32_t count) {
 }
 
 static float gfx_adjust_x_for_aspect_ratio(float x) {
+#ifdef TARGET_PS2
+    /* PS2 480i/576i 640x448/512 fills a 4:3 CRT tube natively (non-square pixels). */
+    return x;
+#else
     return x * (4.0f / 3.0f) / ((float)gfx_current_dimensions.width / (float)gfx_current_dimensions.height);
+#endif
 }
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *vertices) {
@@ -1019,15 +1053,12 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         calculate_normal_dir(&lookat_y, rsp.current_lookat_coeffs[1]);
         rsp.lights_changed = false;
     }
-    const float aspect_x = (4.0f / 3.0f) / ((float)gfx_current_dimensions.width / (float)gfx_current_dimensions.height);
-    vec4 vu_aspect = { aspect_x, 1.0f, 1.0f, 1.0f };
     asm __volatile__ (
         "lqc2 $vf1, 0x00(%0) \n"
         "lqc2 $vf2, 0x10(%0) \n"
         "lqc2 $vf3, 0x20(%0) \n"
         "lqc2 $vf4, 0x30(%0) \n"
-        "lqc2 $vf5, 0x00(%1) \n"
-        : : "r" (rsp.MP_matrix), "r" (vu_aspect) : "memory"
+        : : "r" (rsp.MP_matrix) : "memory"
     );
 #endif
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
@@ -1045,7 +1076,6 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             "vmadday.xyzw $ACC, $vf2, $vf6   \n"
             "vmaddaz.xyzw $ACC, $vf3, $vf6   \n"
             "vmaddw.xyzw  $vf6, $vf4, $vf0   \n"
-            "vmul.x       $vf6, $vf6, $vf5   \n"
             "vclipw.xyz   $vf6, $vf6         \n"
             "sqc2         $vf6, 0x00(%1)     \n"
             "vnop                            \n"
