@@ -2305,21 +2305,33 @@ static void ps2_fold_combine(Gfx *cmd) {
     }
 
     /* pass 2: rgb = (COMBINED - 0) * SHADE + 0 */
-    if (a1 == 0 && b1 == 0xF && d1 == 7 && c1 == G_CCMUX_SHADE &&
-        b0 == G_CCMUX_PRIMITIVE && c0 == G_CCMUX_ENVIRONMENT && d0 == G_CCMUX_PRIMITIVE) {
-        if (a0 == G_CCMUX_TEXEL0) {
-            /* TEXEL0 * SHADE: the backend's textured-modulate path */
-            rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
-        } else if (a0 == G_CCMUX_1) {
-            /* K * SHADE with K = (1 - PRIM) * ENV + PRIM */
-            rgb = color_comb(0, 0, 0, G_CCMUX_SHADE) | PS2_CC_FOLD_K;
-        } else {
+    if (a1 == 0 && b1 == 0xF && d1 == 7 && c1 == G_CCMUX_SHADE) {
+        if (b0 == G_CCMUX_PRIMITIVE && c0 == G_CCMUX_ENVIRONMENT && d0 == G_CCMUX_PRIMITIVE) {
+            if (a0 == G_CCMUX_TEXEL0) {
+                /* TEXEL0 * SHADE: the backend's textured-modulate path */
+                rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
+            } else if (a0 == G_CCMUX_1) {
+                /* K * SHADE with K = (1 - PRIM) * ENV + PRIM */
+                rgb = color_comb(0, 0, 0, G_CCMUX_SHADE) | PS2_CC_FOLD_K;
+            } else {
+                return;
+            }
+            alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
+            rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
+            rdp.ps2_fold_ok = true;
             return;
         }
-        alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
-        rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
-        rdp.ps2_fold_ok = true;
-        return;
+        /* G_CC_TRILERP in pass 1: (TEXEL1 - TEXEL0) * LOD_FRACTION + TEXEL0
+         * Collapse to base mip level TEXEL0 * SHADE + pass-2 ENV_A so it doesn't
+         * fall through to the broken 2-pass DRAW_TEX0_TEX1_COL0 path. */
+        if (a0 == G_CCMUX_TEXEL1 && b0 == G_CCMUX_TEXEL0 &&
+            c0 == G_CCMUX_LOD_FRACTION && d0 == G_CCMUX_TEXEL0) {
+            rgb = color_comb(G_CCMUX_TEXEL0, 0, G_CCMUX_SHADE, 0);
+            alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
+            rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
+            rdp.ps2_fold_ok = true;
+            return;
+        }
     }
 
     /* pass 2 RGB is identity (0-0)*0 + COMBINED, with pass 2 alpha = COMBINED * ENV_A */
@@ -2328,6 +2340,7 @@ static void ps2_fold_combine(Gfx *cmd) {
         alpha = color_comb(Aa0, Ab0, Ac0, Ad0);
         rdp.ps2_cc_folded = rgb | (alpha << 12) | env_a_flag;
         rdp.ps2_fold_ok = true;
+        return;
     }
 }
 #endif
