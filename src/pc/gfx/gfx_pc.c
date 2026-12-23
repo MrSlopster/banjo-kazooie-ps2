@@ -877,8 +877,9 @@ static void calculate_normal_dir(const Light_t *light, vec4 coeffs) {
 }
 
 static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
-    mat4 tmp;
 #if defined(TARGET_PS2)
+    /* VU0 computes all 4 output rows into $vf1-$vf4 before any store, so
+     * writing directly to res is alias-safe even when res == a or res == b. */
     asm __volatile__ (
         "lqc2         $vf1, 0x00(%1) \n"
         "lqc2         $vf2, 0x10(%1) \n"
@@ -908,9 +909,10 @@ static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
         "sqc2         $vf2, 0x10(%0) \n"
         "sqc2         $vf3, 0x20(%0) \n"
         "sqc2         $vf4, 0x30(%0) \n"
-        : : "r" (tmp), "r" (a), "r" (b) : "memory"
+        : : "r" (res), "r" (a), "r" (b) : "memory"
     );
 #else
+    mat4 tmp;
     for (int i = 0; i < 4; i++) {
         for (int j = 0; j < 4; j++) {
             tmp[i][j] = a[i][0] * b[0][j] +
@@ -919,8 +921,8 @@ static void gfx_matrix_mul(mat4 res, const mat4 a, const mat4 b) {
                         a[i][3] * b[3][j];
         }
     }
-#endif
     memcpy(res, tmp, sizeof(tmp));
+#endif
 }
 
 static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
@@ -1036,15 +1038,21 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 #ifdef TARGET_PS2
         vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
         vec4 vu_out;
+        uint32_t vclip_flags;
         asm __volatile__ (
-            "lqc2         $vf6, 0x00(%1)     \n"
+            "lqc2         $vf6, 0x00(%2)     \n"
             "vmulax.xyzw  $ACC, $vf1, $vf6   \n"
             "vmadday.xyzw $ACC, $vf2, $vf6   \n"
             "vmaddaz.xyzw $ACC, $vf3, $vf6   \n"
             "vmaddw.xyzw  $vf6, $vf4, $vf0   \n"
             "vmul.x       $vf6, $vf6, $vf5   \n"
-            "sqc2         $vf6, 0x00(%0)     \n"
-            : : "r" (vu_out), "r" (vu_in) : "memory"
+            "vclipw.xyz   $vf6, $vf6         \n"
+            "sqc2         $vf6, 0x00(%1)     \n"
+            "vnop                            \n"
+            "vnop                            \n"
+            "vnop                            \n"
+            "cfc2         %0, $18            \n"
+            : "=r" (vclip_flags) : "r" (vu_out), "r" (vu_in) : "memory"
         );
         float x = vu_out[0];
         float y = vu_out[1];
@@ -1058,7 +1066,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         
         x = gfx_adjust_x_for_aspect_ratio(x);
 #endif
-#ifdef TARGET_PS2
+#if defined(TARGET_PS2) && PS2_TRACE
         {   /* [triage] first vertex of each frame: object coords vs clip */
             static unsigned int vcnt;
             static float lastw;
@@ -1131,6 +1139,17 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         d->v = V;
         
         // trivial clip rejection
+#ifdef TARGET_PS2
+        /* VU0 vclipw.xyz outputs bits [0..5] = [+x, -x, +y, -y, +z, -z] against |w| */
+        d->clip_rej = (uint8_t)(
+            ((vclip_flags & 0x01u) ? CLIP_RIGHT  : 0) |
+            ((vclip_flags & 0x02u) ? CLIP_LEFT   : 0) |
+            ((vclip_flags & 0x04u) ? CLIP_TOP    : 0) |
+            ((vclip_flags & 0x08u) ? CLIP_BOTTOM : 0) |
+            ((vclip_flags & 0x10u) ? CLIP_NEAR   : 0) |
+            ((vclip_flags & 0x20u) ? CLIP_FAR    : 0));
+        if (w <= 0.0f) d->clip_rej |= CLIP_FAR;
+#else
         d->clip_rej = 0;
         if (x < -w) d->clip_rej |= CLIP_LEFT;
         if (x >  w) d->clip_rej |= CLIP_RIGHT;
@@ -1138,6 +1157,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         if (y >  w) d->clip_rej |= CLIP_TOP;
         if (z < -w) d->clip_rej |= CLIP_FAR;
         if (z >  w) d->clip_rej |= CLIP_NEAR;
+#endif
         
         d->x = x;
         d->y = y;

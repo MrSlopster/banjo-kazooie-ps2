@@ -70,6 +70,7 @@ static void retrace_entry(void *arg) {
             while (ps2_sp_take_pending_sp()) ps2_fire_event(4);
             while (ps2_sp_take_pending_dp()) ps2_fire_event(9);
         }
+#if PS2_TRACE
         if (retrace_count % 60 == 1) {
             printf("[retrace] frame %d (vi_ev=%p ev7=%p)\n", retrace_count,
                    (void *) g_vi_event_queue, (void *) g_event_table[7].queue);
@@ -80,13 +81,7 @@ static void retrace_entry(void *arg) {
             extern void ps2_dump_queues(void);
             if (retrace_count % 120 == 0) { ps2_dump_threads(); ps2_dump_queues(); }
         }
-        {   /* [triage] pixels plan Task 2: report a captured TLB fault from
-             * user context (the stub only snapshots registers) */
-            extern void ps2_fault_report_if_any(void);
-            ps2_fault_report_if_any();
-        }
-        /* [triage] pixels Task 4: huff-workspace watch REMOVED — question
-         * answered (workspace changes only during inflates). */
+#endif
 #endif
         /* [triage] print memset blackbox once when an out-of-range clear is recorded */
         if (ps2_memset_blackbox(3) == 0xDEADBE01) {
@@ -157,7 +152,9 @@ void osSetEventMesg(int event, void *mq, OSMesg msg) {
         printf("ps2vi: unknown event %d\n", event);
         return;
     }
+#if PS2_TRACE
     printf("[shim] SetEventMesg event=%d mq=%p msg=%d\n", event, mq, (int) (long) msg);
+#endif
     g_event_table[event].queue = (struct OSMesgQueue_s *) mq;
     g_event_table[event].msg = msg;
 }

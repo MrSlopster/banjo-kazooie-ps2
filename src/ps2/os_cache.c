@@ -40,9 +40,13 @@ void osDpSetStatus(unsigned int status) { (void) status; }
 
 void osSyncPrintf(const char *fmt, ...);
 void osSyncPrintf(const char *fmt, ...) {
+#if PS2_TRACE
     va_list ap;
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
+#else
+    (void) fmt;
+#endif
 }
 #endif

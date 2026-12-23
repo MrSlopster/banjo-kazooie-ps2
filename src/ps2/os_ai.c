@@ -78,6 +78,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     if (avail >= (int)size) {
         audsrv_play_audio((const char *)buf, (int)size);
         s_ai_buffers_sent++;
+#if PS2_TRACE
         if (s_ai_buffers_sent == 1 || (s_ai_buffers_sent % 120) == 0) {
             const int16_t *pcm = (const int16_t *)buf;
             int peak = 0;
@@ -89,6 +90,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
             printf("ps2ai: streamed #%u (%u bytes, peak=%d, queued=%d avail=%d)\n",
                    s_ai_buffers_sent, size, peak, audsrv_queued(), avail);
         }
+#endif
     }
     return 0;
 }
