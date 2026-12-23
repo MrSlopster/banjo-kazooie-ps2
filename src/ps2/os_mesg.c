@@ -166,6 +166,14 @@ void ps2_dump_queues(void) {
 }
 
 int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
+    if (q == NULL || q->msgCount <= 0 || q->msg == NULL) {
+        static int bad_send;
+        if (bad_send++ < 8) {
+            printf("[mesg] WARN: osSendMesg on uninit q=%p msgCount=%d caller=%p\n",
+                   (void *) q, q ? q->msgCount : -1, __builtin_return_address(0));
+        }
+        return -1;
+    }
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
 #if PS2_TRACE /* gated */
@@ -215,6 +223,14 @@ int osSendMesg(struct OSMesgQueue_s *q, OSMesg m, int flags) {
 }
 
 int osRecvMesg(struct OSMesgQueue_s *q, OSMesg *m, int flags) {
+    if (q == NULL || q->msgCount <= 0 || q->msg == NULL) {
+        static int bad_recv;
+        if (bad_recv++ < 8) {
+            printf("[mesg] WARN: osRecvMesg on uninit q=%p msgCount=%d caller=%p\n",
+                   (void *) q, q ? q->msgCount : -1, __builtin_return_address(0));
+        }
+        return -1;
+    }
     int recv_sem = (int) (long) q->mtqueue;
     int send_sem = (int) (long) q->fullqueue;
     int trace_this = (q == g_trace_reply_q);
