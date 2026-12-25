@@ -403,7 +403,14 @@ static void gfx_ps2_set_viewport(int x, int y, int width, int height) {
     r_view.cy = r_view.y + r_view.hh;
 }
 
+static int s_last_sc_x0 = -1, s_last_sc_y0 = -1, s_last_sc_x1 = -1, s_last_sc_y1 = -1;
+static u32 s_last_fog_rgb = 0xFFFFFFFFu;
+
 static inline void draw_set_scissor(const int x0, const int y0, const int x1, const int y1) {
+    if (x0 == s_last_sc_x0 && y0 == s_last_sc_y0 && x1 == s_last_sc_x1 && y1 == s_last_sc_y1) {
+        return;
+    }
+    s_last_sc_x0 = x0; s_last_sc_y0 = y0; s_last_sc_x1 = x1; s_last_sc_y1 = y1;
     u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
 
     *p_data++ = GIF_TAG_AD(1);
@@ -445,6 +452,9 @@ static void gfx_ps2_set_use_alpha(bool use_alpha) {
 }
 
 static void gfx_ps2_set_fog_color(const uint8_t r, const uint8_t g, const uint8_t b) {
+    u32 key = ((u32)r) | ((u32)g << 8) | ((u32)b << 16);
+    if (key == s_last_fog_rgb) return;
+    s_last_fog_rgb = key;
     u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
 
     *p_data++ = GIF_TAG_AD(1);
@@ -1126,6 +1136,8 @@ extern u32 vu1_draw_col[];
 #define VIF_DIRECT(n)    (0x50000000u | ((u32)(n) & 0xFFFFu))
 #define VIF_UNPACK_V4_32(n, a, flg) \
     (0x6C000000u | (((u32)(n) & 0xFFu) << 16) | ((flg) ? (1u << 15) : 0u) | ((u32)(a) & 0x3FFu))
+#define VIF_UNPACK_V4_8_USN(n, a, flg) \
+    (0x6E000000u | (((u32)(n) & 0xFFu) << 16) | ((flg) ? (1u << 15) : 0u) | (1u << 14) | ((u32)(a) & 0x3FFu))
 
 #define VU1_MAX_TRIS_PER_KICK 50
 #define VU1_VIF_BUF_U32S      2560 /* 10 KiB per half-buffer (> 454 qwords) */
@@ -1333,52 +1345,72 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         *p++ = (u32)(gif_hi & 0xFFFFFFFFu);
         *p++ = (u32)(gif_hi >> 32);
 
-        /* Vertex data in UNPACK chunks of up to 255 qwords (85 verts) */
-        u32 vu_addr = 4;
-        u32 v_emitted = 0;
-        while (v_emitted < nverts) {
-            u32 batch_v = nverts - v_emitted;
-            if (batch_v > 85) batch_v = 85; /* 85 * 3 = 255 qwords */
-            *p++ = VIF_NOP;
-            *p++ = VIF_NOP;
-            *p++ = VIF_NOP;
-            *p++ = VIF_UNPACK_V4_32(batch_v * 3, vu_addr, 1);
+        /* Interleaved VIF1 UNPACK via STCYCL(CL=3, WL=1):
+         *   vu_addr+0: ST   (V4_32)
+         *   vu_addr+1: RGBA (V4_8 unsigned — 4x less DMA, HW zero-extend!)
+         *   vu_addr+2: XYZ  (V4_32)
+         * Eliminates gvi/3, gvi%3 divides and 4x EE RGBA word-unpacking. */
+        const float *v_base = buf_vbo + done * tri_stride;
+        *p++ = VIF_STCYCL(3, 1);
 
-            for (u32 vi = 0; vi < batch_v; vi++) {
-                u32 gvi = v_emitted + vi;
-                float *v = buf_vbo + (done + gvi / 3) * tri_stride + (gvi % 3) * vtx_stride;
-                /* ST (S, T, Q, 0) */
+        /* Stream 1: ST (S, T, Q, 0) -> XTOP + 4, +7, +10, ... */
+        *p++ = VIF_UNPACK_V4_32(nverts, 4, 1);
+        {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
                 vu1_emit_f32(&p, v[4]);
                 vu1_emit_f32(&p, v[5]);
                 vu1_emit_f32(&p, v[3]);
                 vu1_emit_f32(&p, 0.0f);
-                /* RGBAQ (R, G, B, A as 4x u32) */
-                if (force_white) {
-                    *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u; *p++ = 0x80u;
-                } else {
-                    u32 rgba = ((u32 *)v)[cofs];
-                    u32 r = rgba & 0xFFu;
-                    u32 g = (rgba >> 8) & 0xFFu;
-                    u32 b = (rgba >> 16) & 0xFFu;
-                    if (halve_rgb) { r >>= 1; g >>= 1; b >>= 1; }
-                    *p++ = r;
-                    *p++ = g;
-                    *p++ = b;
-                    *p++ = force_alpha_80 ? 0x80u : ((rgba >> 24) & 0xFFu);
+            }
+        }
+
+        /* Stream 2: RGBA (1x u32/vert, VIF1 V4_8_USN expands to 4x u32) -> XTOP + 5, +8, +11, ... */
+        *p++ = VIF_UNPACK_V4_8_USN(nverts, 5, 1);
+        if (force_white) {
+            for (u32 vi = 0; vi < nverts; vi++) {
+                *p++ = 0x80808080u;
+            }
+        } else if (halve_rgb) {
+            const float *v = v_base;
+            if (force_alpha_80) {
+                for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                    u32 rgba = ((const u32 *)v)[cofs];
+                    *p++ = ((rgba & 0x00FEFEFEu) >> 1) | 0x80000000u;
                 }
-                /* NDC XYZ (transformed in place by VU1 into XYZ2) */
+            } else {
+                for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                    u32 rgba = ((const u32 *)v)[cofs];
+                    *p++ = ((rgba & 0x00FEFEFEu) >> 1) | (rgba & 0xFF000000u);
+                }
+            }
+        } else if (force_alpha_80) {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                *p++ = (((const u32 *)v)[cofs] & 0x00FFFFFFu) | 0x80000000u;
+            }
+        } else {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                *p++ = ((const u32 *)v)[cofs];
+            }
+        }
+
+        /* Stream 3: NDC XYZ -> XTOP + 6, +9, +12, ... */
+        *p++ = VIF_UNPACK_V4_32(nverts, 6, 1);
+        {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
                 vu1_emit_f32(&p, v[0]);
                 vu1_emit_f32(&p, v[1]);
                 vu1_emit_f32(&p, v[2]);
                 vu1_emit_f32(&p, 0.0f);
             }
-            vu_addr += batch_v * 3;
-            v_emitted += batch_v;
         }
+
         *p++ = VIF_ITOP(nverts);
         *p++ = VIF_MSCAL(s_vu1_entry_tex);
-        *p++ = VIF_NOP;
-        *p++ = VIF_NOP;
+        while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
         /* Overlap EE packet construction with prior VU1/DMA kick; wait only
@@ -1436,37 +1468,34 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         *p++ = (u32)(gif_hi & 0xFFFFFFFFu);
         *p++ = (u32)(gif_hi >> 32);
 
-        u32 vu_addr = 4;
-        u32 v_emitted = 0;
-        while (v_emitted < nverts) {
-            u32 batch_v = nverts - v_emitted;
-            if (batch_v > 127) batch_v = 127; /* 127 * 2 = 254 qwords */
-            *p++ = VIF_NOP;
-            *p++ = VIF_NOP;
-            *p++ = VIF_NOP;
-            *p++ = VIF_UNPACK_V4_32(batch_v * 2, vu_addr, 1);
+        /* Interleaved VIF1 UNPACK via STCYCL(CL=2, WL=1):
+         *   vu_addr+0: RGBA (V4_8 unsigned)
+         *   vu_addr+1: XYZ  (V4_32) */
+        const float *v_base = buf_vbo + done * tri_stride;
+        *p++ = VIF_STCYCL(2, 1);
 
-            for (u32 vi = 0; vi < batch_v; vi++) {
-                u32 gvi = v_emitted + vi;
-                float *v = buf_vbo + (done + gvi / 3) * tri_stride + (gvi % 3) * vtx_stride;
-                u32 rgba = ((u32 *)v)[cofs];
-                *p++ = rgba & 0xFFu;
-                *p++ = (rgba >> 8) & 0xFFu;
-                *p++ = (rgba >> 16) & 0xFFu;
-                *p++ = (rgba >> 24) & 0xFFu;
+        *p++ = VIF_UNPACK_V4_8_USN(nverts, 4, 1);
+        {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                *p++ = ((const u32 *)v)[cofs];
+            }
+        }
+
+        *p++ = VIF_UNPACK_V4_32(nverts, 5, 1);
+        {
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
                 vu1_emit_f32(&p, v[0]);
                 vu1_emit_f32(&p, v[1]);
                 vu1_emit_f32(&p, v[2]);
                 vu1_emit_f32(&p, 0.0f);
             }
-            vu_addr += batch_v * 2;
-            v_emitted += batch_v;
         }
 
         *p++ = VIF_ITOP(nverts);
         *p++ = VIF_MSCAL(s_vu1_entry_col);
-        *p++ = VIF_NOP;
-        *p++ = VIF_NOP;
+        while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
         vu1_dma_wait();
@@ -1571,6 +1600,7 @@ static void gfx_ps2_on_resize(void) {
 
 static void gfx_ps2_start_frame(void) {
     draw_clear(c_black);
+    s_last_sc_x0 = -1;
     s_gskit_dirty = true;
 }
 

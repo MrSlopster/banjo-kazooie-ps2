@@ -191,6 +191,81 @@ int *m;                 /* maximum lookup bits, returns actual */
 
 /* static */ int inflate_codes(struct huft *tl, struct huft *td, s32 bl, s32 bd)
 {
+#ifdef TARGET_PS2
+  register unsigned e;
+  unsigned n, d;
+  unsigned w = D_8027BF1C;
+  struct huft *t;
+  unsigned ml = D_80275740[bl];
+  unsigned md = D_80275740[bd];
+  register u32 b = D_8027BF24;
+  register unsigned k = D_8027BF28;
+  const u8 *inbuf = D_8027BF10 + D_8027BF18;
+  u8 *dst = D_8027BF14;
+  u32 crc1 = D_8027BF2C;
+  u32 crc2 = D_8027BF30;
+  register u8 tmp;
+
+#define PS2_NEEDBITS(nb) do { while (k < (nb)) { b |= ((u32)(*inbuf++)) << k; k += 8; } } while (0)
+  for (;;) {
+    PS2_NEEDBITS((unsigned)bl);
+    if ((e = (t = tl + ((unsigned)b & ml))->e) > 16) {
+      do {
+        DUMPBITS(t->b);
+        e -= 16;
+        PS2_NEEDBITS(e);
+      } while ((e = (t = t->v.t + ((unsigned)b & D_80275740[e]))->e) > 16);
+    }
+    DUMPBITS(t->b);
+    if (e == 16) {
+      tmp = (u8)t->v.n;
+      dst[w++] = tmp;
+      crc1 += tmp;
+      crc2 ^= (u32)tmp << (crc1 & 0x17);
+    } else {
+      if (e == 15) break;
+      PS2_NEEDBITS(e);
+      n = t->v.n + ((unsigned)b & D_80275740[e]);
+      DUMPBITS(e);
+      PS2_NEEDBITS((unsigned)bd);
+      if ((e = (t = td + ((unsigned)b & md))->e) > 16) {
+        do {
+          DUMPBITS(t->b);
+          e -= 16;
+          PS2_NEEDBITS(e);
+        } while ((e = (t = t->v.t + ((unsigned)b & D_80275740[e]))->e) > 16);
+      }
+      DUMPBITS(t->b);
+      PS2_NEEDBITS(e);
+      d = w - t->v.n - ((unsigned)b & D_80275740[e]);
+      DUMPBITS(e);
+      u8 *dp = dst + d;
+      u8 *wp = dst + w;
+      w += n;
+      while (n >= 4) {
+        u8 c0 = dp[0]; wp[0] = c0; crc1 += c0; crc2 ^= (u32)c0 << (crc1 & 0x17);
+        u8 c1 = dp[1]; wp[1] = c1; crc1 += c1; crc2 ^= (u32)c1 << (crc1 & 0x17);
+        u8 c2 = dp[2]; wp[2] = c2; crc1 += c2; crc2 ^= (u32)c2 << (crc1 & 0x17);
+        u8 c3 = dp[3]; wp[3] = c3; crc1 += c3; crc2 ^= (u32)c3 << (crc1 & 0x17);
+        dp += 4; wp += 4; n -= 4;
+      }
+      while (n--) {
+        tmp = *dp++;
+        *wp++ = tmp;
+        crc1 += tmp;
+        crc2 ^= (u32)tmp << (crc1 & 0x17);
+      }
+    }
+  }
+#undef PS2_NEEDBITS
+  D_8027BF18 = (u32)(inbuf - D_8027BF10);
+  D_8027BF1C = w;
+  D_8027BF24 = b;
+  D_8027BF28 = k;
+  D_8027BF2C = crc1;
+  D_8027BF30 = crc2;
+  return 0;
+#else
   register unsigned e;  /* table entry flag/number of extra bits */
   unsigned n, d;        /* length and index for copy */
   unsigned w;           /* current window position */
@@ -211,9 +286,6 @@ int *m;                 /* maximum lookup bits, returns actual */
 
   for (;;)                      /* do until end of block */
   {//L80000D78
-#ifdef TARGET_PS2
-    { static unsigned int hb; if ((hb++ & 0x3FFFF) == 0) osSyncPrintf("[rz] codes hb=%u w=%u k=%u\n", hb, w, k); }
-#endif
     NEEDBITS((unsigned)bl)
     if ((e = (t = tl + ((unsigned)b & ml))->e) > 16)
       do {
@@ -270,6 +342,7 @@ int *m;                 /* maximum lookup bits, returns actual */
   D_8027BF28 = k;
   /* done */
   return 0;
+#endif
 }
 
 /* static */ int inflate_stored(void)

@@ -168,7 +168,66 @@ void mlMtx_push_mtx(f32* mtx) {
  * 
  * @param l_mtx 
  */
+#ifdef TARGET_PS2
+static void ps2_vu0_mtx_mul(const float mf[4][4], const float nf[4][4], float res[4][4]) {
+    float a[4][4] __attribute__((aligned(16)));
+    float b[4][4] __attribute__((aligned(16)));
+    float o[4][4] __attribute__((aligned(16)));
+    const float (*pa)[4] = (((u32)mf & 15u) == 0) ? mf : (__builtin_memcpy(a, mf, 64), (const float (*)[4])a);
+    const float (*pb)[4] = (((u32)nf & 15u) == 0) ? nf : (__builtin_memcpy(b, nf, 64), (const float (*)[4])b);
+    float (*po)[4] = (((u32)res & 15u) == 0 && res != mf && res != nf) ? res : o;
+
+    __asm__ __volatile__(
+        "lqc2 $vf1,  0(%2)\n"
+        "lqc2 $vf2, 16(%2)\n"
+        "lqc2 $vf3, 32(%2)\n"
+        "lqc2 $vf4, 48(%2)\n"
+
+        "lqc2 $vf5,  0(%1)\n"
+        "lqc2 $vf6, 16(%1)\n"
+        "lqc2 $vf7, 32(%1)\n"
+        "lqc2 $vf8, 48(%1)\n"
+
+        "vmulax.xyzw  $ACC, $vf1, $vf5\n"
+        "vmadday.xyzw $ACC, $vf2, $vf5\n"
+        "vmaddaz.xyzw $ACC, $vf3, $vf5\n"
+        "vmaddw.xyzw  $vf9, $vf4, $vf5\n"
+
+        "vmulax.xyzw  $ACC, $vf1, $vf6\n"
+        "vmadday.xyzw $ACC, $vf2, $vf6\n"
+        "vmaddaz.xyzw $ACC, $vf3, $vf6\n"
+        "vmaddw.xyzw  $vf10, $vf4, $vf6\n"
+
+        "vmulax.xyzw  $ACC, $vf1, $vf7\n"
+        "vmadday.xyzw $ACC, $vf2, $vf7\n"
+        "vmaddaz.xyzw $ACC, $vf3, $vf7\n"
+        "vmaddw.xyzw  $vf11, $vf4, $vf7\n"
+
+        "vmulax.xyzw  $ACC, $vf1, $vf8\n"
+        "vmadday.xyzw $ACC, $vf2, $vf8\n"
+        "vmaddaz.xyzw $ACC, $vf3, $vf8\n"
+        "vmaddw.xyzw  $vf12, $vf4, $vf8\n"
+
+        "sqc2 $vf9,   0(%3)\n"
+        "sqc2 $vf10, 16(%3)\n"
+        "sqc2 $vf11, 32(%3)\n"
+        "sqc2 $vf12, 48(%3)\n"
+        : "=m"(*(float (*)[16])po)
+        : "r"(pa), "r"(pb), "r"(po), "m"(*(const float (*)[16])pa), "m"(*(const float (*)[16])pb)
+        : "memory"
+    );
+    if (po != res) {
+        __builtin_memcpy(res, o, 64);
+    }
+}
+#endif
+
 void mlMtx_push_multiplied(f32* l_mtx) {
+#ifdef TARGET_PS2
+    MtxF *var_a2 = s_mtx_stack + 1;
+    ps2_vu0_mtx_mul((const float (*)[4])l_mtx, s_mtx_stack->m, var_a2->m);
+    s_mtx_stack = var_a2;
+#else
     s32 i;
     s32 j;
     MtxF* var_a2;
@@ -183,6 +242,7 @@ void mlMtx_push_multiplied(f32* l_mtx) {
         }
     }
     s_mtx_stack = var_a2;
+#endif
 }
 
 /**
@@ -193,6 +253,11 @@ void mlMtx_push_multiplied(f32* l_mtx) {
  * @param r_mtx 
  */
 void mlMtx_push_multiplied_2(MtxF * l_mtx, MtxF * r_mtx) {
+#ifdef TARGET_PS2
+    MtxF *dst = (s_mtx_stack + 1);
+    ps2_vu0_mtx_mul(r_mtx->m, l_mtx->m, dst->m);
+    s_mtx_stack = dst;
+#else
     s32 row;
     s32 col;
     MtxF * dst = (s_mtx_stack + 1);
@@ -211,6 +276,7 @@ void mlMtx_push_multiplied_2(MtxF * l_mtx, MtxF * r_mtx) {
         }
     }
     s_mtx_stack = (dst + 0);
+#endif
 }
 
 //mlMtx

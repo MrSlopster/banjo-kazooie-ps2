@@ -44,12 +44,18 @@
 #define ROUND_DOWN_16(v) ((v) & ~0xf)
 
 #ifdef TARGET_PS2
+/* Place 8 KiB RSP DMEM mix buffer in EE 16 KiB Scratchpad RAM (0x70000000).
+ * M_AUDTASK runs synchronously on Thread 5, never overlapping M_GFXTASK's
+ * SPR texture-decode use, giving zero-wait-state audio mixing with zero D$
+ * eviction of game/gfx data. */
 #define BUF_SIZE 8192
+#define BUF_U8(a)  (((uint8_t *)0x70000000u) + (a))
+#define BUF_S16(a) (((int16_t *)0x70000000u) + ((a) / sizeof(int16_t)))
 #else
 #define BUF_SIZE 3072 // 2720 + slack
-#endif
 #define BUF_U8(a) (rspa.buf.as_u8 + (a))
 #define BUF_S16(a) (rspa.buf.as_s16 + (a) / sizeof(int16_t))
+#endif
 
 #define NUM_SAMPLES 0xB8
 #define NUM_BYTES 0x170

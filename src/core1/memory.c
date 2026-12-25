@@ -149,24 +149,63 @@ void func_8025456C(EmptyHeapBlock * arg0){
 }
 
 void bk_memcpy(void *dest, void *src, int count) {
+#ifdef TARGET_PS2
+    typedef unsigned int ps2_u128 __attribute__((mode(TI)));
+    if (count <= 0) return;
+    if ((((u32)dest | (u32)src) & 15u) == 0 && count >= 64 &&
+        ((u32)dest + (u32)count <= (u32)src || (u32)src + (u32)count <= (u32)dest)) {
+        ps2_u128 *d = (ps2_u128 *)dest;
+        const ps2_u128 *s = (const ps2_u128 *)src;
+        while (count >= 64) {
+            ps2_u128 q0 = s[0], q1 = s[1], q2 = s[2], q3 = s[3];
+            d[0] = q0; d[1] = q1; d[2] = q2; d[3] = q3;
+            d += 4; s += 4; count -= 64;
+        }
+        if (count > 0) __builtin_memcpy(d, s, (size_t)count);
+        return;
+    }
+    __builtin_memcpy(dest, src, (size_t)count);
+#else
     while (count > 0) {
         *((u8 *) dest) = *((u8 *) src);
         count--;
         dest = (u8 *) dest + 1;
         src = (u8 *) src + 1;
     }
+#endif
 }
 
 void bk_wmemcpy(void *dest, void *src, int count) {
+#ifdef TARGET_PS2
+    if (count > 0) bk_memcpy(dest, src, (count + 3) & ~3);
+#else
     while (count > 0) {
         *((u32 *) dest) = *((u32 *) src);
         count -= 4;
         dest = (u32 *) dest + 1;
         src = (u32 *) src + 1;
     }
+#endif
 }
 
 void bk_memmove(void *dest, void *src, int count) {
+#ifdef TARGET_PS2
+    if (count <= 0 || dest == src) return;
+    if (dest < src && ((u32)src - (u32)dest) >= 64u &&
+        (((u32)dest | (u32)src) & 15u) == 0 && count >= 64) {
+        typedef unsigned int ps2_u128 __attribute__((mode(TI)));
+        ps2_u128 *d = (ps2_u128 *)dest;
+        const ps2_u128 *s = (const ps2_u128 *)src;
+        while (count >= 64) {
+            ps2_u128 q0 = s[0], q1 = s[1], q2 = s[2], q3 = s[3];
+            d[0] = q0; d[1] = q1; d[2] = q2; d[3] = q3;
+            d += 4; s += 4; count -= 64;
+        }
+        if (count > 0) __builtin_memmove(d, s, (size_t)count);
+        return;
+    }
+    __builtin_memmove(dest, src, (size_t)count);
+#else
     if (dest < src) {
         // copy forward
         while (count--) {
@@ -184,6 +223,7 @@ void bk_memmove(void *dest, void *src, int count) {
             src = (u8 *) src - 1;
         }
     }
+#endif
 }
 
 s32 heap_get_size(void){ return HEAP_SIZE; }
@@ -461,11 +501,10 @@ void *bk_malloc(int size) {
 #ifdef TARGET_PS2
     s_heap_mallocs++;
     s_heap_mallocs_ = s_heap_mallocs;
-    /* [port] N-4: the full hdr+free chain walk is O(n) per allocation — run
-     * it every 64th malloc (corruption still surfaces within one malloc
-     * burst; timing figures stay honest). */
+#if PS2_TRACE
     if ((s_heap_mallocs & 0x3F) == 0)
         ps2_heap_check();
+#endif
 #endif
 
     D_80283234 = D_802765B0.unk0;

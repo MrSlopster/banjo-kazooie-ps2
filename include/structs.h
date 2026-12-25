@@ -481,12 +481,22 @@ typedef struct{
 
 
 typedef struct{
+#ifdef TARGET_PS2
+    /* [port] PS2: collision_table packs u16 as (aaaa bbcc cdde eeff) MSB->LSB */
+    u16 dropBundleNum:2;
+    u16 hitsToTrigger:3; // 1 / hitsToTrigger = % of health of enemy taken away
+    u16 damageToPlayer:2;
+    u16 unkBit7:3;
+    u16 nextState:2;
+    u16 playerInteraction:4;
+#else
     u16 playerInteraction:4;
     u16 nextState:2;
     u16 unkBit7:3;
     u16 damageToPlayer:2;
     u16 hitsToTrigger:3; // 1 / hitsToTrigger = % of health of enemy taken away
     u16 dropBundleNum:2;
+#endif
 }CollisionParams;
 
 typedef struct struct_5d_s{

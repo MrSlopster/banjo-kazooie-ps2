@@ -7,21 +7,43 @@
 #ifdef TARGET_PS2
 #include <stdint.h>
 
+typedef unsigned int ps2_u128 __attribute__((mode(TI)));
+
 void bkmemcpy64(void *dest, void *src, int size) {
+    int n = size & ~7;
+    if ((((uintptr_t)dest | (uintptr_t)src) & 15u) == 0 && n >= 64) {
+        ps2_u128 *d = (ps2_u128 *)dest;
+        const ps2_u128 *s = (const ps2_u128 *)src;
+        while (n >= 64) {
+            ps2_u128 q0 = s[0], q1 = s[1], q2 = s[2], q3 = s[3];
+            d[0] = q0; d[1] = q1; d[2] = q2; d[3] = q3;
+            d += 4; s += 4; n -= 64;
+        }
+        dest = d; src = (void *)s;
+    }
     unsigned long long *d = (unsigned long long *) dest;
     const unsigned long long *s = (const unsigned long long *) src;
-    for (int i = 0; i < size / 8; i++) {
+    for (int i = 0; i < n / 8; i++) {
         d[i] = s[i];
     }
 }
 
 void bkmemset64(void *dest, long long value, int size) {
-    if ((unsigned int) dest >= 0x2000000) {
-        void *ra = __builtin_return_address(0);
-        printf("BKMEMSET64 GUARD: dest=%p size=%d val=%llx caller=%p\n", dest, size, (unsigned long long) value, ra);
+    int n = size & ~7;
+    if (((uintptr_t)dest & 15u) == 0 && n >= 64) {
+        ps2_u128 *d = (ps2_u128 *)dest;
+        union { unsigned long long u64[2]; ps2_u128 u128; } u;
+        u.u64[0] = (unsigned long long)value;
+        u.u64[1] = (unsigned long long)value;
+        ps2_u128 q = u.u128;
+        while (n >= 64) {
+            d[0] = q; d[1] = q; d[2] = q; d[3] = q;
+            d += 4; n -= 64;
+        }
+        dest = d;
     }
     unsigned long long *d = (unsigned long long *) dest;
-    for (int i = 0; i < size / 8; i++) {
+    for (int i = 0; i < n / 8; i++) {
         d[i] = (unsigned long long) value;
     }
 }
