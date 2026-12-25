@@ -324,22 +324,16 @@ void ps2_mc_boot_init(void) {
     /* Detect sd2psXtd / MMCE and switch VMC via GameID before libmc probes */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
 
-    /* Try already-resident XMCSERV / MCSERV first (avoids double-loading
-     * rom0:SIO2MAN/rom0:MCMAN on top of FMCB/ps2link's XSIO2MAN/XMCMAN!). */
-    if (mcInit(MC_TYPE_XMC) >= 0) {
-        s_mc_ready = 1;
-    } else if (mcInit(MC_TYPE_MC) >= 0) {
+    /* Load rom0:MCMAN + rom0:MCSERV (without reloading SIO2MAN, which mmceman
+     * has already hooked) and bind MC_TYPE_MC. Note: never call mcInit(MC_TYPE_XMC)
+     * unless XMCSERV is guaranteed resident, as SifBindRpc blocks forever. */
+    SifLoadModule("rom0:MCMAN", 0, NULL);
+    SifLoadModule("rom0:MCSERV", 0, NULL);
+    if (mcInit(MC_TYPE_MC) >= 0) {
         s_mc_ready = 1;
     } else {
-        SifLoadModule("rom0:SIO2MAN", 0, NULL);
-        SifLoadModule("rom0:MCMAN", 0, NULL);
-        SifLoadModule("rom0:MCSERV", 0, NULL);
-        if (mcInit(MC_TYPE_MC) >= 0) {
-            s_mc_ready = 1;
-        } else {
-            printf("[mc] mcInit failed (RAM-only EEPROM)\n");
-            return;
-        }
+        printf("[mc] mcInit failed (RAM-only EEPROM)\n");
+        return;
     }
 
     s_mc_port = ps2_mc_find_card();
