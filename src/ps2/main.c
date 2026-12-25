@@ -38,6 +38,12 @@ int main(void) {
         ps2_fault_capture_install();
     }
 
+    {   /* [port] PS2: load SIO2MAN -> MCMAN -> MCSERV and read existing
+         * Memory Card save BEFORE PADMAN/audsrv/game threads start. */
+        extern void ps2_mc_boot_init(void);
+        ps2_mc_boot_init();
+    }
+
     {   /* [port] PS2: pixels plan Task 10 — bring up the vendored renderer.
          * gfx_ps2_wapi owns the GS (gfx_pc's segment addressing is Task 7). */
         struct GfxWindowManagerAPI; struct GfxRenderingAPI;

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <kernel.h>
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <libpad.h>
@@ -55,8 +56,7 @@ static void ps2_pad_init_once(void) {
     s_pad_inited = 1;
 
     SifInitRpc(0);
-    /* Under ps2link SIO2MAN/PADMAN may already be resident; ignore errors. */
-    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    /* SIO2MAN is already loaded in ps2_mc_boot_init() before PADMAN. */
     SifLoadModule("rom0:PADMAN", 0, NULL);
 
     if (padInit(0) == 1) {
@@ -180,14 +180,38 @@ void osContGetReadData(void *pad_arr) {
 static unsigned char g_eeprom[8 * 1024] __attribute__((aligned(64)));
 static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts */
 static int s_mc_inited = 0;
+static int s_mc_ready = 0;
 static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
+
+/* Non-blocking mcSync with bounded timeout (~2 s) so a missing/busy card
+ * can never hang the EE game thread. Returns 1 on completion, 0 on timeout. */
+static int ps2_mc_sync(int *out_ret) {
+    uint32_t start;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(start));
+    for (;;) {
+        int res = 0;
+        int st = mcSync(1, NULL, &res);
+        if (st == 1) {
+            if (out_ret) *out_ret = res;
+            return 1;
+        }
+        uint32_t now;
+        __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
+        if ((uint32_t)(now - start) > 294912000u * 2u) {
+            printf("[mc] mcSync timeout!\n");
+            if (out_ret) *out_ret = -99;
+            return 0;
+        }
+    }
+}
 
 static int ps2_mc_find_card(void) {
     int port;
+    if (!s_mc_ready) return -1;
     for (port = 0; port < 2; port++) {
         int type = 0, free_kb = 0, format = 0, ret = 0;
         if (mcGetInfo(port, 0, &type, &free_kb, &format) < 0) continue;
-        mcSync(0, NULL, &ret);
+        if (!ps2_mc_sync(&ret)) continue;
         /* ret == 0 (same card) or -1 (new formatted card) */
         if ((ret == 0 || ret == -1) && type == MC_TYPE_PS2 && format != 0) {
             return port;
@@ -196,12 +220,14 @@ static int ps2_mc_find_card(void) {
     return -1;
 }
 
-static void ps2_mc_init_once(void) {
+/* Must be called ONCE from main() BEFORE PADMAN/padInit and BEFORE game
+ * threads start, so SIO2MAN -> MCMAN -> MCSERV load in the exact PS2 order. */
+void ps2_mc_boot_init(void) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
 
     SifInitRpc(0);
-    /* Under ps2link SIO2MAN/MCMAN/MCSERV may already be resident; ignore errors. */
+    /* Load SIO2MAN -> MCMAN -> MCSERV before PADMAN opens port 0. */
     SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);
     SifLoadModule("rom0:MCSERV", 0, NULL);
@@ -210,6 +236,7 @@ static void ps2_mc_init_once(void) {
         printf("[mc] mcInit failed (RAM-only EEPROM)\n");
         return;
     }
+    s_mc_ready = 1;
 
     s_mc_port = ps2_mc_find_card();
     if (s_mc_port < 0) {
@@ -219,15 +246,15 @@ static void ps2_mc_init_once(void) {
 
     int fd = -1;
     if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_RDONLY) >= 0) {
-        mcSync(0, NULL, &fd);
+        ps2_mc_sync(&fd);
     }
     if (fd >= 0) {
         int nread = 0, clret = 0;
         if (mcRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
-            mcSync(0, NULL, &nread);
+            ps2_mc_sync(&nread);
         }
         mcClose(fd);
-        mcSync(0, NULL, &clret);
+        ps2_mc_sync(&clret);
         printf("[mc] loaded %d bytes from mc%d:%s\n", nread, s_mc_port, PS2_MC_SAVE_PATH);
     } else {
         printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
@@ -235,7 +262,7 @@ static void ps2_mc_init_once(void) {
 }
 
 static void ps2_mc_save(void) {
-    ps2_mc_init_once();
+    if (!s_mc_ready) return;
     if (s_mc_port < 0) {
         /* Re-probe in case a Memory Card was inserted after boot */
         s_mc_port = ps2_mc_find_card();
@@ -244,12 +271,12 @@ static void ps2_mc_save(void) {
 
     int ret = 0;
     if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
-        mcSync(0, NULL, &ret); /* 0 = created, -4 = already exists */
+        ps2_mc_sync(&ret); /* 0 = created, -4 = already exists */
     }
 
     int fd = -1;
     if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
-        mcSync(0, NULL, &fd);
+        ps2_mc_sync(&fd);
     }
     if (fd < 0) {
         /* Card might have been swapped/removed; reset port and retry once */
@@ -259,10 +286,10 @@ static void ps2_mc_save(void) {
             return;
         }
         if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
-            mcSync(0, NULL, &ret);
+            ps2_mc_sync(&ret);
         }
         if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
-            mcSync(0, NULL, &fd);
+            ps2_mc_sync(&fd);
         }
         if (fd < 0) {
             printf("[mc] mcOpen(%s) failed (%d)\n", PS2_MC_SAVE_PATH, fd);
@@ -271,24 +298,23 @@ static void ps2_mc_save(void) {
     }
 
     int nwritten = 0, clret = 0;
+    SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
     if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
-        mcSync(0, NULL, &nwritten);
+        ps2_mc_sync(&nwritten);
     }
     mcClose(fd);
-    mcSync(0, NULL, &clret);
+    ps2_mc_sync(&clret);
     printf("[mc] saved %d bytes to mc%d:%s\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH);
 }
 
 int osEepromProbe(void *mq) {
     (void) mq;
-    ps2_mc_init_once();
     /* EEPROM_TYPE_16K = 3 (libultra os_eeprom.h); BK save data uses the 16K type */
     return g_eeprom_present ? 3 : 0;
 }
 
 int osEepromLongRead(void *mq, unsigned char address, unsigned char *buffer, int nbytes) {
     (void) mq;
-    ps2_mc_init_once();
     if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
     memcpy(buffer, g_eeprom + address * 8, nbytes);
     return 0;
@@ -296,7 +322,6 @@ int osEepromLongRead(void *mq, unsigned char address, unsigned char *buffer, int
 
 int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buffer, int nbytes) {
     (void) mq;
-    ps2_mc_init_once();
     if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
     if (memcmp(g_eeprom + address * 8, buffer, nbytes) != 0) {
         memcpy(g_eeprom + address * 8, buffer, nbytes);
