@@ -266,9 +266,8 @@ static uint32_t gfx_ps2_new_texture(void) {
     if (cur_tex[1] == tex) cur_tex[1] = NULL;
     if (last_tex == tex) last_tex = NULL;
 
-    if (tex->tex.Vram) {
-        // this was probably already freed by gsKit_TexManager_init
-        gsKit_TexManager_invalidate(gs_global, &tex->tex);
+    if (tex->tex.Vram || tex->tex.VramClut) {
+        gsKit_TexManager_free(gs_global, &tex->tex);
     }
 
     tex->tex.Mem = NULL;
@@ -287,7 +286,7 @@ static void gfx_ps2_select_texture(int tile, uint32_t texture_id) {
 static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height, int fmt, int bpp, const uint8_t *pal) {
     ps2_prof_note_tex_upload();
     if (last_tex->tex.Vram || last_tex->tex.VramClut) {
-        gsKit_TexManager_invalidate(gs_global, &last_tex->tex);
+        gsKit_TexManager_free(gs_global, &last_tex->tex);
     }
 
     last_tex->tex.Width = width;
@@ -357,7 +356,7 @@ static void gfx_ps2_flush_textures(void) {
     last_tex = NULL;
     for (uint32_t i = 0; i < tex_pool_size; i++) {
         if (tex_pool[i].tex.Vram || tex_pool[i].tex.VramClut) {
-            gsKit_TexManager_invalidate(gs_global, &tex_pool[i].tex);
+            gsKit_TexManager_free(gs_global, &tex_pool[i].tex);
         }
         tex_pool[i].tex.Mem = NULL;
         tex_pool[i].tex.Clut = NULL;
