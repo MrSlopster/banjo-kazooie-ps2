@@ -19,6 +19,28 @@
 #define PS2_MC_O_CREAT   0x0200
 #define PS2_MC_O_TRUNC   0x0400
 
+/* Embedded IRX modules (src/ps2/ps2_irx.s) */
+extern unsigned char ps2_iomanx_irx[];
+extern unsigned char ps2_iomanx_irx_end[];
+extern unsigned char ps2_filexio_irx[];
+extern unsigned char ps2_filexio_irx_end[];
+extern unsigned char ps2_mmceman_irx[];
+extern unsigned char ps2_mmceman_irx_end[];
+
+/* fileXio RPC prototypes (avoid <fileXio_rpc.h> -> <sys/stat.h> -> BK <time.h>) */
+extern int fileXioInit(void);
+extern int fileXioDevctl(const char *name, int cmd, void *arg, unsigned int arglen, void *buf, unsigned int buflen);
+extern int fileXioMkdir(const char *name, int mode);
+extern int fileXioOpen(const char *name, int flags, ...);
+extern int fileXioClose(int fd);
+extern int fileXioRead(int fd, void *buf, int size);
+extern int fileXioWrite(int fd, const void *buf, int size);
+
+/* MMCEMAN devctl commands (ps2-mmce/mmceman mmce_cmds.h) */
+#define PS2_MMCE_CMD_PING        0x1
+#define PS2_MMCE_CMD_SET_GAMEID  0x8
+#define PS2_MMCE_GAMEID          "BANJ_000.01"
+
 /* PR/os_cont.h constants (this shim TU does not include <ultra64.h>) */
 #define CONT_TYPE_NORMAL 0x0005
 
@@ -182,6 +204,7 @@ static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts *
 static int s_mc_inited = 0;
 static int s_mc_ready = 0;
 static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
+static int s_mmce_port = -1;     /* 0 = mmce0, 1 = mmce1, -1 = no MMCE card */
 static int s_sif_sema = -1;      /* serializes SIF RPC between libmc and audsrv */
 
 void ps2_sif_lock(void) {
@@ -239,8 +262,52 @@ static int ps2_mc_find_card(void) {
     return -1;
 }
 
+static void ps2_delay_ms(unsigned int ms) {
+    uint32_t start, now;
+    uint32_t wait_cyc = ms * 294912u;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(start));
+    do {
+        __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
+    } while ((uint32_t)(now - start) < wait_cyc);
+}
+
+static int ps2_mmce_probe_and_set_gameid(void) {
+    int ret = 0;
+    SifExecModuleBuffer(ps2_iomanx_irx, (u32)(ps2_iomanx_irx_end - ps2_iomanx_irx), 0, NULL, &ret);
+    SifExecModuleBuffer(ps2_filexio_irx, (u32)(ps2_filexio_irx_end - ps2_filexio_irx), 0, NULL, &ret);
+    fileXioInit();
+
+    int id_mmce = SifExecModuleBuffer(ps2_mmceman_irx, (u32)(ps2_mmceman_irx_end - ps2_mmceman_irx), 0, NULL, &ret);
+    if (id_mmce < 0) {
+        printf("[mmce] mmceman.irx load skipped/failed (%d)\n", id_mmce);
+        return -1;
+    }
+
+    int port;
+    for (port = 0; port < 2; port++) {
+        char dev[8];
+        dev[0] = 'm'; dev[1] = 'm'; dev[2] = 'c'; dev[3] = 'e';
+        dev[4] = (char)('0' + port); dev[5] = ':'; dev[6] = '\0';
+        int ping = fileXioDevctl(dev, PS2_MMCE_CMD_PING, NULL, 0, NULL, 0);
+        if (ping >= 0) {
+            printf("[mmce] detected MMCE on %s (ping=0x%x)\n", dev, ping);
+            char gameid[16];
+            strcpy(gameid, PS2_MMCE_GAMEID);
+            int gres = fileXioDevctl(dev, PS2_MMCE_CMD_SET_GAMEID, gameid, strlen(gameid) + 1, NULL, 0);
+            printf("[mmce] SET_GAMEID('%s') -> %d\n", gameid, gres);
+            if (gres >= 0) {
+                /* Give sd2psXtd ~300 ms to mount the per-game VMC */
+                ps2_delay_ms(300);
+            }
+            return port;
+        }
+    }
+    return -1;
+}
+
 /* Must be called ONCE from main() BEFORE PADMAN/padInit and BEFORE game
- * threads start, so SIO2MAN -> MCMAN -> MCSERV load in the exact PS2 order. */
+ * threads start. Detects MMCE (sd2psXtd / MemCard PRO2) to send GameID,
+ * then initializes libmc using resident XMCSERV/MCSERV if already loaded. */
 void ps2_mc_boot_init(void) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
@@ -253,16 +320,27 @@ void ps2_mc_boot_init(void) {
 
     SifInitRpc(0);
     SifLoadFileInit();
-    /* Load SIO2MAN -> MCMAN -> MCSERV before PADMAN opens port 0. */
-    SifLoadModule("rom0:SIO2MAN", 0, NULL);
-    SifLoadModule("rom0:MCMAN", 0, NULL);
-    SifLoadModule("rom0:MCSERV", 0, NULL);
 
-    if (mcInit(MC_TYPE_MC) < 0 && mcInit(MC_TYPE_XMC) < 0) {
-        printf("[mc] mcInit failed (RAM-only EEPROM)\n");
-        return;
+    /* Detect sd2psXtd / MMCE and switch VMC via GameID before libmc probes */
+    s_mmce_port = ps2_mmce_probe_and_set_gameid();
+
+    /* Try already-resident XMCSERV / MCSERV first (avoids double-loading
+     * rom0:SIO2MAN/rom0:MCMAN on top of FMCB/ps2link's XSIO2MAN/XMCMAN!). */
+    if (mcInit(MC_TYPE_XMC) >= 0) {
+        s_mc_ready = 1;
+    } else if (mcInit(MC_TYPE_MC) >= 0) {
+        s_mc_ready = 1;
+    } else {
+        SifLoadModule("rom0:SIO2MAN", 0, NULL);
+        SifLoadModule("rom0:MCMAN", 0, NULL);
+        SifLoadModule("rom0:MCSERV", 0, NULL);
+        if (mcInit(MC_TYPE_MC) >= 0) {
+            s_mc_ready = 1;
+        } else {
+            printf("[mc] mcInit failed (RAM-only EEPROM)\n");
+            return;
+        }
     }
-    s_mc_ready = 1;
 
     s_mc_port = ps2_mc_find_card();
     if (s_mc_port < 0) {
