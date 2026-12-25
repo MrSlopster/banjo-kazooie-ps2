@@ -29,6 +29,14 @@ void babounds_init(void){
 
 void babounds_update(void){
     f32 sp1C[3];
+#ifdef TARGET_PS2
+    /* [port] PS2: never void-out during a cutscene (LEVEL_D_CUTSCENE's
+     * gVoidOutReturnLocation is MAP_7B_CS_INTRO_GL_DINGPOT_1, which aborts
+     * MAP_82_CS_ENTERING_GL_MACHINE_ROOM into the intro cutscene chain). */
+    if (level_get() == LEVEL_D_CUTSCENE) {
+        return;
+    }
+#endif
     playerPosition_get(sp1C);
     if(!ml_vec3f_inside_box_vec3f(sp1C, D_8037C3C0.min, D_8037C3C0.max)){
         if(D_8037C3C0.attempted_return == 0){
