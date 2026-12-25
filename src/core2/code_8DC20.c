@@ -57,9 +57,16 @@ void func_80314BB0(Gfx **gfx, Mtx **mtx, Vtx **vtx, void * frame_buffer_1, void 
 }
 
 void func_80315084(Gfx **gfx, Mtx **mtx, Vtx **vtx){
+#ifdef TARGET_PS2
+    /* [port] PS2: GS renders into VRAM, not EE RAM gFramebuffers/depthbuffer.
+     * Keep 3D world drawing enabled while paused instead of copying an empty
+     * CPU framebuffer via 88 32x32 texture tiles every frame. */
+    D_803830A0 = 2;
+#else
     gsworld_setEnableDraw(FALSE);
     D_803830A0 = 2;
     func_80314BB0(gfx, mtx, vtx, depthbuffer_getDataPtr(), gFramebuffers[getActiveFramebuffer()]);
+#endif
 }
 
 void func_80315110(Gfx **gfx, Mtx **mtx, Vtx **vtx){
@@ -72,7 +79,9 @@ void func_80315110(Gfx **gfx, Mtx **mtx, Vtx **vtx){
     else{
         D_803830A0--;
     }
+#ifndef TARGET_PS2
     func_80314BB0(gfx, mtx, vtx, gFramebuffers[getActiveFramebuffer()], depthbuffer_getDataPtr());
+#endif
 }
 
 void func_803151D0(Gfx **gfx, Mtx **mtx, Vtx **vtx){

@@ -131,6 +131,11 @@ struct TextureHashmapNode {
     const uint8_t *texture_addr;
     const uint8_t *palette_addr;
     uint8_t fmt, siz, pal_idx;
+#ifdef TARGET_PS2
+    uint16_t size_bytes;
+    uint16_t line_size_bytes;
+    uint32_t sig;
+#endif
     
     uint32_t texture_id;
     uint8_t cms, cmt;
@@ -413,27 +418,75 @@ static struct ColorCombiner *gfx_lookup_or_create_color_combiner(uint32_t cc_id)
     return prev_combiner = comb;
 }
 
+#ifdef TARGET_PS2
+extern bool gfx_ps2_tex_cache_near_full(void);
+
+void gfx_texture_cache_clear(void) {
+    if (gfx_rapi && gfx_rapi->flush_textures) gfx_rapi->flush_textures();
+    gfx_texture_cache.pool_pos = 0;
+    memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
+    memset(gfx_texture_cache.pool, 0, sizeof(gfx_texture_cache.pool));
+    rdp.textures_changed[0] = true;
+    rdp.textures_changed[1] = true;
+    rendering_state.textures[0] = NULL;
+    rendering_state.textures[1] = NULL;
+}
+
+static inline uint32_t ps2_tex_sig(const uint8_t *addr, uint32_t sz, const uint8_t *pal) {
+    uint32_t h = sz * 2654435761u;
+    if (addr && sz >= 4) {
+        uint32_t w0 = ((uint32_t)addr[0]) | ((uint32_t)addr[1] << 8) | ((uint32_t)addr[2] << 16) | ((uint32_t)addr[3] << 24);
+        uint32_t wm = ((uint32_t)addr[sz >> 1]) | ((uint32_t)addr[(sz >> 1) + 1] << 8);
+        uint32_t we = ((uint32_t)addr[sz - 4]) | ((uint32_t)addr[sz - 3] << 8) | ((uint32_t)addr[sz - 2] << 16) | ((uint32_t)addr[sz - 1] << 24);
+        h ^= w0;
+        h = (h << 13) | (h >> 19);
+        h ^= (wm * 2246822519u) ^ we;
+    }
+    if (pal) {
+        uint32_t p0 = ((uint32_t)pal[0]) | ((uint32_t)pal[1] << 8) | ((uint32_t)pal[2] << 16) | ((uint32_t)pal[3] << 24);
+        uint32_t p1 = ((uint32_t)pal[12]) | ((uint32_t)pal[13] << 8) | ((uint32_t)pal[14] << 16) | ((uint32_t)pal[15] << 24);
+        h ^= (p0 * 3266489917u) ^ p1;
+    }
+    return h;
+}
+#endif
+
 static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, const uint8_t *orig_addr, uint32_t fmt, uint32_t siz) {
+#ifdef TARGET_PS2
+    const bool is_ci = (fmt == G_IM_FMT_CI) || (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_4b);
+    const uint8_t *pal_addr = is_ci ? rdp.palette : NULL;
+    uint8_t pal_idx = (is_ci && siz == G_IM_SIZ_4b) ? rdp.texture_tile.palette : 0;
+    uint16_t sz_bytes = (uint16_t)rdp.loaded_texture[tile].size_bytes;
+    uint16_t line_bytes = (uint16_t)rdp.texture_tile.line_size_bytes;
+    uint32_t sig = ps2_tex_sig(orig_addr, sz_bytes, pal_addr);
+    size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8);
+    hash = (hash >> 5) & 0x7ff;
+#else
     const uint8_t *pal_addr = (fmt == G_IM_FMT_CI) ? rdp.palette : NULL;
     uint8_t pal_idx = (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_4b) ? rdp.texture_tile.palette : 0;
     size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8);
-#ifdef TARGET_PS2
-    hash = (hash >> 5) & 0x7ff;
-#else
     hash = (hash >> 5) & 0x3ff;
 #endif
     struct TextureHashmapNode **node = &gfx_texture_cache.hashmap[hash];
     while (*node != NULL && *node - gfx_texture_cache.pool < (int)gfx_texture_cache.pool_pos) {
         if ((*node)->texture_addr == orig_addr && (*node)->fmt == fmt && (*node)->siz == siz &&
-            (*node)->palette_addr == pal_addr && (*node)->pal_idx == pal_idx) {
+            (*node)->palette_addr == pal_addr && (*node)->pal_idx == pal_idx
+#ifdef TARGET_PS2
+            && (*node)->size_bytes == sz_bytes && (*node)->line_size_bytes == line_bytes && (*node)->sig == sig
+#endif
+        ) {
             gfx_rapi->select_texture(tile, (*node)->texture_id);
             *n = *node;
             return true;
         }
         node = &(*node)->next;
     }
-    if (gfx_texture_cache.pool_pos == sizeof(gfx_texture_cache.pool) / sizeof(struct TextureHashmapNode)) {
-        // Pool is full. We just invalidate everything and start over.
+    if (gfx_texture_cache.pool_pos == sizeof(gfx_texture_cache.pool) / sizeof(struct TextureHashmapNode)
+#ifdef TARGET_PS2
+        || gfx_ps2_tex_cache_near_full()
+#endif
+    ) {
+        // Pool is full (or EE texture cache nearly full). Invalidate everything and start over.
         if (gfx_rapi->flush_textures) gfx_rapi->flush_textures();
         gfx_texture_cache.pool_pos = 0;
         memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
@@ -460,6 +513,11 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     (*node)->fmt = fmt;
     (*node)->siz = siz;
     (*node)->pal_idx = pal_idx;
+#ifdef TARGET_PS2
+    (*node)->size_bytes = sz_bytes;
+    (*node)->line_size_bytes = line_bytes;
+    (*node)->sig = sig;
+#endif
     *n = *node;
     return false;
 }
@@ -715,10 +773,11 @@ static void import_texture_ci4(int tile) {
     if (pal_base + 16 > rdp.tlut_count) pal_base = 0;
 
 #ifdef TARGET_PS2
-    if (gfx_rapi->upload_texture_ext && (width & 1) == 0 && width > 0 && height > 0) {
-        /* Native PS2 GS PSMT4 + 16-entry CT16 CLUT (8x less VRAM/DMA than RGBA32).
-         * GS PSMT4 packs low nibble = even pixel, high nibble = odd pixel (opposite of N64). */
-        uint16_t clut16[16] __attribute__((aligned(16)));
+    if (gfx_rapi->upload_texture_ext && width > 0 && height > 0) {
+        /* Decode CI4 -> native GS_PSM_CT16 (RGBA5551) in EE Scratchpad RAM.
+         * Avoids GS PSMT4 TBW/CLUT alignment quirks on small sprites (e.g. 32x27
+         * Jinjo HUD icons) while using 2x less VRAM/DMA than CT32. */
+        uint16_t lut[16];
         for (uint32_t c = 0; c < 16; c++) {
             uint32_t idx = pal_base + c;
             uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1];
@@ -726,17 +785,23 @@ static void import_texture_ci4(int tile) {
             uint8_t r = (col16 >> 11) & 0x1f;
             uint8_t g = (col16 >> 6) & 0x1f;
             uint8_t b = (col16 >> 1) & 0x1f;
-            clut16[c] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
+            lut[c] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
         }
-        uint32_t nbytes = (width * height) / 2;
-        if (nbytes > sizeof(s_ps2_tex_import_buf)) nbytes = sizeof(s_ps2_tex_import_buf);
+        uint32_t npix = width * height;
+        if (npix > sizeof(s_ps2_tex_import_buf) / 2) npix = sizeof(s_ps2_tex_import_buf) / 2;
+        uint16_t *dst = (uint16_t *)ps2_tex_scratch(npix * 2);
         const uint8_t *src = rdp.loaded_texture[tile].addr;
-        uint8_t *dst = s_ps2_tex_import_buf;
-        for (uint32_t i = 0; i < nbytes; i++) {
+        uint32_t pairs = npix >> 1;
+        for (uint32_t i = 0; i < pairs; i++) {
             uint8_t b = src[i];
-            dst[i] = (uint8_t)((b >> 4) | (b << 4));
+            dst[2 * i + 0] = lut[b >> 4];
+            dst[2 * i + 1] = lut[b & 0xf];
         }
-        gfx_rapi->upload_texture_ext(dst, width, height, G_IM_FMT_CI, G_IM_SIZ_4b, (const uint8_t *)clut16);
+        if (npix & 1) {
+            dst[npix - 1] = lut[src[pairs] >> 4];
+        }
+        gfx_rapi->upload_texture_ext((const uint8_t *)dst, width, height,
+                                     G_IM_FMT_RGBA, G_IM_SIZ_16b, NULL);
         return;
     }
 #endif
@@ -2203,6 +2268,13 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
     uint32_t size_bytes;
     if (rdp.texture_to_load.line_size_bytes > 0) {
         size_bytes = nrows * rdp.texture_to_load.line_size_bytes;
+#ifdef TARGET_PS2
+        /* On N64, G_IM_SIZ_32b sets line in TMEM half-lines (w*2 bytes, not w*4).
+         * import_texture_rgba32 expects full byte count (nrows * w * 4). */
+        if (rdp.texture_to_load.siz == G_IM_SIZ_32b) {
+            size_bytes <<= 1;
+        }
+#endif
     } else {
         switch (rdp.texture_to_load.siz) {
             case G_IM_SIZ_4b:

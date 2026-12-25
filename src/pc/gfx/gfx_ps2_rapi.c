@@ -341,6 +341,10 @@ static void gfx_ps2_upload_texture(const uint8_t *rgba32_buf, int width, int hei
     gfx_ps2_upload_texture_ext(rgba32_buf, width, height, G_IM_FMT_RGBA, G_IM_SIZ_32b, NULL);
 }
 
+bool gfx_ps2_tex_cache_near_full(void) {
+    return (tex_cache_ptr + (128u * 1024u) >= tex_cache_end);
+}
+
 static void gfx_ps2_flush_textures(void) {
     ps2_prof_note_tex_flush();
     /* Flush any in-flight VU1/PATH1 and queued PATH3 GS draws before

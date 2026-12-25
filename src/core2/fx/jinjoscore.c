@@ -111,7 +111,14 @@ struct7s *fxjinjoscore_new(enum item_e arg0){
                     }
 
                 }
+#ifdef TARGET_PS2
+                {
+                    u16 col = (((red << 0xB) | (green << 6)) | (blue << 1)) | alpha;
+                    D_80381620[i][jinjo_id][j] = (u16)((col >> 8) | (col << 8));
+                }
+#else
                 D_80381620[i][jinjo_id][j] = (((red << 0xB) | (green << 6)) | (blue << 1)) | alpha;
+#endif
             }
 
         }
