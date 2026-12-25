@@ -86,6 +86,8 @@ static void ps2_convert_sprite_fields(u8 *base) {
         texel_step = -1;        /* 1/2 byte */
     } else if (type & 0x020) {  /* SPRITE_TYPE_I4 */
         texel_step = -1;
+    } else if (type & 0x080) {  /* SPRITE_TYPE_IA4 */
+        texel_step = -1;
     } else if (type & 0x400) {  /* SPRITE_TYPE_RGBA16 */
         texel_step = 2;
     } else if (type & 0x800) {  /* SPRITE_TYPE_RGBA32 */

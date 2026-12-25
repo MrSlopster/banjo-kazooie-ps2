@@ -899,6 +899,12 @@ BKModelBin *modelRender_draw(Gfx **gfx, Mtx **mtx, f32 position[3], f32 rotation
         modelRender_reset();
         return NULL;
     }
+#ifdef TARGET_PS2
+    if (model_bin != NULL && (((u32)model_bin < 0x00100000u) || ((u32)model_bin >= 0x02000000u) || (((u32)model_bin & 3u) != 0))) {
+        modelRender_reset();
+        return NULL;
+    }
+#endif
 
     D_80370990 = FALSE;
 

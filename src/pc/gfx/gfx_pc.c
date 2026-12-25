@@ -841,6 +841,10 @@ static void import_texture(int tile) {
             import_texture_rgba16(tile);
         } else if (siz == G_IM_SIZ_32b) {
             import_texture_rgba32(tile);
+        } else if (siz == G_IM_SIZ_4b) {
+            /* [port] PS2: func_80348044() loads CI4 HUD sprites (air/health
+             * honeycombs) with G_IM_FMT_RGBA + G_IM_SIZ_4b + G_TT_RGBA16. */
+            import_texture_ci4(tile);
         } else {
             static int s_warn; if (s_warn++ < 10) printf("[tex] unsupported fmt=%u siz=%u\n", fmt, siz);
             ps2_prof_pop();
