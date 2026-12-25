@@ -1202,22 +1202,18 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
         uint32_t vclip_flags;
         uint32_t vu_inv_w_bits;
+        /* Kick VU0 MVP + vclipw + vdiv (7 VU0 cycles), then overlap UV and
+         * lighting work before reading $18 (CLIP) and $22 ($Q) to hide vdiv latency. */
         asm __volatile__ (
-            "lqc2         $vf6, 0x00(%3)     \n"
+            "lqc2         $vf6, 0x00(%1)     \n"
             "vmulax.xyzw  $ACC, $vf1, $vf6   \n"
             "vmadday.xyzw $ACC, $vf2, $vf6   \n"
             "vmaddaz.xyzw $ACC, $vf3, $vf6   \n"
             "vmaddw.xyzw  $vf6, $vf4, $vf0   \n"
             "vclipw.xyz   $vf6, $vf6         \n"
             "vdiv         $Q, $vf0w, $vf6w   \n"
-            "sqc2         $vf6, 0x00(%2)     \n"
-            "vnop                            \n"
-            "vnop                            \n"
-            "vnop                            \n"
-            "cfc2         %0, $18            \n"
-            "vwaitq                          \n"
-            "cfc2         %1, $22            \n"
-            : "=r" (vclip_flags), "=r" (vu_inv_w_bits)
+            "sqc2         $vf6, 0x00(%0)     \n"
+            :
             : "r" (&d->x), "r" (vu_in) : "memory"
         );
         float z = d->z;
@@ -1330,20 +1326,22 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         
         // trivial clip rejection
 #ifdef TARGET_PS2
-        /* VU0 vclipw.xyz outputs bits [0..5] = [+x, -x, +y, -y, +z, -z] against |w|.
-         * When w <= 0 (behind the camera), |w| hides the out-of-frustum planes, so
-         * mark all 6 clip bits to guarantee gfx_clip_triangle clips against near/far
-         * (prevents negative-w vertices reaching VU1 and causing vertex explosions). */
+        /* Collect overlapped VU0 vclipw ($18) and vdiv ($Q = $22) results */
+        asm __volatile__ (
+            "vwaitq             \n"
+            "cfc2   %0, $18     \n"
+            "cfc2   %1, $22     \n"
+            : "=r" (vclip_flags), "=r" (vu_inv_w_bits)
+        );
+        /* VU0 vclipw.xyz outputs bits [0..5] = [RIGHT, LEFT, TOP, BOTTOM, NEAR, FAR].
+         * When w <= 0 (behind the camera), |w| hides out-of-frustum planes, so mark
+         * all 6 clip bits to guarantee gfx_clip_triangle clips against near/far. */
         if (w <= 0.0f) {
             d->clip_rej = CLIP_ALL;
         } else {
-            d->clip_rej = (uint8_t)(
-                ((vclip_flags & 0x01u) ? CLIP_RIGHT  : 0) |
-                ((vclip_flags & 0x02u) ? CLIP_LEFT   : 0) |
-                ((vclip_flags & 0x04u) ? CLIP_TOP    : 0) |
-                ((vclip_flags & 0x08u) ? CLIP_BOTTOM : 0) |
-                ((vclip_flags & 0x10u) ? CLIP_NEAR   : 0) |
-                ((vclip_flags & 0x20u) ? CLIP_FAR    : 0));
+            d->clip_rej = (uint8_t)(((vclip_flags & 0x03u) << 4) |
+                                    (vclip_flags & 0x0Cu) |
+                                    ((vclip_flags & 0x30u) >> 4));
         }
 #else
         d->clip_rej = 0;
@@ -1371,6 +1369,17 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 #endif
         
         if (rsp.geometry_mode & G_FOG) {
+#ifdef TARGET_PS2
+            /* Reuse VU0 vdiv result (d->inv_w) instead of a second EE FPU divide */
+            float winv;
+            if (w >= 0.001f) {
+                winv = d->inv_w;
+            } else if (w > -0.001f) {
+                winv = 1000.0f;
+            } else {
+                winv = 32767.0f;
+            }
+#else
             if (fabsf(w) < 0.001f) {
                 // To avoid division by zero
                 w = 0.001f;
@@ -1380,6 +1389,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             if (winv < 0.0f) {
                 winv = 32767.0f;
             }
+#endif
             
             float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
             if (fog_z < 0) fog_z = 0;

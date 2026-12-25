@@ -9,7 +9,14 @@
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <libpad.h>
+#include <libmc.h>
 #include "os_shim_layout.h"
+
+/* Sony MCSERV/FIO open flags (mcOpen passes mode verbatim over SIF RPC) */
+#define PS2_MC_O_RDONLY  0x0001
+#define PS2_MC_O_WRONLY  0x0002
+#define PS2_MC_O_CREAT   0x0200
+#define PS2_MC_O_TRUNC   0x0400
 
 /* PR/os_cont.h constants (this shim TU does not include <ultra64.h>) */
 #define CONT_TYPE_NORMAL 0x0005
@@ -165,18 +172,123 @@ void osContGetReadData(void *pad_arr) {
     pads[0].button = n64_btn;
 }
 
-/* ---- EEPROM (os_eeprom.h): RAM-backed 8 KiB, no persistence yet ---- */
-static unsigned char g_eeprom[8 * 1024];
+/* ---- EEPROM (os_eeprom.h): RAM-backed + PS2 Memory Card persistence ---- */
+#define PS2_EEPROM_SAVE_SIZE 2048
+#define PS2_MC_SAVE_DIR      "/BANJO"
+#define PS2_MC_SAVE_PATH     "/BANJO/banjo.eep"
+
+static unsigned char g_eeprom[8 * 1024] __attribute__((aligned(64)));
 static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts */
+static int s_mc_inited = 0;
+static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
+
+static int ps2_mc_find_card(void) {
+    int port;
+    for (port = 0; port < 2; port++) {
+        int type = 0, free_kb = 0, format = 0, ret = 0;
+        if (mcGetInfo(port, 0, &type, &free_kb, &format) < 0) continue;
+        mcSync(0, NULL, &ret);
+        /* ret == 0 (same card) or -1 (new formatted card) */
+        if ((ret == 0 || ret == -1) && type == MC_TYPE_PS2 && format != 0) {
+            return port;
+        }
+    }
+    return -1;
+}
+
+static void ps2_mc_init_once(void) {
+    if (s_mc_inited) return;
+    s_mc_inited = 1;
+
+    SifInitRpc(0);
+    /* Under ps2link SIO2MAN/MCMAN/MCSERV may already be resident; ignore errors. */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    SifLoadModule("rom0:MCMAN", 0, NULL);
+    SifLoadModule("rom0:MCSERV", 0, NULL);
+
+    if (mcInit(MC_TYPE_MC) < 0) {
+        printf("[mc] mcInit failed (RAM-only EEPROM)\n");
+        return;
+    }
+
+    s_mc_port = ps2_mc_find_card();
+    if (s_mc_port < 0) {
+        printf("[mc] no formatted PS2 Memory Card found in slot 0/1 (RAM-only)\n");
+        return;
+    }
+
+    int fd = -1;
+    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_RDONLY) >= 0) {
+        mcSync(0, NULL, &fd);
+    }
+    if (fd >= 0) {
+        int nread = 0, clret = 0;
+        if (mcRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+            mcSync(0, NULL, &nread);
+        }
+        mcClose(fd);
+        mcSync(0, NULL, &clret);
+        printf("[mc] loaded %d bytes from mc%d:%s\n", nread, s_mc_port, PS2_MC_SAVE_PATH);
+    } else {
+        printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
+    }
+}
+
+static void ps2_mc_save(void) {
+    ps2_mc_init_once();
+    if (s_mc_port < 0) {
+        /* Re-probe in case a Memory Card was inserted after boot */
+        s_mc_port = ps2_mc_find_card();
+        if (s_mc_port < 0) return;
+    }
+
+    int ret = 0;
+    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+        mcSync(0, NULL, &ret); /* 0 = created, -4 = already exists */
+    }
+
+    int fd = -1;
+    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
+        mcSync(0, NULL, &fd);
+    }
+    if (fd < 0) {
+        /* Card might have been swapped/removed; reset port and retry once */
+        s_mc_port = ps2_mc_find_card();
+        if (s_mc_port < 0) {
+            printf("[mc] save failed: no Memory Card\n");
+            return;
+        }
+        if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+            mcSync(0, NULL, &ret);
+        }
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
+            mcSync(0, NULL, &fd);
+        }
+        if (fd < 0) {
+            printf("[mc] mcOpen(%s) failed (%d)\n", PS2_MC_SAVE_PATH, fd);
+            return;
+        }
+    }
+
+    int nwritten = 0, clret = 0;
+    if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+        mcSync(0, NULL, &nwritten);
+    }
+    mcClose(fd);
+    mcSync(0, NULL, &clret);
+    printf("[mc] saved %d bytes to mc%d:%s\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH);
+}
 
 int osEepromProbe(void *mq) {
     (void) mq;
+    ps2_mc_init_once();
     /* EEPROM_TYPE_16K = 3 (libultra os_eeprom.h); BK save data uses the 16K type */
     return g_eeprom_present ? 3 : 0;
 }
 
 int osEepromLongRead(void *mq, unsigned char address, unsigned char *buffer, int nbytes) {
     (void) mq;
+    ps2_mc_init_once();
     if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
     memcpy(buffer, g_eeprom + address * 8, nbytes);
     return 0;
@@ -184,8 +296,12 @@ int osEepromLongRead(void *mq, unsigned char address, unsigned char *buffer, int
 
 int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buffer, int nbytes) {
     (void) mq;
+    ps2_mc_init_once();
     if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
-    memcpy(g_eeprom + address * 8, buffer, nbytes);
+    if (memcmp(g_eeprom + address * 8, buffer, nbytes) != 0) {
+        memcpy(g_eeprom + address * 8, buffer, nbytes);
+        ps2_mc_save();
+    }
     return 0;
 }
 
