@@ -805,6 +805,20 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
             gSP1Quadrangle((*gfx)++, 0, 1, 3, 2, 0);
         }
         else{
+#ifdef TARGET_PS2
+            if (print_sGradient2ModeEnabled != 0) {
+                /* [port] PS2: N64 fades scrolling-out dialogue lines via 2-cycle
+                 * TEXEL1 alpha ramp at y = topVertexAlpha. Clip the glyph rect
+                 * against topVertexAlpha so previous lines don't peek above. */
+                f32 clip_y = (f32)print_sCurrentPtr->topVertexAlpha;
+                f32 bot_y = y + letter_sprite->y * scale;
+                if (bot_y > clip_y) {
+                    f32 top_y = (y < clip_y) ? clip_y : y;
+                    s32 ult = (y < clip_y) ? (s32)(((clip_y - y) / scale) * 32.0f) : 0;
+                    gSPScisTextureRectangle((*gfx)++, (s32)(x*4.0f), (s32)(top_y*4.0f), (s32)((x + letter_sprite->x*scale)*4.0f), (s32)(bot_y*4.0f), 0, 0, ult, (s32)(1024.0f / scale), (s32)(1024.0f / scale));
+                }
+            } else
+#endif
             gSPScisTextureRectangle((*gfx)++, (s32)(x*4.0f), (s32)(y*4.0f), (s32)((x + letter_sprite->x*scale)*4.0f), (s32)((y + letter_sprite->y*scale)*4.0f), 0, 0, 0, (s32)(1024.0f / scale), (s32)(1024.0f / scale));
         }
         *xPtr += letter_width * scale;

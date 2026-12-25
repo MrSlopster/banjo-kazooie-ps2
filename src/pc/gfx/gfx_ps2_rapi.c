@@ -74,6 +74,7 @@ enum DrawFunc {
     DRAW_TEX0_COL0_FOG,
     DRAW_TEX0_COL0_DECAL,
     DRAW_TEX0_COL0_TEXA,
+    DRAW_TEX0_ALPHA0,
     DRAW_TEX0_COL0_COL1,
     DRAW_TEX0_TEX1_COL0,
 };
@@ -209,12 +210,21 @@ static struct ShaderProgram *gfx_ps2_create_and_load_new_shader(uint32_t shader_
 
     if (prg->used_textures[0]) {
         if (prg->num_inputs) {
+            bool rgb_uses_input = false;
+            for (int ci = 0; ci < 4; ci++) {
+                if (ccf.c[0][ci] >= SHADER_INPUT_1 && ccf.c[0][ci] <= SHADER_INPUT_4) {
+                    rgb_uses_input = true;
+                    break;
+                }
+            }
             if (prg->used_textures[1])
                 prg->draw_fn = DRAW_TEX0_TEX1_COL0;
             else if (prg->tex_mode == TEXMODE_REPLACE)
                 prg->draw_fn = DRAW_TEX0_COL0_TEXA;
             else if (prg->tex_mode == TEXMODE_DECAL)
                 prg->draw_fn = DRAW_TEX0_COL0_DECAL;
+            else if (!rgb_uses_input && prg->num_inputs == 1 && !prg->use_fog)
+                prg->draw_fn = DRAW_TEX0_ALPHA0;
             else if (prg->num_inputs > 1)
                 prg->draw_fn = DRAW_TEX0_COL0_COL1;
             else
@@ -1367,9 +1377,15 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
 
         /* Stream 2: RGBA (1x u32/vert, VIF1 V4_8_USN expands to 4x u32) -> XTOP + 5, +8, +11, ... */
         *p++ = VIF_UNPACK_V4_8_USN(nverts, 5, 1);
-        if (force_white) {
+        if (force_white == 1) {
             for (u32 vi = 0; vi < nverts; vi++) {
                 *p++ = 0x80808080u;
+            }
+        } else if (force_white == 2) {
+            /* RGB = TEXEL0 (1.0 = 0x80), Alpha = TEXEL0 * INPUT0.a */
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                *p++ = (((const u32 *)v)[cofs] & 0xFF000000u) | 0x00808080u;
             }
         } else if (halve_rgb) {
             const float *v = v_base;
@@ -1526,6 +1542,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
             case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0, ztest); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0, ztest); ps2_prof_pop(); return;
+            case DRAW_TEX0_ALPHA0:     vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 2, 0, 0, ztest); ps2_prof_pop(); return;
             case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, ztest); ps2_prof_pop(); return;
             case DRAW_COL0:            vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 4, ztest);          ps2_prof_pop(); return;
             default: break;

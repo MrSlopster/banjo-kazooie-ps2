@@ -49,7 +49,12 @@ int demo_readInput(OSContPad* arg0, s32* arg1){
 
     arg0->stick_x = input_ptr->unk0;
     arg0->stick_y = input_ptr->unk1;
+#ifdef TARGET_PS2
+    /* [port] PS2: DemoInput.unk2 is a big-endian u16 N64 button mask from ROM */
+    arg0->button = (u16)((input_ptr->unk2 >> 8) | (input_ptr->unk2 << 8));
+#else
     arg0->button = input_ptr->unk2;
+#endif
     *arg1 = input_ptr->unk4;
 
     return not_eof;
