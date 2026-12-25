@@ -504,7 +504,7 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
                     "pmaxw  $9,  $9, $12\n\t"
                     "pminw  $9,  $9, $13\n\t"
                     "pcpyld $10, $9, $8\n\t"
-                    "pcpyud $11, $9, $8\n\t"
+                    "pcpyud $11, $8, $9\n\t"
                     "ppach  $10, $11, $10\n\t"
                     "sd     $10, 0(%[out])\n\t"
                     "pcpyud $10, $10, $10\n\t"
