@@ -197,6 +197,13 @@ void player_spawnAtMapExit(void) {
     sp20 = gsworld_getExit();
     D_8037BFB8 = 0;
     playerPosition_set(D_803636C0);
+#ifdef TARGET_PS2
+    /* [port] PS2: Banjo is not in MAP_82_CS_ENTERING_GL_MACHINE_ROOM; don't
+     * spawn him off-camera where he falls and dies before the cutscene ends. */
+    if (gsworld_getMap() == MAP_82_CS_ENTERING_GL_MACHINE_ROOM) {
+        return;
+    }
+#endif
     if (volatileFlag_get(VOLATILE_FLAG_E) || func_802D686C() || (sp20 == 0x65)){
         return;
     }

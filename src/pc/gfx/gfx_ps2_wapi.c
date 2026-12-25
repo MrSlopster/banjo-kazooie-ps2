@@ -44,6 +44,9 @@ GSGLOBAL *gs_global;
 
 static int vsync_sema_id = -1;
 static volatile int s_vsync_ready = 0;
+static volatile int s_pending_dispfb = -1;
+static int s_dispfb_w = 0;
+static int s_dispfb_psm = 0;
 
 static const struct VidMode *vid_mode;
 
@@ -58,17 +61,15 @@ int ps2_vsync_wait(void)
     return 1;
 }
 
-/* Copy of gsKit_sync_flip, but without the 'sync' */
+/* Queue DISPFB2 flip for the next hardware GS VBlank ISR (tear-free on CRT,
+ * zero CPU stall inside osSpTaskStartGo). */
 static void gsKit_flip(GSGLOBAL *gsGlobal)
 {
    if (!gsGlobal->FirstFrame)
    {
       if (gsGlobal->DoubleBuffering == GS_SETTING_ON)
       {
-         GS_SET_DISPFB2( gsGlobal->ScreenBuffer[
-               gsGlobal->ActiveBuffer & 1] / 8192,
-               gsGlobal->Width / 64, gsGlobal->PSM, 0, 0 );
-
+         s_pending_dispfb = (int)(gsGlobal->ScreenBuffer[gsGlobal->ActiveBuffer & 1] / 8192);
          gsGlobal->ActiveBuffer ^= 1;
       }
 
@@ -81,6 +82,10 @@ static void gsKit_flip(GSGLOBAL *gsGlobal)
 static int vsync_handler(int cause)
 {
    (void)cause;
+   if (s_pending_dispfb >= 0) {
+       GS_SET_DISPFB2(s_pending_dispfb, s_dispfb_w, s_dispfb_psm, 0, 0);
+       s_pending_dispfb = -1;
+   }
    if (vsync_sema_id >= 0) {
        iSignalSema(vsync_sema_id);
    }
@@ -124,6 +129,9 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
     gsKit_init_screen(gs_global);
     gsKit_TexManager_init(gs_global);
 
+    s_dispfb_w = gs_global->Width / 64;
+    s_dispfb_psm = gs_global->PSM;
+    s_pending_dispfb = -1;
     prepare_sema();
     gsKit_add_vsync_handler(vsync_handler);
     s_vsync_ready = 1;
