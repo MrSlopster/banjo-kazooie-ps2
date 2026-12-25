@@ -306,8 +306,9 @@ static int ps2_mmce_probe_and_set_gameid(void) {
 }
 
 /* Must be called ONCE from main() BEFORE PADMAN/padInit and BEFORE game
- * threads start. Detects MMCE (sd2psXtd / MemCard PRO2) to send GameID,
- * then initializes libmc using resident XMCSERV/MCSERV if already loaded. */
+ * threads start. Detects MMCE (sd2psXtd / MemCard PRO2) to send GameID and
+ * use mmce0:/ directly via fileXio (avoiding rom0:MCMAN clashes), or falls
+ * back to libmc for standard Sony Memory Cards. */
 void ps2_mc_boot_init(void) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
@@ -321,12 +322,24 @@ void ps2_mc_boot_init(void) {
     SifInitRpc(0);
     SifLoadFileInit();
 
-    /* Detect sd2psXtd / MMCE and switch VMC via GameID before libmc probes */
+    /* Detect sd2psXtd / MMCE and switch VMC via GameID */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
+    if (s_mmce_port >= 0) {
+        char path[32];
+        snprintf(path, sizeof(path), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_PATH);
+        int fd = fileXioOpen(path, PS2_MC_O_RDONLY);
+        if (fd >= 0) {
+            int nread = fileXioRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            fileXioClose(fd);
+            printf("[mmce] loaded %d bytes from %s\n", nread, path);
+        } else {
+            printf("[mmce] ready on mmce%d: (no existing %s yet)\n", s_mmce_port, PS2_MC_SAVE_PATH);
+        }
+        return;
+    }
 
-    /* Load rom0:MCMAN + rom0:MCSERV (without reloading SIO2MAN, which mmceman
-     * has already hooked) and bind MC_TYPE_MC. Note: never call mcInit(MC_TYPE_XMC)
-     * unless XMCSERV is guaranteed resident, as SifBindRpc blocks forever. */
+    /* No MMCE found: initialize libmc for standard Sony Memory Cards */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);
     SifLoadModule("rom0:MCSERV", 0, NULL);
     if (mcInit(MC_TYPE_MC) >= 0) {
@@ -360,6 +373,25 @@ void ps2_mc_boot_init(void) {
 }
 
 static void ps2_mc_save(void) {
+    if (s_mmce_port >= 0) {
+        char dir[24], path[32];
+        snprintf(dir, sizeof(dir), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_DIR);
+        snprintf(path, sizeof(path), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_PATH);
+        ps2_sif_lock();
+        fileXioMkdir(dir, 0777);
+        int fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
+        if (fd >= 0) {
+            SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
+            int nw = fileXioWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            fileXioClose(fd);
+            printf("[mmce] saved %d bytes to %s\n", nw, path);
+        } else {
+            printf("[mmce] fileXioOpen(%s) failed (%d)\n", path, fd);
+        }
+        ps2_sif_unlock();
+        return;
+    }
+
     if (!s_mc_ready) return;
     printf("[mc] save start (port=%d)\n", s_mc_port);
     ps2_sif_lock();
