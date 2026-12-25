@@ -766,23 +766,33 @@ static void import_texture_ci8(int tile) {
     if (rdp.palette == NULL) return;
     uint32_t width = rdp.texture_tile.line_size_bytes;
     uint32_t height = rdp.loaded_texture[tile].size_bytes / rdp.texture_tile.line_size_bytes;
-
 #ifdef TARGET_PS2
-    if (gfx_rapi->upload_texture_ext && width > 0 && height > 0) {
-        /* Native PS2 GS PSMT8 + 256-entry CSM1-swizzled CT16 CLUT (~3.5x less VRAM/DMA).
-         * GS CSM1 swaps entries 8..15 <-> 16..23 within every 32-entry block. */
-        uint16_t clut16[256] __attribute__((aligned(16)));
+    uint32_t tile_h = (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2;
+    if (tile_h > 0 && height > tile_h) height = tile_h;
+    if (width == 0 || height == 0) return;
+
+    if (gfx_rapi->upload_texture_ext) {
+        /* Decode CI8 -> native GS_PSM_CT16 (RGBA5551) in EE Scratchpad RAM.
+         * Avoids GS PSMT8 + CT16 CSM1 CLUT layout mismatches while still using
+         * 2x less VRAM/DMA than CT32. */
+        uint16_t lut[256];
         for (uint32_t idx = 0; idx < 256; idx++) {
             uint16_t col16 = (rdp.palette[idx * 2] << 8) | rdp.palette[idx * 2 + 1];
             uint8_t a = col16 & 1;
             uint8_t r = (col16 >> 11) & 0x1f;
             uint8_t g = (col16 >> 6) & 0x1f;
             uint8_t b = (col16 >> 1) & 0x1f;
-            uint32_t swiz = (idx & 0xE7u) | ((idx & 0x08u) << 1) | ((idx & 0x10u) >> 1);
-            clut16[swiz] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
+            lut[idx] = (uint16_t)((a << 15) | (b << 10) | (g << 5) | r);
         }
-        gfx_rapi->upload_texture_ext(rdp.loaded_texture[tile].addr, width, height,
-                                     G_IM_FMT_CI, G_IM_SIZ_8b, (const uint8_t *)clut16);
+        uint32_t npix = width * height;
+        if (npix > sizeof(s_ps2_tex_import_buf) / 2) npix = sizeof(s_ps2_tex_import_buf) / 2;
+        uint16_t *dst = (uint16_t *)ps2_tex_scratch(npix * 2);
+        const uint8_t *src = rdp.loaded_texture[tile].addr;
+        for (uint32_t i = 0; i < npix; i++) {
+            dst[i] = lut[src[i]];
+        }
+        gfx_rapi->upload_texture_ext((const uint8_t *)dst, width, height,
+                                     G_IM_FMT_RGBA, G_IM_SIZ_16b, NULL);
         return;
     }
 #endif

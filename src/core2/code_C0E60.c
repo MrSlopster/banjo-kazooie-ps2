@@ -135,6 +135,11 @@ void func_80348044(Gfx **gfx, BKSprite* sprite, s32 frame, s32 tmem, s32 rtile, 
     s32 var_v0;
     s32 maskt;
 
+#ifdef TARGET_PS2
+    /* [port] PS2: fxairscore/fxhealthscore/etc. load BKSprite via assetcache_get()
+     * directly rather than codeB3A80_getSprite(); convert idempotently here. */
+    { extern void ps2_sprite_convert_ptr(void *buf); ps2_sprite_convert_ptr(sprite); }
+#endif
     sprite_frame = sprite_getFramePtr(sprite, frame);
     *frame_width = (s32) sprite_frame->w;
     *frame_height = (s32) sprite_frame->h;
