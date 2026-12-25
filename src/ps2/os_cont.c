@@ -20,6 +20,10 @@
 #define PS2_MC_O_TRUNC   0x0400
 
 /* Embedded IRX modules (src/ps2/ps2_irx.s) */
+extern unsigned char ps2_sio2man_irx[];
+extern unsigned char ps2_sio2man_irx_end[];
+extern unsigned char ps2_padman_irx[];
+extern unsigned char ps2_padman_irx_end[];
 extern unsigned char ps2_iomanx_irx[];
 extern unsigned char ps2_iomanx_irx_end[];
 extern unsigned char ps2_filexio_irx[];
@@ -77,10 +81,16 @@ static void ps2_pad_init_once(void) {
     if (s_pad_inited) return;
     s_pad_inited = 1;
 
+    int ret = 0;
     SifInitRpc(0);
-    /* Under ps2link SIO2MAN/PADMAN may already be resident; ignore errors. */
-    SifLoadModule("rom0:SIO2MAN", 0, NULL);
-    SifLoadModule("rom0:PADMAN", 0, NULL);
+    /* Prefer ps2sdk's sio2man.irx + padman.irx (freepad) which are explicitly
+     * supported by mmceman's SIO2MAN hook; fall back to rom0: if needed. */
+    if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &ret) < 0) {
+        SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    }
+    if (SifExecModuleBuffer(ps2_padman_irx, (u32)(ps2_padman_irx_end - ps2_padman_irx), 0, NULL, &ret) < 0) {
+        SifLoadModule("rom0:PADMAN", 0, NULL);
+    }
 
     if (padInit(0) == 1) {
         if (padPortOpen(0, 0, s_pad_buf) != 0) {
@@ -323,8 +333,13 @@ void ps2_mc_boot_init(void) {
     SifInitRpc(0);
     SifLoadFileInit();
 
-    /* 1. Ensure SIO2MAN is resident first (required by both mmceman and PADMAN) */
-    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    /* 1. Ensure ps2sdk sio2man.irx is resident first (required by mmceman hook & freepad) */
+    {
+        int sret = 0;
+        if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &sret) < 0) {
+            SifLoadModule("rom0:SIO2MAN", 0, NULL);
+        }
+    }
 
     /* 2. Detect sd2psXtd / MMCE, switch VMC via GameID, and read save BEFORE
      * PADMAN opens port 0 so mmceman's SIO2MAN hook is already in place. */

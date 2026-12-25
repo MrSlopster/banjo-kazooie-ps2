@@ -30,6 +30,20 @@ ps2_filexio_irx:
 ps2_filexio_irx_end:
 
     .align 4
+    .global ps2_sio2man_irx
+    .global ps2_sio2man_irx_end
+ps2_sio2man_irx:
+    .incbin "/ps2sdk/ps2sdk/iop/irx/sio2man.irx"
+ps2_sio2man_irx_end:
+
+    .align 4
+    .global ps2_padman_irx
+    .global ps2_padman_irx_end
+ps2_padman_irx:
+    .incbin "/ps2sdk/ps2sdk/iop/irx/padman.irx"
+ps2_padman_irx_end:
+
+    .align 4
     .global ps2_mmceman_irx
     .global ps2_mmceman_irx_end
 ps2_mmceman_irx:
