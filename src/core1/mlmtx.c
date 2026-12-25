@@ -16,7 +16,11 @@ f32 D_80276578 = BAD_DTOR;
 f32 D_8027657C = BAD_DTOR;
 
 /*.bss*/
+#ifdef TARGET_PS2
+MtxF D_80282810[0x1F] __attribute__((aligned(16)));
+#else
 MtxF D_80282810[0x1F];
+#endif
 MtxF * s_mtx_stack;
 
 /*.code*/
@@ -178,40 +182,40 @@ static void ps2_vu0_mtx_mul(const float mf[4][4], const float nf[4][4], float re
     float (*po)[4] = (((u32)res & 15u) == 0 && res != mf && res != nf) ? res : o;
 
     __asm__ __volatile__(
-        "lqc2 $vf1,  0(%2)\n"
-        "lqc2 $vf2, 16(%2)\n"
-        "lqc2 $vf3, 32(%2)\n"
-        "lqc2 $vf4, 48(%2)\n"
+        "lqc2 $vf20,  0(%2)\n"
+        "lqc2 $vf21, 16(%2)\n"
+        "lqc2 $vf22, 32(%2)\n"
+        "lqc2 $vf23, 48(%2)\n"
 
-        "lqc2 $vf5,  0(%1)\n"
-        "lqc2 $vf6, 16(%1)\n"
-        "lqc2 $vf7, 32(%1)\n"
-        "lqc2 $vf8, 48(%1)\n"
+        "lqc2 $vf24,  0(%1)\n"
+        "lqc2 $vf25, 16(%1)\n"
+        "lqc2 $vf26, 32(%1)\n"
+        "lqc2 $vf27, 48(%1)\n"
 
-        "vmulax.xyzw  $ACC, $vf1, $vf5\n"
-        "vmadday.xyzw $ACC, $vf2, $vf5\n"
-        "vmaddaz.xyzw $ACC, $vf3, $vf5\n"
-        "vmaddw.xyzw  $vf9, $vf4, $vf5\n"
+        "vmulax.xyzw  $ACC,  $vf20, $vf24\n"
+        "vmadday.xyzw $ACC,  $vf21, $vf24\n"
+        "vmaddaz.xyzw $ACC,  $vf22, $vf24\n"
+        "vmaddw.xyzw  $vf28, $vf23, $vf24\n"
 
-        "vmulax.xyzw  $ACC, $vf1, $vf6\n"
-        "vmadday.xyzw $ACC, $vf2, $vf6\n"
-        "vmaddaz.xyzw $ACC, $vf3, $vf6\n"
-        "vmaddw.xyzw  $vf10, $vf4, $vf6\n"
+        "vmulax.xyzw  $ACC,  $vf20, $vf25\n"
+        "vmadday.xyzw $ACC,  $vf21, $vf25\n"
+        "vmaddaz.xyzw $ACC,  $vf22, $vf25\n"
+        "vmaddw.xyzw  $vf29, $vf23, $vf25\n"
 
-        "vmulax.xyzw  $ACC, $vf1, $vf7\n"
-        "vmadday.xyzw $ACC, $vf2, $vf7\n"
-        "vmaddaz.xyzw $ACC, $vf3, $vf7\n"
-        "vmaddw.xyzw  $vf11, $vf4, $vf7\n"
+        "vmulax.xyzw  $ACC,  $vf20, $vf26\n"
+        "vmadday.xyzw $ACC,  $vf21, $vf26\n"
+        "vmaddaz.xyzw $ACC,  $vf22, $vf26\n"
+        "vmaddw.xyzw  $vf30, $vf23, $vf26\n"
 
-        "vmulax.xyzw  $ACC, $vf1, $vf8\n"
-        "vmadday.xyzw $ACC, $vf2, $vf8\n"
-        "vmaddaz.xyzw $ACC, $vf3, $vf8\n"
-        "vmaddw.xyzw  $vf12, $vf4, $vf8\n"
+        "vmulax.xyzw  $ACC,  $vf20, $vf27\n"
+        "vmadday.xyzw $ACC,  $vf21, $vf27\n"
+        "vmaddaz.xyzw $ACC,  $vf22, $vf27\n"
+        "vmaddw.xyzw  $vf31, $vf23, $vf27\n"
 
-        "sqc2 $vf9,   0(%3)\n"
-        "sqc2 $vf10, 16(%3)\n"
-        "sqc2 $vf11, 32(%3)\n"
-        "sqc2 $vf12, 48(%3)\n"
+        "sqc2 $vf28,  0(%3)\n"
+        "sqc2 $vf29, 16(%3)\n"
+        "sqc2 $vf30, 32(%3)\n"
+        "sqc2 $vf31, 48(%3)\n"
         : "=m"(*(float (*)[16])po)
         : "r"(pa), "r"(pb), "r"(po), "m"(*(const float (*)[16])pa), "m"(*(const float (*)[16])pb)
         : "memory"
@@ -474,7 +478,36 @@ void func_80252330(f32 x, f32 y, f32 z){
  * @param dst destination vec3f
  * @param src source vec3f
  */
+#ifdef TARGET_PS2
+/* VU0 macro-mode point transform using $vf20..$vf25 (disjoint from render
+ * thread's $vf1..$vf17). s_mtx_stack is 16-byte aligned. */
+static inline void ps2_vu0_apply_vec3f(f32 dst[3], const MtxF *m, f32 x, f32 y, f32 z) {
+    f32 in[4] __attribute__((aligned(16))) = { x, y, z, 1.0f };
+    f32 out[4] __attribute__((aligned(16)));
+    asm __volatile__ (
+        "lqc2         $vf20, 0x00(%1)    \n"
+        "lqc2         $vf21, 0x10(%1)    \n"
+        "lqc2         $vf22, 0x20(%1)    \n"
+        "lqc2         $vf23, 0x30(%1)    \n"
+        "lqc2         $vf24, 0x00(%2)    \n"
+        "vmulax.xyz   $ACC,  $vf20, $vf24\n"
+        "vmadday.xyz  $ACC,  $vf21, $vf24\n"
+        "vmaddaz.xyz  $ACC,  $vf22, $vf24\n"
+        "vmaddw.xyz   $vf25, $vf23, $vf0 \n"
+        "sqc2         $vf25, 0x00(%0)    \n"
+        : : "r"(out), "r"(m), "r"(in) : "memory"
+    );
+    dst[0] = out[0];
+    dst[1] = out[1];
+    dst[2] = out[2];
+}
+#endif
+
 void mlMtx_apply_vec3f(f32 dst[3], f32 src[3]) {
+#ifdef TARGET_PS2
+    ps2_vu0_apply_vec3f(dst, s_mtx_stack, src[0], src[1], src[2]);
+    return;
+#else
     s32 i;
     f32 sp0[3];
 
@@ -488,6 +521,7 @@ void mlMtx_apply_vec3f(f32 dst[3], f32 src[3]) {
                 + sp0[2]*s_mtx_stack->m[2][i] 
                 + s_mtx_stack->m[3][i];
     }
+#endif
 }
 
 /**
@@ -497,6 +531,10 @@ void mlMtx_apply_vec3f(f32 dst[3], f32 src[3]) {
  * @param src source vec3f
  */
 void mlMtx_apply_vec3f_restricted(f32 dst[3], f32 src[3]) {
+#ifdef TARGET_PS2
+    ps2_vu0_apply_vec3f(dst, s_mtx_stack, src[0], src[1], src[2]);
+    return;
+#else
     s32 i;
     
     for(i = 0; i < 3; i++){
@@ -505,12 +543,17 @@ void mlMtx_apply_vec3f_restricted(f32 dst[3], f32 src[3]) {
                 + src[2]*s_mtx_stack->m[2][i] 
                 + s_mtx_stack->m[3][i];
     }
+#endif
 }
 
 void mlMtx_apply_f3(f32 dst[3], f32 x, f32 y, f32 z) {
+#ifdef TARGET_PS2
+    ps2_vu0_apply_vec3f(dst, s_mtx_stack, x, y, z);
+#else
     dst[0] = x* s_mtx_stack->m[0][0] + y*s_mtx_stack->m[1][0] + z*s_mtx_stack->m[2][0] + s_mtx_stack->m[3][0];
     dst[1] = x* s_mtx_stack->m[0][1] + y*s_mtx_stack->m[1][1] + z*s_mtx_stack->m[2][1] + s_mtx_stack->m[3][1];
     dst[2] = x* s_mtx_stack->m[0][2] + y*s_mtx_stack->m[1][2] + z*s_mtx_stack->m[2][2] + s_mtx_stack->m[3][2];
+#endif
 }
 
 void mlMtx_apply_vec3s(s16 dst[3], s16 src[3]) {

@@ -628,6 +628,43 @@ void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state, uint16_t
     memcpy(state + 8, in, 8 * sizeof(int16_t));
 }
 
+#ifdef TARGET_PS2
+/* R5900 128-bit MMI SIMD: dst[i] = sat16(dst[i] + ((src[i] * gain + bias) >> 15))
+ * Processes 8 int16 samples per iteration directly in EE Scratchpad RAM.
+ * Caller must ensure dst and src are 16-byte aligned and count8 > 0. */
+static inline void ps2_mmi_mix_gain(int16_t *dst, const int16_t *src, int count8, int16_t gain, int32_t bias) {
+    if (gain == 0 || count8 <= 0) return;
+    int16_t gvec[8] __attribute__((aligned(16))) = { gain, gain, gain, gain, gain, gain, gain, gain };
+    int32_t bvec[4] __attribute__((aligned(16))) = { bias, bias, bias, bias };
+    asm __volatile__ (
+        "lq     $12, 0(%3)       \n"
+        "lq     $13, 0(%4)       \n"
+        "1:                      \n"
+        "lq     $8,  0(%1)       \n"
+        "pmulth $9,  $8,  $12    \n"
+        "pmfhi  $10              \n"
+        "paddw  $9,  $9,  $13    \n"
+        "paddw  $10, $10, $13    \n"
+        "psraw  $9,  $9,  15     \n"
+        "psraw  $10, $10, 15     \n"
+        "pcpyld $11, $10, $9     \n"
+        "pcpyud $10, $9,  $10    \n"
+        "ppach  $9,  $10, $11    \n"
+        "lq     $14, 0(%0)       \n"
+        "paddsh $14, $14, $9     \n"
+        "sq     $14, 0(%0)       \n"
+        "addiu  %0,  %0,  16     \n"
+        "addiu  %1,  %1,  16     \n"
+        "addiu  %2,  %2,  -1     \n"
+        "bgtz   %2,  1b          \n"
+        "nop                     \n"
+        : "+r"(dst), "+r"(src), "+r"(count8)
+        : "r"(gvec), "r"(bvec)
+        : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "hi", "lo", "memory"
+    );
+}
+#endif
+
 void aEnvMixerImpl(uint8_t flags, ENVMIX_STATE state, int16_t rvol) {
     int16_t* in = BUF_S16(OFS_BASE);
     int16_t* dry[2] = { BUF_S16(OFS_MAIN_L), BUF_S16(OFS_MAIN_R) };
@@ -685,57 +722,27 @@ void aEnvMixerImpl(uint8_t flags, ENVMIX_STATE state, int16_t rvol) {
 #ifdef TARGET_PS2
     /* Fast path when both envelope ramps have already reached target (common
      * steady-state case): hoist gains outside the sample loop and use 128-bit
-     * EE MMI saturating adds (paddsh) 8 samples per iteration. */
-    if (rate[0] == 0 && rate[1] == 0) {
-        const int32_t g0 = clamp16((((t[0] >> 16) * voldry) + 0x4000) >> 15);
-        const int32_t g1 = clamp16((((t[1] >> 16) * voldry) + 0x4000) >> 15);
-        const int32_t g2 = clamp16((((t[0] >> 16) * volwet) + 0x4000) >> 15);
-        const int32_t g3 = clamp16((((t[1] >> 16) * volwet) + 0x4000) >> 15);
-        int16_t *d0 = dry[0], *d1 = dry[1], *w0 = wet[0], *w1 = wet[1];
-        int16_t *src = in;
-        int rem = nsamples;
-        while (rem >= 8) {
-            int16_t s0[8] __attribute__((aligned(16)));
-            int16_t s1[8] __attribute__((aligned(16)));
-            int16_t s2[8] __attribute__((aligned(16)));
-            int16_t s3[8] __attribute__((aligned(16)));
-            for (int k = 0; k < 8; k++) {
-                int32_t x = src[k];
-                s0[k] = (int16_t)((x * g0) >> 15);
-                s1[k] = (int16_t)((x * g1) >> 15);
-                s2[k] = (int16_t)((x * g2) >> 15);
-                s3[k] = (int16_t)((x * g3) >> 15);
-            }
-            asm __volatile__ (
-                "lq     $8,  0(%0)  \n"
-                "lq     $9,  0(%4)  \n"
-                "paddsh $8,  $8, $9 \n"
-                "sq     $8,  0(%0)  \n"
-                "lq     $8,  0(%1)  \n"
-                "lq     $9,  0(%5)  \n"
-                "paddsh $8,  $8, $9 \n"
-                "sq     $8,  0(%1)  \n"
-                "lq     $8,  0(%2)  \n"
-                "lq     $9,  0(%6)  \n"
-                "paddsh $8,  $8, $9 \n"
-                "sq     $8,  0(%2)  \n"
-                "lq     $8,  0(%3)  \n"
-                "lq     $9,  0(%7)  \n"
-                "paddsh $8,  $8, $9 \n"
-                "sq     $8,  0(%3)  \n"
-                : : "r"(d0), "r"(d1), "r"(w0), "r"(w1),
-                    "r"(s0), "r"(s1), "r"(s2), "r"(s3)
-                : "$8", "$9", "memory"
-            );
-            src += 8; d0 += 8; d1 += 8; w0 += 8; w1 += 8;
-            rem -= 8;
+     * EE MMI pmulth + psraw + ppach + paddsh (8 samples/iter, skips gain==0). */
+    if (rate[0] == 0 && rate[1] == 0 &&
+        (((uintptr_t)in | (uintptr_t)dry[0] | (uintptr_t)dry[1] | (uintptr_t)wet[0] | (uintptr_t)wet[1]) & 15u) == 0) {
+        const int16_t g0 = (int16_t)clamp16((((t[0] >> 16) * voldry) + 0x4000) >> 15);
+        const int16_t g1 = (int16_t)clamp16((((t[1] >> 16) * voldry) + 0x4000) >> 15);
+        const int16_t g2 = (int16_t)clamp16((((t[0] >> 16) * volwet) + 0x4000) >> 15);
+        const int16_t g3 = (int16_t)clamp16((((t[1] >> 16) * volwet) + 0x4000) >> 15);
+        int n8 = nsamples >> 3;
+        if (n8 > 0) {
+            ps2_mmi_mix_gain(dry[0], in, n8, g0, 0);
+            ps2_mmi_mix_gain(dry[1], in, n8, g1, 0);
+            ps2_mmi_mix_gain(wet[0], in, n8, g2, 0);
+            ps2_mmi_mix_gain(wet[1], in, n8, g3, 0);
         }
-        for (int k = 0; k < rem; k++) {
-            int32_t x = src[k];
-            d0[k] = clamp16(d0[k] + ((x * g0) >> 15));
-            d1[k] = clamp16(d1[k] + ((x * g1) >> 15));
-            w0[k] = clamp16(w0[k] + ((x * g2) >> 15));
-            w1[k] = clamp16(w1[k] + ((x * g3) >> 15));
+        int done = n8 << 3;
+        for (int k = done; k < nsamples; k++) {
+            int32_t x = in[k];
+            dry[0][k] = clamp16(dry[0][k] + ((x * g0) >> 15));
+            dry[1][k] = clamp16(dry[1][k] + ((x * g1) >> 15));
+            wet[0][k] = clamp16(wet[0][k] + ((x * g2) >> 15));
+            wet[1][k] = clamp16(wet[1][k] + ((x * g3) >> 15));
         }
     } else
 #endif
@@ -810,23 +817,7 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
             }
             return;
         }
-        while (nbytes > 0) {
-            int16_t scaled[8] __attribute__((aligned(16)));
-            for (i = 0; i < 8; i++) {
-                scaled[i] = (int16_t)(((int32_t)in[i] * (int32_t)gain + 0x4000) >> 15);
-            }
-            asm __volatile__ (
-                "lq     $8, 0(%0)   \n"
-                "lq     $9, 0(%1)   \n"
-                "paddsh $8, $8, $9  \n"
-                "sq     $8, 0(%0)   \n"
-                : : "r"(out), "r"(scaled)
-                : "$8", "$9", "memory"
-            );
-            out += 8;
-            in += 8;
-            nbytes -= 8 * sizeof(int16_t);
-        }
+        ps2_mmi_mix_gain(out, in, nbytes >> 4, gain, 0x4000);
         return;
     }
 #endif

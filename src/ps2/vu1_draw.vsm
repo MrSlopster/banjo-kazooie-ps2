@@ -20,6 +20,8 @@
 .global vu1_draw_end
 .global vu1_draw_tex
 .global vu1_draw_col
+.global vu1_draw_tex_fog
+.global vu1_draw_col_fog
 
 vu1_draw_start:
 
@@ -119,6 +121,102 @@ col_loop:
     nop                         iaddiu vi01, vi01, 6        ; next triangle (+6 qwords)
 
 col_done:
+    nop                         xgkick vi03
+    nop[E]                      nop
+    nop                         nop
+
+; ---- Entry 2: Textured + Gouraud + Fog (3 qwords/vertex: ST, RGBAQ, XYZF2) ----
+; Input NDC.w holds fog coefficient in [0.0 .. 255.0]; ftoi4.xyzw converts
+; X(12.4), Y(12.4), Z(24-bit<<4), F(8-bit<<4 | ADC=0) for GS PACKED XYZF2.
+vu1_draw_tex_fog:
+    nop                         xtop vi01
+    nop                         xitop vi02
+    nop                         lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         iaddiu vi03, vi01, 0        ; vi03 = XTOP + 3 (GIFTAG)
+    nop                         iaddiu vi01, vi01, 1        ; vi01 = XTOP + 4 (first vertex)
+    nop                         ibeq vi02, vi00, texf_done
+    nop                         nop
+
+texf_loop:
+    nop                         lq.xyzw vf05, 2(vi01)       ; v0 NDC + fog.w
+    nop                         lq.xyzw vf06, 5(vi01)       ; v1 NDC + fog.w
+    nop                         lq.xyzw vf07, 8(vi01)       ; v2 NDC + fog.w
+    mul.xyz vf05, vf05, vf01    nop
+    mul.xyz vf06, vf06, vf01    nop
+    mul.xyz vf07, vf07, vf01    nop
+    nop                         nop
+    add.xyz vf05, vf05, vf02    nop
+    add.xyz vf06, vf06, vf02    nop
+    add.xyz vf07, vf07, vf02    nop
+    nop                         nop
+    maxx.z  vf05, vf05, vf00x   nop
+    maxx.z  vf06, vf06, vf00x   nop
+    maxx.z  vf07, vf07, vf00x   nop
+    nop                         nop
+    miniz.z vf05, vf05, vf03z   nop
+    miniz.z vf06, vf06, vf03z   nop
+    miniz.z vf07, vf07, vf03z   nop
+    nop                         nop
+    ftoi4.xyzw vf08, vf05       nop                         ; X,Y(12.4), Z(<<4), F(<<4)
+    ftoi4.xyzw vf09, vf06       nop
+    ftoi4.xyzw vf10, vf07       nop
+    nop                         isubiu vi02, vi02, 3
+    nop                         sq.xyzw vf08, 2(vi01)
+    nop                         sq.xyzw vf09, 5(vi01)
+    nop                         sq.xyzw vf10, 8(vi01)
+    nop                         ibne vi02, vi00, texf_loop
+    nop                         iaddiu vi01, vi01, 9
+
+texf_done:
+    nop                         xgkick vi03
+    nop[E]                      nop
+    nop                         nop
+
+; ---- Entry 3: Untextured Gouraud + Fog (2 qwords/vertex: RGBAQ, XYZF2) ----
+vu1_draw_col_fog:
+    nop                         xtop vi01
+    nop                         xitop vi02
+    nop                         lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         iaddiu vi03, vi01, 0
+    nop                         iaddiu vi01, vi01, 1
+    nop                         ibeq vi02, vi00, colf_done
+    nop                         nop
+
+colf_loop:
+    nop                         lq.xyzw vf05, 1(vi01)
+    nop                         lq.xyzw vf06, 3(vi01)
+    nop                         lq.xyzw vf07, 5(vi01)
+    mul.xyz vf05, vf05, vf01    nop
+    mul.xyz vf06, vf06, vf01    nop
+    mul.xyz vf07, vf07, vf01    nop
+    nop                         nop
+    add.xyz vf05, vf05, vf02    nop
+    add.xyz vf06, vf06, vf02    nop
+    add.xyz vf07, vf07, vf02    nop
+    nop                         nop
+    maxx.z  vf05, vf05, vf00x   nop
+    maxx.z  vf06, vf06, vf00x   nop
+    maxx.z  vf07, vf07, vf00x   nop
+    nop                         nop
+    miniz.z vf05, vf05, vf03z   nop
+    miniz.z vf06, vf06, vf03z   nop
+    miniz.z vf07, vf07, vf03z   nop
+    nop                         nop
+    ftoi4.xyzw vf08, vf05       nop
+    ftoi4.xyzw vf09, vf06       nop
+    ftoi4.xyzw vf10, vf07       nop
+    nop                         isubiu vi02, vi02, 3
+    nop                         sq.xyzw vf08, 1(vi01)
+    nop                         sq.xyzw vf09, 3(vi01)
+    nop                         sq.xyzw vf10, 5(vi01)
+    nop                         ibne vi02, vi00, colf_loop
+    nop                         iaddiu vi01, vi01, 6
+
+colf_done:
     nop                         xgkick vi03
     nop[E]                      nop
     nop                         nop

@@ -1152,6 +1152,39 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         calculate_normal_dir(&lookat_y, rsp.current_lookat_coeffs[1]);
         rsp.lights_changed = false;
     }
+    int ps2_vu0_lit = 0;
+    if ((rsp.geometry_mode & G_LIGHTING) && (rsp.current_num_lights - 1) <= 3) {
+        int ndir = rsp.current_num_lights - 1;
+        vec4 ldir[3] = { {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0} };
+        vec4 lcol[5] = {
+            { (float)rsp.current_lights[ndir].col[0],
+              (float)rsp.current_lights[ndir].col[1],
+              (float)rsp.current_lights[ndir].col[2], 0.0f },
+            { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 },
+            { 255.0f, 255.0f, 255.0f, 255.0f }
+        };
+        const float inv127 = 1.0f / 127.0f;
+        for (int li = 0; li < ndir; li++) {
+            ldir[0][li] = rsp.current_lights_coeffs[li][0] * inv127;
+            ldir[1][li] = rsp.current_lights_coeffs[li][1] * inv127;
+            ldir[2][li] = rsp.current_lights_coeffs[li][2] * inv127;
+            lcol[1 + li][0] = (float)rsp.current_lights[li].col[0];
+            lcol[1 + li][1] = (float)rsp.current_lights[li].col[1];
+            lcol[1 + li][2] = (float)rsp.current_lights[li].col[2];
+        }
+        asm __volatile__ (
+            "lqc2 $vf10, 0x00(%0) \n"
+            "lqc2 $vf11, 0x10(%0) \n"
+            "lqc2 $vf12, 0x20(%0) \n"
+            "lqc2 $vf13, 0x00(%1) \n"
+            "lqc2 $vf14, 0x10(%1) \n"
+            "lqc2 $vf15, 0x20(%1) \n"
+            "lqc2 $vf16, 0x30(%1) \n"
+            "lqc2 $vf17, 0x40(%1) \n"
+            : : "r" (ldir), "r" (lcol) : "memory"
+        );
+        ps2_vu0_lit = 1;
+    }
     asm __volatile__ (
         "lqc2 $vf1, 0x00(%0) \n"
         "lqc2 $vf2, 0x10(%0) \n"
@@ -1216,6 +1249,31 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         short V = v->tc[1] * rsp.texture_scaling_factor.t >> 16;
         
         if (rsp.geometry_mode & G_LIGHTING) {
+#ifdef TARGET_PS2
+            if (ps2_vu0_lit) {
+                vec4 vn_in = { (float)vn->n[0], (float)vn->n[1], (float)vn->n[2], 0.0f };
+                int32_t rgb_out[4] __attribute__((aligned(16)));
+                asm __volatile__ (
+                    "lqc2        $vf7, 0x00(%1)     \n"
+                    "vmulax.xyz  $ACC, $vf10, $vf7  \n"
+                    "vmadday.xyz $ACC, $vf11, $vf7  \n"
+                    "vmaddz.xyz  $vf8, $vf12, $vf7  \n"
+                    "vmaxx.xyz   $vf8, $vf8,  $vf0  \n"
+                    "vmulax.xyz  $ACC, $vf14, $vf8  \n"
+                    "vmadday.xyz $ACC, $vf15, $vf8  \n"
+                    "vmaddaz.xyz $ACC, $vf16, $vf8  \n"
+                    "vmaddw.xyz  $vf9, $vf13, $vf0  \n"
+                    "vminix.xyz  $vf9, $vf9,  $vf17 \n"
+                    "vftoi0.xyz  $vf9, $vf9         \n"
+                    "sqc2        $vf9, 0x00(%0)     \n"
+                    : : "r" (rgb_out), "r" (vn_in) : "memory"
+                );
+                d->color.r = (uint8_t)rgb_out[0];
+                d->color.g = (uint8_t)rgb_out[1];
+                d->color.b = (uint8_t)rgb_out[2];
+            } else
+#endif
+            {
             if (rsp.lights_changed) {
                 for (int i = 0; i < rsp.current_num_lights - 1; i++) {
                     calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
@@ -1247,6 +1305,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             d->color.r = r > 255 ? 255 : r;
             d->color.g = g > 255 ? 255 : g;
             d->color.b = b > 255 ? 255 : b;
+            }
             
             if (rsp.geometry_mode & G_TEXTURE_GEN) {
                 float dotx = 0, doty = 0;
