@@ -435,51 +435,61 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
                 __asm__ __volatile__(
                     "lhu    $8,   0(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,   0(%[tbl])\n\t"
                     "pmulth $0,  $9, $8\n\t"
 
                     "lhu    $8,   2(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  16(%[tbl])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,   4(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,   0(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,   6(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  16(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,   8(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  32(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,  10(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  48(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,  12(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  64(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,  14(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  80(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,  16(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9,  96(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
                     "lhu    $8,  18(%[sc])\n\t"
                     "pcpyh  $8,  $8\n\t"
+                    "pcpyld $8,  $8, $8\n\t"
                     "lq     $9, 112(%[rows])\n\t"
                     "pmaddh $0,  $9, $8\n\t"
 
