@@ -49,13 +49,13 @@ tex_loop:
     add.xyz vf06, vf06, vf02    nop                         ; + offset v1
     add.xyz vf07, vf07, vf02    nop                         ; + offset v2
     nop                         nop
-    maxx.z  vf05, vf05, vf00x   nop                         ; clamp z >= 0
-    maxx.z  vf06, vf06, vf00x   nop
-    maxx.z  vf07, vf07, vf00x   nop
+    maxx.xyz vf05, vf05, vf00x  nop                         ; clamp X,Y,Z >= 0
+    maxx.xyz vf06, vf06, vf00x  nop
+    maxx.xyz vf07, vf07, vf00x  nop
     nop                         nop
-    miniz.z vf05, vf05, vf03z   nop                         ; clamp z <= Z_MAX
-    miniz.z vf06, vf06, vf03z   nop
-    miniz.z vf07, vf07, vf03z   nop
+    mini.xyz vf05, vf05, vf03   nop                         ; clamp X,Y <= 4095, Z <= Z_MAX
+    mini.xyz vf06, vf06, vf03   nop
+    mini.xyz vf07, vf07, vf03   nop
     nop                         nop
     ftoi4.xy vf08, vf05         nop                         ; X,Y -> 12.4
     ftoi4.xy vf09, vf06         nop
@@ -99,13 +99,13 @@ col_loop:
     add.xyz vf06, vf06, vf02    nop
     add.xyz vf07, vf07, vf02    nop
     nop                         nop
-    maxx.z  vf05, vf05, vf00x   nop
-    maxx.z  vf06, vf06, vf00x   nop
-    maxx.z  vf07, vf07, vf00x   nop
+    maxx.xyz vf05, vf05, vf00x  nop
+    maxx.xyz vf06, vf06, vf00x  nop
+    maxx.xyz vf07, vf07, vf00x  nop
     nop                         nop
-    miniz.z vf05, vf05, vf03z   nop
-    miniz.z vf06, vf06, vf03z   nop
-    miniz.z vf07, vf07, vf03z   nop
+    mini.xyz vf05, vf05, vf03   nop
+    mini.xyz vf06, vf06, vf03   nop
+    mini.xyz vf07, vf07, vf03   nop
     nop                         nop
     ftoi4.xy vf08, vf05         nop
     ftoi4.xy vf09, vf06         nop
@@ -151,13 +151,13 @@ texf_loop:
     add.xyz vf06, vf06, vf02    nop
     add.xyz vf07, vf07, vf02    nop
     nop                         nop
-    maxx.z  vf05, vf05, vf00x   nop
-    maxx.z  vf06, vf06, vf00x   nop
-    maxx.z  vf07, vf07, vf00x   nop
+    maxx.xyzw vf05, vf05, vf00x nop                         ; clamp X,Y,Z,F >= 0
+    maxx.xyzw vf06, vf06, vf00x nop
+    maxx.xyzw vf07, vf07, vf00x nop
     nop                         nop
-    miniz.z vf05, vf05, vf03z   nop
-    miniz.z vf06, vf06, vf03z   nop
-    miniz.z vf07, vf07, vf03z   nop
+    mini.xyzw vf05, vf05, vf03  nop                         ; clamp X,Y<=4095, Z<=Z_MAX, F<=255
+    mini.xyzw vf06, vf06, vf03  nop
+    mini.xyzw vf07, vf07, vf03  nop
     nop                         nop
     ftoi4.xyzw vf08, vf05       nop                         ; X,Y(12.4), Z(<<4), F(<<4)
     ftoi4.xyzw vf09, vf06       nop
@@ -198,13 +198,13 @@ colf_loop:
     add.xyz vf06, vf06, vf02    nop
     add.xyz vf07, vf07, vf02    nop
     nop                         nop
-    maxx.z  vf05, vf05, vf00x   nop
-    maxx.z  vf06, vf06, vf00x   nop
-    maxx.z  vf07, vf07, vf00x   nop
+    maxx.xyzw vf05, vf05, vf00x nop
+    maxx.xyzw vf06, vf06, vf00x nop
+    maxx.xyzw vf07, vf07, vf00x nop
     nop                         nop
-    miniz.z vf05, vf05, vf03z   nop
-    miniz.z vf06, vf06, vf03z   nop
-    miniz.z vf07, vf07, vf03z   nop
+    mini.xyzw vf05, vf05, vf03  nop
+    mini.xyzw vf06, vf06, vf03  nop
+    mini.xyzw vf07, vf07, vf03  nop
     nop                         nop
     ftoi4.xyzw vf08, vf05       nop
     ftoi4.xyzw vf09, vf06       nop

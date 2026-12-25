@@ -33,8 +33,8 @@
 
 #define ALIGN(VAL_, ALIGNMENT_) (((VAL_) + ((ALIGNMENT_) - 1)) & ~((ALIGNMENT_) - 1))
 
-#define MAX_TEXTURES 1024
-#define TEXCACHE_SIZE (3 * 1024 * 1024)
+#define MAX_TEXTURES 1536
+#define TEXCACHE_SIZE (4 * 1024 * 1024)
 
 // GS_SETREG_ALPHA(A, B, C, D, FIX)
 // A = 0 = Cs
@@ -1351,11 +1351,11 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         vu1_emit_f32(&p, r_view.cy + off_y);
         vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
-        /* XTOP+2: Z max clamp */
-        vu1_emit_f32(&p, 0.0f);
-        vu1_emit_f32(&p, 0.0f);
+        /* XTOP+2: clamp maxima (X, Y <= 4095, Z <= PS2_Z_MAX, F <= 255) */
+        vu1_emit_f32(&p, 4095.0f);
+        vu1_emit_f32(&p, 4095.0f);
         vu1_emit_f32(&p, PS2_Z_MAX);
-        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 255.0f);
         /* XTOP+3: GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=3: ST, RGBAQ, XYZ2/XYZF2) */
         u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (3ULL << 60);
         u64 gif_hi = (0x02ULL << 0) | (0x01ULL << 4) | (((fog_ofs >= 0) ? 0x04ULL : 0x05ULL) << 8);
@@ -1489,10 +1489,10 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         vu1_emit_f32(&p, r_view.cy + off_y);
         vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
-        vu1_emit_f32(&p, 0.0f);
-        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 4095.0f);
+        vu1_emit_f32(&p, 4095.0f);
         vu1_emit_f32(&p, PS2_Z_MAX);
-        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 255.0f);
         /* GIFTAG (PACKED, NLOOP=nverts, EOP=1, PRE=1, NREG=2: RGBAQ, XYZ2/XYZF2) */
         u64 gif_lo = ((u64)nverts) | (1ULL << 15) | (1ULL << 46) | (prim << 47) | (2ULL << 60);
         u64 gif_hi = (0x01ULL << 0) | (((fog_ofs >= 0) ? 0x04ULL : 0x05ULL) << 4);

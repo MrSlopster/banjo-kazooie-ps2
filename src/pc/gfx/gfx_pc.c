@@ -1336,7 +1336,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         /* VU0 vclipw.xyz outputs bits [0..5] = [RIGHT, LEFT, TOP, BOTTOM, NEAR, FAR].
          * When w <= 0 (behind the camera), |w| hides out-of-frustum planes, so mark
          * all 6 clip bits to guarantee gfx_clip_triangle clips against near/far. */
-        if (w <= 0.0f) {
+        if (w <= 0.001f) {
             d->clip_rej = CLIP_ALL;
         } else {
             d->clip_rej = (uint8_t)(((vclip_flags & 0x03u) << 4) |
@@ -1989,6 +1989,11 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
     // make a triangle fan
     const int n = v_num[v_idx] - 1;
     const struct LoadedVertex *in = v_buf[v_idx];
+#ifdef TARGET_PS2
+    for (int i = 0; i <= n; ++i) {
+        if (in[i].w <= 0.0001f) return true;
+    }
+#endif
     for (int i = 1; i < n; ++i)
         gfx_push_triangle(in + 0, in + i, in + i + 1);
 
