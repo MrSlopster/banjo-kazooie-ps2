@@ -182,6 +182,20 @@ static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts *
 static int s_mc_inited = 0;
 static int s_mc_ready = 0;
 static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
+static int s_sif_sema = -1;      /* serializes SIF RPC between libmc and audsrv */
+
+void ps2_sif_lock(void) {
+    if (s_sif_sema >= 0) WaitSema(s_sif_sema);
+}
+
+int ps2_sif_trylock(void) {
+    if (s_sif_sema < 0) return 1;
+    return PollSema(s_sif_sema) >= 0;
+}
+
+void ps2_sif_unlock(void) {
+    if (s_sif_sema >= 0) SignalSema(s_sif_sema);
+}
 
 /* Non-blocking mcSync with bounded timeout (~2 s) so a missing/busy card
  * can never hang the EE game thread. Returns 1 on completion, 0 on timeout. */
@@ -226,7 +240,14 @@ void ps2_mc_boot_init(void) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
 
+    ee_sema_t sema;
+    memset(&sema, 0, sizeof(sema));
+    sema.init_count = 1;
+    sema.max_count = 1;
+    s_sif_sema = CreateSema(&sema);
+
     SifInitRpc(0);
+    SifLoadFileInit();
     /* Load SIO2MAN -> MCMAN -> MCSERV before PADMAN opens port 0. */
     SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);
@@ -263,10 +284,14 @@ void ps2_mc_boot_init(void) {
 
 static void ps2_mc_save(void) {
     if (!s_mc_ready) return;
+    ps2_sif_lock();
     if (s_mc_port < 0) {
         /* Re-probe in case a Memory Card was inserted after boot */
         s_mc_port = ps2_mc_find_card();
-        if (s_mc_port < 0) return;
+        if (s_mc_port < 0) {
+            ps2_sif_unlock();
+            return;
+        }
     }
 
     int ret = 0;
@@ -283,6 +308,7 @@ static void ps2_mc_save(void) {
         s_mc_port = ps2_mc_find_card();
         if (s_mc_port < 0) {
             printf("[mc] save failed: no Memory Card\n");
+            ps2_sif_unlock();
             return;
         }
         if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
@@ -293,6 +319,7 @@ static void ps2_mc_save(void) {
         }
         if (fd < 0) {
             printf("[mc] mcOpen(%s) failed (%d)\n", PS2_MC_SAVE_PATH, fd);
+            ps2_sif_unlock();
             return;
         }
     }
@@ -304,6 +331,7 @@ static void ps2_mc_save(void) {
     }
     mcClose(fd);
     ps2_mc_sync(&clret);
+    ps2_sif_unlock();
     printf("[mc] saved %d bytes to mc%d:%s\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH);
 }
 

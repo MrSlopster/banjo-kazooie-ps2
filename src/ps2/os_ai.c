@@ -15,6 +15,10 @@ extern unsigned char ps2_libsd_irx_end[];
 extern unsigned char ps2_audsrv_irx[];
 extern unsigned char ps2_audsrv_irx_end[];
 
+extern void ps2_sif_lock(void);
+extern int  ps2_sif_trylock(void);
+extern void ps2_sif_unlock(void);
+
 static int s_audsrv_ready = 0;
 static int s_audsrv_freq = 22050;
 static unsigned int s_ai_buffers_sent = 0;
@@ -75,6 +79,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     }
     unsigned int t0, t1;
     __asm__ __volatile__("mfc0 %0, $9" : "=r"(t0));
+    ps2_sif_lock();
     /* Work around ps2sdk audsrv_available() returning 0 when writepos == readpos
      * (empty underrun), AND audsrv_queued() wrapping to ~9200..9400 on underrun:
      * reset the audsrv stream on both q_before >= 8800 (underrun wrap) and
@@ -104,6 +109,7 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
         waited = 1; /* count genuine burst overflow drop in telemetry */
     }
     int q = audsrv_queued();
+    ps2_sif_unlock();
     __asm__ __volatile__("mfc0 %0, $9" : "=r"(t1));
     ps2_prof_note_ai_send(q, waited, t1 - t0);
     s_ai_buffers_sent++;
@@ -127,10 +133,14 @@ unsigned int osAiGetLength(void) {
     if (!s_audsrv_ready) {
         return 0x380;
     }
+    if (!ps2_sif_trylock()) {
+        return 0x380;
+    }
     /* Report audsrv's real buffered depth minus an 800-byte (~9ms) cushion
      * so BK's 312-sample (1248-byte) threshold keeps ~2050..5000 bytes
      * buffered in audsrv's ~9400-byte ring buffer with ample burst headroom. */
     int q = audsrv_queued() - 800;
+    ps2_sif_unlock();
     return (q > 0) ? (unsigned int)q : 0;
 }
 
