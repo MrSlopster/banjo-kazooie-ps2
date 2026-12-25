@@ -78,7 +78,8 @@ static void ps2_pad_init_once(void) {
     s_pad_inited = 1;
 
     SifInitRpc(0);
-    /* SIO2MAN is already loaded in ps2_mc_boot_init() before PADMAN. */
+    /* Under ps2link SIO2MAN/PADMAN may already be resident; ignore errors. */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:PADMAN", 0, NULL);
 
     if (padInit(0) == 1) {
