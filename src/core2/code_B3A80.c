@@ -425,7 +425,7 @@ void *assetcache_get(enum asset_e assetId) {
 #endif
     }
 #ifdef TARGET_PS2
-    if ((s32) assetId >= 1 && (s32) assetId < 0x02CA) {
+    if ((s32) assetId >= 0 && (s32) assetId < 0x02CA) {
         extern void ps2_anim_convert(void *buf, u32 size);
         u32 anim_sz = (assetSectionRomMetaList[assetId].compFlag & 0x0001)
             ? (u32) assetCacheCurrentSize
@@ -596,9 +596,24 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
 
         rarezip_inflate(comp_ptr, dst);
         osWritebackDCache(dst, assetCacheCurrentSize);
+#ifdef TARGET_PS2
+        {
+            extern int ps2_model_convert(void *buf, u32 size);
+            ps2_model_convert(dst, (u32) assetCacheCurrentSize);
+        }
+#endif
         if (sp2B == 2) {
             bk_free((void *)comp_ptr);
         }
     }
+#ifdef TARGET_PS2
+    if ((s32) id >= 0 && (s32) id < 0x02CA) {
+        extern void ps2_anim_convert(void *buf, u32 size);
+        u32 anim_sz = (assetSectionRomMetaList[id].compFlag & 1)
+            ? (u32) assetCacheCurrentSize
+            : (u32) sp34;
+        ps2_anim_convert(dst, anim_sz);
+    }
+#endif
     return var_s0;
 }

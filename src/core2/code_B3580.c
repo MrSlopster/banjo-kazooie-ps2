@@ -98,16 +98,25 @@ void boneTransformList_interpolate(BoneTransformList *this, BoneTransformList *s
 
 
 void func_8033A8F0(BoneTransformList *this, s32 bone_id, f32 arg2[4]){
+#ifdef TARGET_PS2
+    if ((u32)bone_id >= (u32)this->count) return;
+#endif
     vec4f_clone(&this->ptr[bone_id], arg2);
 }
 
 void boneTransformList_setBoneScale(BoneTransformList *this, s32 bone_id, f32 scale[3]) {
+#ifdef TARGET_PS2
+    if ((u32)bone_id >= (u32)this->count) return;
+#endif
     this->ptr[bone_id].scale[0] = scale[0];
     this->ptr[bone_id].scale[1] = scale[1];
     this->ptr[bone_id].scale[2] = scale[2];
 }
 
 void func_8033A968(BoneTransformList *this, s32 bone_id, f32 arg2[3]) {
+#ifdef TARGET_PS2
+    if ((u32)bone_id >= (u32)this->count) return;
+#endif
     this->ptr[bone_id].unk1C[0] = arg2[0];
     this->ptr[bone_id].unk1C[1] = arg2[1];
     this->ptr[bone_id].unk1C[2] = arg2[2];
