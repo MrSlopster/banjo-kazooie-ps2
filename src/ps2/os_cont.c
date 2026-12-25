@@ -323,10 +323,11 @@ void ps2_mc_boot_init(void) {
     SifInitRpc(0);
     SifLoadFileInit();
 
-    /* Init PADMAN before mmceman.irx hooks SIO2MAN/loadcore */
-    ps2_pad_init_once();
+    /* 1. Ensure SIO2MAN is resident first (required by both mmceman and PADMAN) */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
 
-    /* Detect sd2psXtd / MMCE and switch VMC via GameID */
+    /* 2. Detect sd2psXtd / MMCE, switch VMC via GameID, and read save BEFORE
+     * PADMAN opens port 0 so mmceman's SIO2MAN hook is already in place. */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
     if (s_mmce_port >= 0) {
         char path[32];
@@ -339,23 +340,26 @@ void ps2_mc_boot_init(void) {
         } else {
             printf("[mmce] ready on mmce%d: (no existing %s yet)\n", s_mmce_port, PS2_MC_SAVE_PATH);
         }
+        /* 3. Now initialize PADMAN cleanly on top of mmceman-hooked SIO2MAN */
+        ps2_pad_init_once();
         return;
     }
 
     /* No MMCE found: initialize libmc for standard Sony Memory Cards */
-    SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);
     SifLoadModule("rom0:MCSERV", 0, NULL);
     if (mcInit(MC_TYPE_MC) >= 0) {
         s_mc_ready = 1;
     } else {
         printf("[mc] mcInit failed (RAM-only EEPROM)\n");
+        ps2_pad_init_once();
         return;
     }
 
     s_mc_port = ps2_mc_find_card();
     if (s_mc_port < 0) {
         printf("[mc] no formatted PS2 Memory Card found in slot 0/1 (RAM-only)\n");
+        ps2_pad_init_once();
         return;
     }
 
@@ -374,6 +378,7 @@ void ps2_mc_boot_init(void) {
     } else {
         printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
     }
+    ps2_pad_init_once();
 }
 
 static void ps2_mc_save(void) {
