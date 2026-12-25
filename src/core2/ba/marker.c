@@ -251,7 +251,14 @@ void __baMarker_resolveCollision(Prop *other_prop){
     tmp_struct_type sp64;
     s32 tmp1;
 
+#ifdef TARGET_PS2
+    /* [port] PS2: N64 tested bit 0 of the big-endian u32 at +8 for isActorProp;
+     * on little-endian PS2, bit 0 is an unrelated field, causing Banjo to pass
+     * through actors (e.g. title-screen ant) and misread ModelProps as markers. */
+    if (other_prop->isActorProp) {
+#else
     if(*((u32*)(((u32)other_prop) + 8)) & 1){
+#endif
         plyr_collision_type = MARKER_COLLISION_FUNC_0;
         obj_collision_type = MARKER_COLLISION_FUNC_0;
         marker = other_prop->actorProp.marker;

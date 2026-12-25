@@ -614,8 +614,12 @@ void func_8032DE2C(ModelProp *model_prop, enum asset_e model_id){
     model_prop->modelId = model_id - MODEL_ASSET_OFFSET;
 }
 
-void func_8032DE48(ModelProp *model_prop, enum asset_e *model_id_ptr){\
+void func_8032DE48(ModelProp *model_prop, enum asset_e *model_id_ptr){
+#ifdef TARGET_PS2
+    *model_id_ptr = model_prop->modelId + MODEL_ASSET_OFFSET;
+#else
     *model_id_ptr = ((*(u32*)model_prop) >> 0x14) + MODEL_ASSET_OFFSET;
+#endif
 }
 
 void func_8032DE5C(SpriteProp *sprite_prop, enum asset_e sprite_id){

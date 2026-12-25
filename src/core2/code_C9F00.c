@@ -287,7 +287,11 @@ bool func_80351700(Prop * arg0){
 
 bool func_80351724(void * arg0){
     ActorProp *a_prop;
+#ifdef TARGET_PS2
+    if (((Prop *)arg0)->isModelProp && ((Prop *)arg0)->isMirrored) {
+#else
     if (((*(u16*)((s32)arg0 + 0xA) << 0x1E) >> 0x1F) && ((*(u16*)((s32)arg0 + 0xA) << 0x1A) >> 0x1F)) {
+#endif
         a_prop = (ActorProp *)arg0;
         a_prop->isMirrored = FALSE;
         a_prop->isNotFeatherEggOrNote = TRUE;
