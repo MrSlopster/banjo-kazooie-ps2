@@ -58,7 +58,11 @@ void spawnQueue_defrag(void);
 #define SPAWNQUEUE_ADD_5(func, arg1, arg2, arg3, arg4, arg5)            spawnQueue_add_5((spawnqueue_add_5_callback_f) (func), (arg1), (arg2), (arg3), (arg4), (arg5))
 
 #define SPAWNQUEUE_ADD_ACTOR_F32(actor_id, x, y, z)                     spawnQueue_add_4((spawnqueue_add_4_callback_f) spawnQueue_actor_f32, (actor_id), *((s32 *) (&(x))), *((s32 *) (&(y))), *((s32 *) (&(z))))
+#ifdef TARGET_PS2
+#define SPAWNQUEUE_ADD_ACTOR_S16(actor_id, x, y, z)                     spawnQueue_add_4((spawnqueue_add_4_callback_f) spawnQueue_actor_s16, (actor_id), (s32)(s16)(x), (s32)(s16)(y), (s32)(s16)(z))
+#else
 #define SPAWNQUEUE_ADD_ACTOR_S16(actor_id, x, y, z)                     spawnQueue_add_4((spawnqueue_add_4_callback_f) spawnQueue_actor_s16, (actor_id), *((s32 *) (&(x))), *((s32 *) (&(y))), *((s32 *) (&(z))))
+#endif
 #define SPAWNQUEUE_ADD_ACTOR_S32(actor_id, x, y, z)                     spawnQueue_add_4((spawnqueue_add_4_callback_f) spawnQueue_actor_s32, (actor_id), (x), (y), (z))
 #define SPAWNQUEUE_ADD_BUNDLE_F32(bundle_id, x, y, z)                   spawnQueue_add_4((spawnqueue_add_4_callback_f) spawnQueue_bundle_f32, (bundle_id), *((s32 *) (&(x))), *((s32 *) (&(y))), *((s32 *) (&(z))))
 #define SPAWNQUEUE_ADD_BUNDLE_WITH_YAW_F32(bundle_id, x, y, z, yaw)     spawnQueue_add_5((spawnqueue_add_5_callback_f) spawnQueue_bundleWithYaw_f32, (bundle_id), *((s32 *) (&(x))), *((s32 *) (&(y))), *((s32 *) (&(z))), *((s32 *) (&(yaw))))

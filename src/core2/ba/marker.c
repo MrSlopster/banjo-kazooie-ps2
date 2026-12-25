@@ -564,7 +564,11 @@ void __baMarker_resolveCollision(Prop *other_prop){
                             __baMarker_8028B8DC();
                         }
 
+#ifdef TARGET_PS2
+                        SPAWNQUEUE_ADD_4(__baMarker_8028B904, (u32)(u16)other_prop->actorProp.position_x, (u32)(u16)other_prop->actorProp.position_y, (u32)(u16)other_prop->actorProp.position_z, jiggy_id);
+#else
                         SPAWNQUEUE_ADD_4(__baMarker_8028B904, reinterpret_cast(u32, other_prop->actorProp.position_x), reinterpret_cast(u32, other_prop->actorProp.position_y), reinterpret_cast(u32, other_prop->actorProp.position_z), jiggy_id);
+#endif
                         marker_despawn(marker);
                     }
                 }
