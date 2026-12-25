@@ -2080,8 +2080,12 @@ static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t t
     rdp.tiles[tid].fmt = fmt;
     rdp.tiles[tid].siz = siz;
     rdp.tiles[tid].palette = palette;
-    rdp.tiles[tid].cms = cms;
-    rdp.tiles[tid].cmt = cmt;
+    /* [port] PS2: on N64 RDP, G_TX_NOMASK (masks/maskt == 0) disables wrapping
+     * and clamps to the tile bounds even when G_TX_CLAMP isn't explicitly set.
+     * Without this, GS_CMODE_REPEAT wraps the opposite edge into bilinear taps,
+     * creating 1-pixel horizontal/vertical seam lines across tiled sprites. */
+    rdp.tiles[tid].cms = (masks == 0) ? (cms | G_TX_CLAMP) : cms;
+    rdp.tiles[tid].cmt = (maskt == 0) ? (cmt | G_TX_CLAMP) : cmt;
     rdp.tiles[tid].line_size_bytes = line * 8;
     if (tid == rsp.render_tile) {
         memcpy(&rdp.texture_tile, &rdp.tiles[tid], sizeof(rdp.texture_tile));
