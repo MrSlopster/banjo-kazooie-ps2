@@ -197,8 +197,8 @@ void ps2_sif_unlock(void) {
     if (s_sif_sema >= 0) SignalSema(s_sif_sema);
 }
 
-/* Non-blocking mcSync with bounded timeout (~2 s) so a missing/busy card
- * can never hang the EE game thread. Returns 1 on completion, 0 on timeout. */
+/* Non-blocking mcSync with bounded timeout (~1 s) so a missing/busy card
+ * can never hang the EE game thread. Returns 1 on completion, 0 on error/timeout. */
 static int ps2_mc_sync(int *out_ret) {
     uint32_t start;
     __asm__ __volatile__("mfc0 %0, $9" : "=r"(start));
@@ -209,10 +209,15 @@ static int ps2_mc_sync(int *out_ret) {
             if (out_ret) *out_ret = res;
             return 1;
         }
+        if (st < 0) {
+            if (out_ret) *out_ret = st;
+            return 0;
+        }
         uint32_t now;
         __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
-        if ((uint32_t)(now - start) > 294912000u * 2u) {
-            printf("[mc] mcSync timeout!\n");
+        if ((uint32_t)(now - start) > 294912000u) {
+            printf("[mc] mcSync timeout — disabling MC writes\n");
+            s_mc_ready = 0;
             if (out_ret) *out_ret = -99;
             return 0;
         }
@@ -253,7 +258,7 @@ void ps2_mc_boot_init(void) {
     SifLoadModule("rom0:MCMAN", 0, NULL);
     SifLoadModule("rom0:MCSERV", 0, NULL);
 
-    if (mcInit(MC_TYPE_MC) < 0) {
+    if (mcInit(MC_TYPE_MC) < 0 && mcInit(MC_TYPE_XMC) < 0) {
         printf("[mc] mcInit failed (RAM-only EEPROM)\n");
         return;
     }
@@ -284,26 +289,31 @@ void ps2_mc_boot_init(void) {
 
 static void ps2_mc_save(void) {
     if (!s_mc_ready) return;
+    printf("[mc] save start (port=%d)\n", s_mc_port);
     ps2_sif_lock();
     if (s_mc_port < 0) {
         /* Re-probe in case a Memory Card was inserted after boot */
         s_mc_port = ps2_mc_find_card();
         if (s_mc_port < 0) {
+            printf("[mc] save skip: no card\n");
             ps2_sif_unlock();
             return;
         }
     }
 
     int ret = 0;
+    printf("[mc] mkdir %s\n", PS2_MC_SAVE_DIR);
     if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
         ps2_mc_sync(&ret); /* 0 = created, -4 = already exists */
     }
+    printf("[mc] mkdir ret=%d, opening %s\n", ret, PS2_MC_SAVE_PATH);
 
     int fd = -1;
-    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
+    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
         ps2_mc_sync(&fd);
     }
-    if (fd < 0) {
+    if (fd < 0 && s_mc_ready) {
+        printf("[mc] open failed (%d), retrying find_card\n", fd);
         /* Card might have been swapped/removed; reset port and retry once */
         s_mc_port = ps2_mc_find_card();
         if (s_mc_port < 0) {
@@ -314,7 +324,7 @@ static void ps2_mc_save(void) {
         if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
             ps2_mc_sync(&ret);
         }
-        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC) >= 0) {
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
             ps2_mc_sync(&fd);
         }
         if (fd < 0) {
@@ -323,8 +333,13 @@ static void ps2_mc_save(void) {
             return;
         }
     }
+    if (fd < 0) {
+        ps2_sif_unlock();
+        return;
+    }
 
     int nwritten = 0, clret = 0;
+    printf("[mc] writing %d bytes (fd=%d)\n", PS2_EEPROM_SAVE_SIZE, fd);
     SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
     if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
         ps2_mc_sync(&nwritten);
@@ -332,7 +347,7 @@ static void ps2_mc_save(void) {
     mcClose(fd);
     ps2_mc_sync(&clret);
     ps2_sif_unlock();
-    printf("[mc] saved %d bytes to mc%d:%s\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH);
+    printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
 }
 
 int osEepromProbe(void *mq) {

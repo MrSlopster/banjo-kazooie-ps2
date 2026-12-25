@@ -400,152 +400,7 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
             out += 8;
         }
 #elif defined(TARGET_PS2)
-        if (shift <= 12 && (((uintptr_t)out & 7u) == 0)) {
-            /* R5900 128-bit MMI: compute all 8 ADPCM samples in parallel via
-             * pmulth + 9x pmaddh (32-bit LO/HI accumulators), then psraw 11 +
-             * branchless pmaxw/pminw clamp + ppach. */
-            int16_t rows[8][8] __attribute__((aligned(16)));
-            const int16_t *t1 = tbl[1];
-            int k, j;
-            for (k = 0; k < 8; k++) {
-                for (j = 0; j < k; j++) rows[k][j] = 0;
-                rows[k][k] = 2048;
-                for (j = k + 1; j < 8; j++) rows[k][j] = t1[j - k - 1];
-            }
-            static const int32_t v_min16[4] __attribute__((aligned(16))) = { -32768, -32768, -32768, -32768 };
-            static const int32_t v_max16[4] __attribute__((aligned(16))) = {  32767,  32767,  32767,  32767 };
-            for (i = 0; i < 2; i++) {
-                const uint8_t b0 = in[0], b1 = in[1], b2 = in[2], b3 = in[3];
-                in += 4;
-                const uint32_t u_prev2 = (uint32_t)(uint16_t)out[-2];
-                const uint32_t u_prev1 = (uint32_t)(uint16_t)out[-1];
-                const uint32_t u0 = (uint32_t)(uint16_t)((((int32_t)(int8_t)b0) >> 4) << shift);
-                const uint32_t u1 = (uint32_t)(uint16_t)((((int32_t)(int8_t)(b0 << 4)) >> 4) << shift);
-                const uint32_t u2 = (uint32_t)(uint16_t)((((int32_t)(int8_t)b1) >> 4) << shift);
-                const uint32_t u3 = (uint32_t)(uint16_t)((((int32_t)(int8_t)(b1 << 4)) >> 4) << shift);
-                const uint32_t u4 = (uint32_t)(uint16_t)((((int32_t)(int8_t)b2) >> 4) << shift);
-                const uint32_t u5 = (uint32_t)(uint16_t)((((int32_t)(int8_t)(b2 << 4)) >> 4) << shift);
-                const uint32_t u6 = (uint32_t)(uint16_t)((((int32_t)(int8_t)b3) >> 4) << shift);
-                const uint32_t u7 = (uint32_t)(uint16_t)((((int32_t)(int8_t)(b3 << 4)) >> 4) << shift);
-                uint16_t sc[10] __attribute__((aligned(16))) = {
-                    (uint16_t)u_prev2, (uint16_t)u_prev1,
-                    (uint16_t)u0, (uint16_t)u1, (uint16_t)u2, (uint16_t)u3,
-                    (uint16_t)u4, (uint16_t)u5, (uint16_t)u6, (uint16_t)u7
-                };
-                /* Note: R5900 pmaddh sums adjacent halfword pairs (h0+h1), NOT
-                 * elementwise 8-lane MAC! Use pmulth + pmfhi + paddw so all 8
-                 * lanes accumulate independently into $14 (0,1,4,5) & $15 (2,3,6,7). */
-                __asm__ __volatile__(
-                    "lhu    $8,   0(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,   0(%[tbl])\n\t"
-                    "pmulth $14, $9, $8\n\t"
-                    "pmfhi  $15\n\t"
-
-                    "lhu    $8,   2(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  16(%[tbl])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,   4(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,   0(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,   6(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  16(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,   8(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  32(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,  10(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  48(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,  12(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  64(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,  14(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  80(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,  16(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9,  96(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lhu    $8,  18(%[sc])\n\t"
-                    "pcpyh  $8,  $8\n\t"
-                    "pcpyld $8,  $8, $8\n\t"
-                    "lq     $9, 112(%[rows])\n\t"
-                    "pmulth $10, $9, $8\n\t"
-                    "pmfhi  $11\n\t"
-                    "paddw  $14, $14, $10\n\t"
-                    "paddw  $15, $15, $11\n\t"
-
-                    "lq     $12,  0(%[vmin])\n\t"
-                    "lq     $13,  0(%[vmax])\n\t"
-                    "psraw  $14, $14, 11\n\t"
-                    "psraw  $15, $15, 11\n\t"
-                    "pmaxw  $14, $14, $12\n\t"
-                    "pminw  $14, $14, $13\n\t"
-                    "pmaxw  $15, $15, $12\n\t"
-                    "pminw  $15, $15, $13\n\t"
-                    "pcpyld $10, $15, $14\n\t"
-                    "pcpyud $11, $14, $15\n\t"
-                    "ppach  $10, $11, $10\n\t"
-                    "sd     $10, 0(%[out])\n\t"
-                    "pcpyud $10, $10, $10\n\t"
-                    "sd     $10, 8(%[out])\n\t"
-                    :
-                    : [sc] "r"(sc), [tbl] "r"(tbl), [rows] "r"(rows),
-                      [vmin] "r"(v_min16), [vmax] "r"(v_max16), [out] "r"(out)
-                    : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15", "lo", "hi", "memory"
-                );
-                out += 8;
-            }
-        } else {
+        {
             const int32_t t00 = tbl[0][0], t01 = tbl[0][1], t02 = tbl[0][2], t03 = tbl[0][3];
             const int32_t t04 = tbl[0][4], t05 = tbl[0][5], t06 = tbl[0][6], t07 = tbl[0][7];
             const int32_t t10 = tbl[1][0], t11 = tbl[1][1], t12 = tbl[1][2], t13 = tbl[1][3];
@@ -738,83 +593,19 @@ void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state, uint16_t
 #elif defined(TARGET_PS2)
     {
         const uint32_t step = (uint32_t)pitch << 1;
-        if (((uintptr_t)out & 3u) == 0) {
-            /* R5900 128-bit MMI: compute 2 resampled 4-tap outputs per iter
-             * (8x s16 products in one pmulth + branchless pmaxw/pminw clamp). */
-            static const int32_t v_rnd[4]   __attribute__((aligned(16))) = { 0x4000, 0x4000, 0x4000, 0x4000 };
-            static const int32_t v_min16[4] __attribute__((aligned(16))) = { -32768, -32768, -32768, -32768 };
-            static const int32_t v_max16[4] __attribute__((aligned(16))) = {  32767,  32767,  32767,  32767 };
-            do {
-                for (i = 0; i < 4; i++) {
-                    const int16_t *inA = in;
-                    const int16_t *tblA = resample_table[(pitch_accumulator >> 10) & 63u];
-                    pitch_accumulator += step;
-                    in += pitch_accumulator >> 16;
-                    pitch_accumulator &= 0xFFFFu;
+        do {
+            for (i = 0; i < 8; i++) {
+                tbl = resample_table[(pitch_accumulator >> 10) & 63u];
+                sample = ((in[0] * tbl[0] + 0x4000) >> 15) + ((in[1] * tbl[1] + 0x4000) >> 15) +
+                         ((in[2] * tbl[2] + 0x4000) >> 15) + ((in[3] * tbl[3] + 0x4000) >> 15);
+                *out++ = clamp16(sample);
 
-                    const int16_t *inB = in;
-                    const int16_t *tblB = resample_table[(pitch_accumulator >> 10) & 63u];
-                    pitch_accumulator += step;
-                    in += pitch_accumulator >> 16;
-                    pitch_accumulator &= 0xFFFFu;
-
-                    __asm__ __volatile__(
-                        "ldl    $8,  7(%[inA])\n\t"
-                        "ldr    $8,  0(%[inA])\n\t"
-                        "ldl    $10, 7(%[inB])\n\t"
-                        "ldr    $10, 0(%[inB])\n\t"
-                        "pcpyld $8,  $10, $8\n\t"
-
-                        "ld     $9,  0(%[tblA])\n\t"
-                        "ld     $11, 0(%[tblB])\n\t"
-                        "pcpyld $9,  $11, $9\n\t"
-
-                        "pmulth $10, $8,  $9\n\t"
-                        "pmfhi  $11\n\t"
-                        "lq     $12, 0(%[vrnd])\n\t"
-                        "paddw  $10, $10, $12\n\t"
-                        "paddw  $11, $11, $12\n\t"
-                        "psraw  $10, $10, 15\n\t"
-                        "psraw  $11, $11, 15\n\t"
-                        "paddw  $10, $10, $11\n\t"
-
-                        "dsrl32 $11, $10, 0\n\t"
-                        "addu   $13, $10, $11\n\t"
-                        "pcpyud $10, $10, $10\n\t"
-                        "dsrl32 $11, $10, 0\n\t"
-                        "addu   $14, $10, $11\n\t"
-
-                        "pextlw $13, $14, $13\n\t"
-                        "lq     $12, 0(%[vmin])\n\t"
-                        "lq     $14, 0(%[vmax])\n\t"
-                        "pmaxw  $13, $13, $12\n\t"
-                        "pminw  $13, $13, $14\n\t"
-                        "ppach  $13, $0,  $13\n\t"
-                        "sw     $13, 0(%[out])\n\t"
-                        :
-                        : [inA] "r"(inA), [inB] "r"(inB), [tblA] "r"(tblA), [tblB] "r"(tblB),
-                          [vrnd] "r"(v_rnd), [vmin] "r"(v_min16), [vmax] "r"(v_max16), [out] "r"(out)
-                        : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "lo", "hi", "memory"
-                    );
-                    out += 2;
-                }
-                nbytes -= 8 * sizeof(int16_t);
-            } while (nbytes > 0);
-        } else {
-            do {
-                for (i = 0; i < 8; i++) {
-                    tbl = resample_table[(pitch_accumulator >> 10) & 63u];
-                    sample = ((in[0] * tbl[0] + 0x4000) >> 15) + ((in[1] * tbl[1] + 0x4000) >> 15) +
-                             ((in[2] * tbl[2] + 0x4000) >> 15) + ((in[3] * tbl[3] + 0x4000) >> 15);
-                    *out++ = clamp16(sample);
-
-                    pitch_accumulator += step;
-                    in += pitch_accumulator >> 16;
-                    pitch_accumulator &= 0xFFFFu;
-                }
-                nbytes -= 8 * sizeof(int16_t);
-            } while (nbytes > 0);
-        }
+                pitch_accumulator += step;
+                in += pitch_accumulator >> 16;
+                pitch_accumulator &= 0xFFFFu;
+            }
+            nbytes -= 8 * sizeof(int16_t);
+        } while (nbytes > 0);
     }
 #else
     do {
