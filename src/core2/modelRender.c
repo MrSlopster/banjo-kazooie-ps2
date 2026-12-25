@@ -995,6 +995,13 @@ BKModelBin *modelRender_draw(Gfx **gfx, Mtx **mtx, f32 position[3], f32 rotation
     modelRenderTextureList = modelRenderTextureList ? modelRenderTextureList : modelbin_getTextureList_MACRO(modelRenderModelBin),
     modelRendervertexList = modelRendervertexList ? modelRendervertexList : modelbin_getVtxList_MACRO(modelRenderModelBin),
     modelRenderCameraAreaList = (modelRenderModelBin->camera_area_list_offset == NULL) ? NULL : modelbin_getCameraAreaList_MACRO(model_bin);
+#ifdef TARGET_PS2
+    if (modelRenderTextureList == NULL || ((u32)modelRenderTextureList & 3u) != 0 ||
+        modelRendervertexList == NULL || ((u32)modelRendervertexList & 3u) != 0) {
+        modelRender_reset();
+        return 0;
+    }
+#endif
 
     if(D_80383710){
         tmp_f0 = D_80383708 - 500.0f;

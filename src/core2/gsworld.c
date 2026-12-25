@@ -581,11 +581,11 @@ Opens the setup file and reads the contents.
 void gsworld_load(enum map_e map_id) {
     File *f;
 
+    core1_15B30_sendMesg3ToRenderThread();
+
 #ifdef TARGET_PS2
     { extern void gfx_texture_cache_clear(void); gfx_texture_cache_clear(); }
 #endif
-
-    core1_15B30_sendMesg3ToRenderThread();
 
     f = file_openMap(map_id);
 

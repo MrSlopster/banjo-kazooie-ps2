@@ -420,8 +420,15 @@ static struct ColorCombiner *gfx_lookup_or_create_color_combiner(uint32_t cc_id)
 
 #ifdef TARGET_PS2
 extern bool gfx_ps2_tex_cache_near_full(void);
+static volatile int s_pending_tex_cache_clear = 0;
 
 void gfx_texture_cache_clear(void) {
+    /* Defer the actual flush to the render thread at the start of gfx_run()
+     * so we never race with in-flight gsKit/VU1/texture-cache access. */
+    s_pending_tex_cache_clear = 1;
+}
+
+static void gfx_texture_cache_clear_now(void) {
     if (gfx_rapi && gfx_rapi->flush_textures) gfx_rapi->flush_textures();
     gfx_texture_cache.pool_pos = 0;
     memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
@@ -3001,6 +3008,12 @@ void gfx_start_frame(void) {
 }
 
 void gfx_run(Gfx *commands) {
+#ifdef TARGET_PS2
+    if (s_pending_tex_cache_clear) {
+        s_pending_tex_cache_clear = 0;
+        gfx_texture_cache_clear_now();
+    }
+#endif
     gfx_sp_reset();
     
     //puts("New frame");
