@@ -296,8 +296,8 @@ static int ps2_mmce_probe_and_set_gameid(void) {
             int gres = fileXioDevctl(dev, PS2_MMCE_CMD_SET_GAMEID, gameid, strlen(gameid) + 1, NULL, 0);
             printf("[mmce] SET_GAMEID('%s') -> %d\n", gameid, gres);
             if (gres >= 0) {
-                /* Give sd2psXtd ~300 ms to mount the per-game VMC */
-                ps2_delay_ms(300);
+                /* Give sd2psXtd ~800 ms to mount the per-game VMC */
+                ps2_delay_ms(800);
             }
             return port;
         }
@@ -305,10 +305,10 @@ static int ps2_mmce_probe_and_set_gameid(void) {
     return -1;
 }
 
-/* Must be called ONCE from main() BEFORE PADMAN/padInit and BEFORE game
- * threads start. Detects MMCE (sd2psXtd / MemCard PRO2) to send GameID and
- * use mmce0:/ directly via fileXio (avoiding rom0:MCMAN clashes), or falls
- * back to libmc for standard Sony Memory Cards. */
+/* Must be called ONCE from main() BEFORE game threads start.
+ * Initializes PADMAN first (before mmceman hooks SIO2MAN), then detects
+ * MMCE (sd2psXtd / MemCard PRO2) to send GameID and use mmce0:/ directly
+ * via fileXio, or falls back to libmc for standard Sony Memory Cards. */
 void ps2_mc_boot_init(void) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
@@ -321,6 +321,9 @@ void ps2_mc_boot_init(void) {
 
     SifInitRpc(0);
     SifLoadFileInit();
+
+    /* Init PADMAN before mmceman.irx hooks SIO2MAN/loadcore */
+    ps2_pad_init_once();
 
     /* Detect sd2psXtd / MMCE and switch VMC via GameID */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
