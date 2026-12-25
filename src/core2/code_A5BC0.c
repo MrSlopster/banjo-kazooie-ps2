@@ -1882,8 +1882,13 @@ BKCollisionTriangle *func_803311D4(Cube *cube, f32 *arg1, f32 *arg2, f32 *arg3, 
         if(var_s1);
         
         if (!var_s1->isActorProp && var_s1->isModelProp && var_s1->isNotFeatherEggOrNote) { //ModelProp
+#ifdef TARGET_PS2
+            var_s0 = propModelList_getModelIfActive(var_s1->modelProp.modelId);
+            if ((var_s0 != NULL) || (func_8028F280() && ((var_s0 = propModelList_getModel(var_s1->modelProp.modelId)) != NULL))) {
+#else
             var_s0 = propModelList_getModelIfActive(((u32)var_s1->modelProp.unk0 >> 0x4));
             if ((var_s0 != NULL) || (func_8028F280() && ((var_s0 = propModelList_getModel(((u32)var_s1->modelProp.unk0 >> 0x4))) != NULL))) {
+#endif
                 temp_s2 = modelbin_getCollisionList(var_s0);
                 if (temp_s2 != 0) {
                     model_position[0] = (f32) var_s1->modelProp.position[0];
@@ -1977,7 +1982,11 @@ s32 func_80331638(Cube *cube, f32 arg1[3], f32 arg2[3], f32 arg3, f32 arg4[3], s
   {
     if (((!var_s0->isActorProp) && var_s0->isModelProp) && var_s0->isNotFeatherEggOrNote)
     {
+#ifdef TARGET_PS2
+      model_bin = propModelList_getModelIfActive(var_s0->modelProp.modelId);
+#else
       model_bin = propModelList_getModelIfActive(((u32) (*((u16 *) (&var_s0->modelProp)))) >> 4);
+#endif
       if (model_bin == 0)
       {
         continue;
