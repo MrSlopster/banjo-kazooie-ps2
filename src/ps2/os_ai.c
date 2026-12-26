@@ -1,0 +1,151 @@
+/* PS2 shim: AI (audio interface) -> PS2 SPU2 via audsrv + libultra globals.
+ * Signatures per lib/ultralib/include/PR/os_ai.h.
+ */
+#ifdef TARGET_PS2
+#include <stdio.h>
+#include <stdint.h>
+#include <sifrpc.h>
+#include <loadfile.h>
+#include <sbv_patches.h>
+#include <audsrv.h>
+#include "ps2_prof.h"
+
+extern unsigned char ps2_libsd_irx[];
+extern unsigned char ps2_libsd_irx_end[];
+extern unsigned char ps2_audsrv_irx[];
+extern unsigned char ps2_audsrv_irx_end[];
+
+extern void ps2_sif_lock(void);
+extern int  ps2_sif_trylock(void);
+extern void ps2_sif_unlock(void);
+
+static int s_audsrv_ready = 0;
+static int s_audsrv_freq = 22050;
+static unsigned int s_ai_buffers_sent = 0;
+
+static int ps2_audsrv_snap_freq(unsigned int freq) {
+    if (freq <= 11500) return 11025;
+    if (freq <= 16000) return 12000;
+    if (freq <= 23000) return 22050;
+    if (freq <= 28000) return 24000;
+    if (freq <= 38000) return 32000;
+    if (freq <= 46000) return 44100;
+    return 48000;
+}
+
+static void ps2_audsrv_init_once(unsigned int freq) {
+    if (s_audsrv_ready) return;
+
+    SifInitRpc(0);
+    SifLoadFileInit();
+    sbv_patch_enable_lmb();
+    int ret = 0;
+    int id_sd = SifExecModuleBuffer(
+        ps2_libsd_irx, (u32)(ps2_libsd_irx_end - ps2_libsd_irx), 0, NULL, &ret);
+    int id_as = SifExecModuleBuffer(
+        ps2_audsrv_irx, (u32)(ps2_audsrv_irx_end - ps2_audsrv_irx), 0, NULL, &ret);
+
+    int err = audsrv_init();
+    if (err != 0) {
+        printf("ps2ai: audsrv_init failed (%d, sd=%d as=%d)\n", err, id_sd, id_as);
+        return;
+    }
+
+    struct audsrv_fmt_t fmt;
+    fmt.freq = ps2_audsrv_snap_freq(freq);
+    fmt.bits = 16;
+    fmt.channels = 2;
+    err = audsrv_set_format(&fmt);
+    if (err != 0) {
+        printf("ps2ai: audsrv_set_format(%dHz) failed (%d)\n", fmt.freq, err);
+        return;
+    }
+    audsrv_set_volume(MAX_VOLUME);
+    s_audsrv_freq = fmt.freq;
+    s_audsrv_ready = 1;
+    printf("ps2ai: audsrv ready (%dHz 16-bit stereo, sd=%d as=%d)\n",
+           s_audsrv_freq, id_sd, id_as);
+}
+
+int osAiSetFrequency(unsigned int freq) {
+    printf("ps2ai: osAiSetFrequency(%u)\n", freq);
+    ps2_audsrv_init_once(freq);
+    return s_audsrv_freq;
+}
+
+int osAiSetNextBuffer(void *buf, unsigned int size) {
+    if (!s_audsrv_ready || buf == NULL || size == 0) {
+        return 0;
+    }
+    unsigned int t0, t1;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(t0));
+    ps2_sif_lock();
+    /* Work around ps2sdk audsrv_available() returning 0 when writepos == readpos
+     * (empty underrun), AND audsrv_queued() wrapping to ~9200..9400 on underrun:
+     * reset the audsrv stream on both q_before >= 8800 (underrun wrap) and
+     * (sent <= 0 && q_before == 0) so sound never drops or stalls. */
+    int q_before = audsrv_queued();
+    int waited = 0;
+    if (q_before >= 8800) {
+        struct audsrv_fmt_t fmt;
+        fmt.freq = s_audsrv_freq;
+        fmt.bits = 16;
+        fmt.channels = 2;
+        audsrv_set_format(&fmt);
+        audsrv_play_audio((const char *)buf, (int)size);
+        waited = 1;
+    } else if (q_before < 7200) {
+        int sent = audsrv_play_audio((const char *)buf, (int)size);
+        if (sent <= 0 && q_before == 0) {
+            struct audsrv_fmt_t fmt;
+            fmt.freq = s_audsrv_freq;
+            fmt.bits = 16;
+            fmt.channels = 2;
+            audsrv_set_format(&fmt);
+            audsrv_play_audio((const char *)buf, (int)size);
+            waited = 1;
+        }
+    } else {
+        waited = 1; /* count genuine burst overflow drop in telemetry */
+    }
+    int q = audsrv_queued();
+    ps2_sif_unlock();
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(t1));
+    ps2_prof_note_ai_send(q, waited, t1 - t0);
+    s_ai_buffers_sent++;
+#if PS2_TRACE
+    if (s_ai_buffers_sent == 1 || (s_ai_buffers_sent % 120) == 0) {
+        const int16_t *pcm = (const int16_t *)buf;
+        int peak = 0;
+        unsigned int n = size / 2;
+        for (unsigned int i = 0; i < n; i++) {
+            int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+            if (v > peak) peak = v;
+        }
+        printf("ps2ai: streamed #%u (%u bytes, peak=%d, queued=%d avail=%d)\n",
+               s_ai_buffers_sent, size, peak, q, avail);
+    }
+#endif
+    return 0;
+}
+
+unsigned int osAiGetLength(void) {
+    if (!s_audsrv_ready) {
+        return 0x380;
+    }
+    if (!ps2_sif_trylock()) {
+        return 0x380;
+    }
+    /* Report audsrv's real buffered depth minus an 800-byte (~9ms) cushion
+     * so BK's 312-sample (1248-byte) threshold keeps ~2050..5000 bytes
+     * buffered in audsrv's ~9400-byte ring buffer with ample burst headroom. */
+    int q = audsrv_queued() - 800;
+    ps2_sif_unlock();
+    return (q > 0) ? (unsigned int)q : 0;
+}
+
+/* libultra system data (os_system.h): */
+unsigned int osCicId = 2;      /* retail CIC-NUS-6102 */
+unsigned long long osClockRate = 46875000ULL; /* 3/4 of 62.5 MHz */
+unsigned int osViClock = 15420375; /* NTSC VI dot clock, matches retail */
+#endif

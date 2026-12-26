@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Banjo-Kazooie PS2 — Web Builder</title>
+  <meta name="description" content="Build a playable PlayStation 2 ELF or ISO of Banjo-Kazooie directly in your browser using your own legal US v1.0 N64 ROM." />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+  <main class="container">
+    <header class="hero">
+      <div class="badge-row">
+        <span class="badge badge-gold">PlayStation 2 Native Port</span>
+        <span class="badge badge-teal">100% Client-Side</span>
+        <span class="badge badge-muted" id="build-meta">Loading build info…</span>
+      </div>
+      <h1>Banjo-Kazooie <span class="accent">PS2</span> Web Builder</h1>
+      <p class="subtitle">
+        Combine our open-source PlayStation 2 engine stub with your own legally obtained
+        <strong>Banjo-Kazooie (USA v1.0)</strong> N64 ROM right inside your browser.
+        Nothing is ever uploaded to any server, and zero copyrighted game assets are hosted here.
+      </p>
+    </header>
+
+    <section class="card" aria-labelledby="step1-title">
+      <div class="step-header">
+        <span class="step-num">1</span>
+        <div>
+          <h2 id="step1-title">Provide your N64 ROM</h2>
+          <p class="step-desc">
+            Supports <code>.z64</code> (big-endian), <code>.v64</code> (byte-swapped), and <code>.n64</code> (little-endian).
+            Converted &amp; verified locally via Web Crypto SHA-1.
+          </p>
+        </div>
+      </div>
+
+      <label class="dropzone" id="dropzone" for="rom-input">
+        <input id="rom-input" type="file" accept=".z64,.v64,.n64,.rom,.bin" />
+        <div class="dropzone-icon" aria-hidden="true">🧩</div>
+        <div class="dropzone-title" id="dropzone-title">Drop your Banjo-Kazooie (USA) ROM here</div>
+        <div class="dropzone-sub" id="dropzone-sub">or click to browse · Expected SHA-1: <code>1fe1632098865f639e22c11b9a81ee8f29c75d7a</code></div>
+      </label>
+
+      <div class="rom-status hidden" id="rom-status">
+        <div class="status-grid">
+          <div><span class="label">File</span><span class="value" id="st-file">—</span></div>
+          <div><span class="label">Format</span><span class="value" id="st-fmt">—</span></div>
+          <div><span class="label">SHA-1</span><span class="value mono" id="st-sha1">—</span></div>
+          <div><span class="label">Verification</span><span class="value" id="st-verify">—</span></div>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="allow-unverified" />
+        <span>Allow unverified / modified US v1.0 ROMs (skip strict SHA-1 match)</span>
+      </label>
+    </section>
+
+    <section class="card" aria-labelledby="step2-title">
+      <div class="step-header">
+        <span class="step-num">2</span>
+        <div>
+          <h2 id="step2-title">Build &amp; Download</h2>
+          <p class="step-desc">
+            Fetches the ROM-less PS2 stub (<code>banjo-stub.elf.gz</code>), injects your ROM into <code>.bkrom</code>,
+            and generates a ready-to-run ELF or bootable PS2 ISO.
+          </p>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="btn-elf" disabled>
+          <span class="btn-title">Build &amp; Download <code>banjo.elf</code></span>
+          <span class="btn-sub">uLaunchELF · PS2Link · USB · MX4SIO · MMCE · PCSX2</span>
+        </button>
+        <button class="btn btn-secondary" id="btn-iso" disabled>
+          <span class="btn-title">Build &amp; Download PS2 ISO</span>
+          <span class="btn-sub">Bootable ISO9660 (<code>BANJ_000.01</code>) · OPL · Neutrino · PCSX2</span>
+        </button>
+      </div>
+
+      <div class="progress-wrap hidden" id="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-text" id="progress-text">Idle</div>
+      </div>
+
+      <details class="log-box" id="log-details">
+        <summary>Build Log</summary>
+        <pre id="log-output">Waiting for ROM file…</pre>
+      </details>
+    </section>
+
+    <section class="card info-card">
+      <h2>Running on Real PS2 Hardware &amp; PCSX2</h2>
+      <div class="info-grid">
+        <div>
+          <h3>uLaunchELF / USB / PS2Link</h3>
+          <p>Copy <code>banjo.elf</code> to a FAT32 USB drive (<code>mass:/</code>), MX4SIO, MMCE, or launch directly over Ethernet with <code>ps2client execee host:banjo.elf</code>.</p>
+        </div>
+        <div>
+          <h3>OPL / Neutrino / PCSX2 (ISO)</h3>
+          <p>Place the generated <code>banjo-kazooie-ps2.iso</code> in your OPL <code>DVD/</code> (or <code>CD/</code>) folder or open it directly in PCSX2. Uses GameID <code>BANJ_000.01</code>.</p>
+        </div>
+        <div>
+          <h3>Memory Card &amp; sd2psXtd (MMCE)</h3>
+          <p>Saves work on standard PS2 memory cards (<code>mc0:</code>/<code>mc1:</code>) and automatically detect <strong>sd2psXtd</strong> / MMCE cards, switching to dedicated GameID <code>BANJ-00001</code> VMC storage.</p>
+        </div>
+        <div>
+          <h3>Offline CLI &amp; Source</h3>
+          <p>Prefer the terminal? Grab <code>tools/ps2/inject_rom.py</code> from the <a href="https://github.com/MrSlopster/banjo-kazooie-ps2" target="_blank" rel="noopener">GitHub repository</a> or compile from source with Docker/Podman.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>
+        Open-source port based on the <a href="https://github.com/MrSlopster/banjo-kazooie-ps2" target="_blank" rel="noopener">Banjo-Kazooie PS2</a> repository.
+        Inspired by the <a href="https://github.com/meetox80/omori" target="_blank" rel="noopener">OMORI Web Builder</a>.
+        Not affiliated with Rare Ltd., Nintendo, Microsoft, or Sony Interactive Entertainment.
+      </p>
+    </footer>
+  </main>
+
+  <script src="builder.js"></script>
+</body>
+</html>

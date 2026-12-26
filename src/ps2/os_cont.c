@@ -1,0 +1,517 @@
+/* PS2 shim: controllers (libpad / PADMAN backed),
+ * EEPROM (RAM-backed, no persistence), controller pak / rumble stubs.
+ * Signatures per lib/ultralib/include/PR/{os_cont,os_eeprom,os_motor,os_pfs}.h.
+ */
+#ifdef TARGET_PS2
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <kernel.h>
+#include <sifrpc.h>
+#include <loadfile.h>
+#include <libpad.h>
+#include <libmc.h>
+#include "os_shim_layout.h"
+
+/* Sony MCSERV/FIO open flags (mcOpen passes mode verbatim over SIF RPC) */
+#define PS2_MC_O_RDONLY  0x0001
+#define PS2_MC_O_WRONLY  0x0002
+#define PS2_MC_O_CREAT   0x0200
+#define PS2_MC_O_TRUNC   0x0400
+
+/* Embedded IRX modules (src/ps2/ps2_irx.s) */
+extern unsigned char ps2_sio2man_irx[];
+extern unsigned char ps2_sio2man_irx_end[];
+extern unsigned char ps2_padman_irx[];
+extern unsigned char ps2_padman_irx_end[];
+extern unsigned char ps2_iomanx_irx[];
+extern unsigned char ps2_iomanx_irx_end[];
+extern unsigned char ps2_filexio_irx[];
+extern unsigned char ps2_filexio_irx_end[];
+extern unsigned char ps2_mmceman_irx[];
+extern unsigned char ps2_mmceman_irx_end[];
+
+/* fileXio RPC prototypes (avoid <fileXio_rpc.h> -> <sys/stat.h> -> BK <time.h>) */
+extern int fileXioInit(void);
+extern int fileXioDevctl(const char *name, int cmd, void *arg, unsigned int arglen, void *buf, unsigned int buflen);
+extern int fileXioMkdir(const char *name, int mode);
+extern int fileXioOpen(const char *name, int flags, ...);
+extern int fileXioClose(int fd);
+extern int fileXioRead(int fd, void *buf, int size);
+extern int fileXioWrite(int fd, const void *buf, int size);
+
+/* MMCEMAN devctl commands (ps2-mmce/mmceman mmce_cmds.h) */
+#define PS2_MMCE_CMD_PING        0x1
+#define PS2_MMCE_CMD_SET_GAMEID  0x8
+#define PS2_MMCE_GAMEID          "BANJ_000.01"
+
+/* PR/os_cont.h constants (this shim TU does not include <ultra64.h>) */
+#define CONT_TYPE_NORMAL 0x0005
+
+#define N64_A_BUTTON     0x8000
+#define N64_B_BUTTON     0x4000
+#define N64_Z_TRIG       0x2000
+#define N64_START_BUTTON 0x1000
+#define N64_U_JPAD       0x0800
+#define N64_D_JPAD       0x0400
+#define N64_L_JPAD       0x0200
+#define N64_R_JPAD       0x0100
+#define N64_L_TRIG       0x0020
+#define N64_R_TRIG       0x0010
+#define N64_U_CBUTTONS   0x0008
+#define N64_D_CBUTTONS   0x0004
+#define N64_L_CBUTTONS   0x0002
+#define N64_R_CBUTTONS   0x0001
+
+/* Exact layout of libultra OSContPad (sizeof == 6 bytes) */
+typedef struct {
+    uint16_t button;
+    int8_t   stick_x;
+    int8_t   stick_y;
+    uint8_t  err;
+    uint8_t  pad;
+} ps2_OSContPad;
+
+static char s_pad_buf[256] __attribute__((aligned(64)));
+static int  s_pad_inited = 0;
+static int  s_pad_ready = 0;
+static int  s_pad_analog_req = 0;
+
+static void ps2_pad_init_once(void) {
+    if (s_pad_inited) return;
+    s_pad_inited = 1;
+
+    int ret = 0;
+    SifInitRpc(0);
+    /* Prefer ps2sdk's sio2man.irx + padman.irx (freepad) which are explicitly
+     * supported by mmceman's SIO2MAN hook; fall back to rom0: if needed. */
+    if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &ret) < 0) {
+        SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    }
+    if (SifExecModuleBuffer(ps2_padman_irx, (u32)(ps2_padman_irx_end - ps2_padman_irx), 0, NULL, &ret) < 0) {
+        SifLoadModule("rom0:PADMAN", 0, NULL);
+    }
+
+    if (padInit(0) == 1) {
+        if (padPortOpen(0, 0, s_pad_buf) != 0) {
+            s_pad_ready = 1;
+            printf("[pad] libpad port 0 opened\n");
+        } else {
+            printf("[pad] padPortOpen(0,0) failed\n");
+        }
+    } else {
+        printf("[pad] padInit(0) failed\n");
+    }
+}
+
+static int8_t ps2_scale_axis(unsigned char raw, int invert) {
+    int d = (int) raw - 128;
+    if (invert) d = -d;
+    if (d > -12 && d < 12) return 0;
+    int v = (d * 80) / 128;
+    if (v > 80) v = 80;
+    if (v < -80) v = -80;
+    return (int8_t) v;
+}
+
+int osContInit(void *mq, unsigned char *pattern, void *status_arr) {
+    /* Report ONE standard N64 pad in channel 0 so BK never stalls on the
+     * no-controller overlay even if no DualShock is plugged in yet.
+     * OSContStatus is { u16 type; u8 status; u8 errno; } = 4 bytes per pad. */
+    unsigned char *st = (unsigned char *) status_arr;
+    (void) mq;
+
+    ps2_pad_init_once();
+
+    if (st) {
+        memset(st, 0, 4 * 4);
+        st[0] = CONT_TYPE_NORMAL & 0xFF;  /* type lo */
+        st[1] = CONT_TYPE_NORMAL >> 8;    /* type hi */
+    }
+    if (pattern) *pattern = 0x01;         /* bit 0: channel 1 has a controller */
+    return 0;
+}
+
+int osContSetCh(unsigned char ch) { (void) ch; return 0; }
+
+int osContStartReadData(void *mq) {
+    (void) mq;
+    extern void ps2_fire_event(int event);
+    ps2_fire_event(5); /* OS_EVENT_SI — the game waits on this before reading */
+    return 0;
+}
+
+void osContGetReadData(void *pad_arr) {
+    ps2_OSContPad *pads = (ps2_OSContPad *) pad_arr;
+    if (!pads) return;
+    memset(pads, 0, 4 * sizeof(ps2_OSContPad));
+
+    if (!s_pad_ready) return;
+
+    int state = padGetState(0, 0);
+    if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1) {
+        return;
+    }
+
+    if (!s_pad_analog_req) {
+        /* Switch DualShock2 to analog mode (unlocked so user can still toggle). */
+        padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_UNLOCK);
+        s_pad_analog_req = 1;
+    }
+
+    struct padButtonStatus bs;
+    if (padRead(0, 0, &bs) == 0 || bs.ok != 0) {
+        return;
+    }
+
+    uint16_t ps2_btn = (uint16_t) (~bs.btns);
+    uint16_t n64_btn = 0;
+
+    if (ps2_btn & PAD_CROSS)    n64_btn |= N64_A_BUTTON;
+    if (ps2_btn & PAD_SQUARE)   n64_btn |= N64_B_BUTTON;
+    if (ps2_btn & (PAD_L1 | PAD_L2)) n64_btn |= N64_Z_TRIG;
+    if (ps2_btn & PAD_START)    n64_btn |= N64_START_BUTTON;
+    if (ps2_btn & (PAD_R1 | PAD_R2)) n64_btn |= N64_R_TRIG;
+    if (ps2_btn & PAD_SELECT)   n64_btn |= N64_L_TRIG;
+    if (ps2_btn & PAD_UP)       n64_btn |= N64_U_JPAD;
+    if (ps2_btn & PAD_DOWN)     n64_btn |= N64_D_JPAD;
+    if (ps2_btn & PAD_LEFT)     n64_btn |= N64_L_JPAD;
+    if (ps2_btn & PAD_RIGHT)    n64_btn |= N64_R_JPAD;
+    if (ps2_btn & PAD_TRIANGLE) n64_btn |= N64_U_CBUTTONS;
+    if (ps2_btn & PAD_CIRCLE)   n64_btn |= N64_D_CBUTTONS;
+
+    int is_analog = ((bs.mode >> 4) == PAD_TYPE_DUALSHOCK || (bs.mode >> 4) == PAD_TYPE_ANALOG);
+    if (is_analog) {
+        pads[0].stick_x = ps2_scale_axis(bs.ljoy_h, 0);
+        pads[0].stick_y = ps2_scale_axis(bs.ljoy_v, 1);
+        /* Right analog stick -> N64 C-buttons (camera control) */
+        if (bs.rjoy_h < 0x40) n64_btn |= N64_L_CBUTTONS;
+        if (bs.rjoy_h > 0xC0) n64_btn |= N64_R_CBUTTONS;
+        if (bs.rjoy_v < 0x40) n64_btn |= N64_U_CBUTTONS;
+        if (bs.rjoy_v > 0xC0) n64_btn |= N64_D_CBUTTONS;
+        /* Right stick -> N64 C-buttons */
+        if (bs.rjoy_v < 72)  n64_btn |= N64_U_CBUTTONS;
+        if (bs.rjoy_v > 184) n64_btn |= N64_D_CBUTTONS;
+        if (bs.rjoy_h < 72)  n64_btn |= N64_L_CBUTTONS;
+        if (bs.rjoy_h > 184) n64_btn |= N64_R_CBUTTONS;
+    } else {
+        /* Digital pad fallback: mirror D-pad to analog stick */
+        if (ps2_btn & PAD_LEFT)  pads[0].stick_x = -80;
+        if (ps2_btn & PAD_RIGHT) pads[0].stick_x =  80;
+        if (ps2_btn & PAD_UP)    pads[0].stick_y =  80;
+        if (ps2_btn & PAD_DOWN)  pads[0].stick_y = -80;
+    }
+
+    pads[0].button = n64_btn;
+}
+
+/* ---- EEPROM (os_eeprom.h): RAM-backed + PS2 Memory Card persistence ---- */
+#define PS2_EEPROM_SAVE_SIZE 2048
+#define PS2_MC_SAVE_DIR      "/BANJO"
+#define PS2_MC_SAVE_PATH     "/BANJO/banjo.eep"
+
+static unsigned char g_eeprom[8 * 1024] __attribute__((aligned(64)));
+static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts */
+static int s_mc_inited = 0;
+static int s_mc_ready = 0;
+static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
+static int s_mmce_port = -1;     /* 0 = mmce0, 1 = mmce1, -1 = no MMCE card */
+static int s_sif_sema = -1;      /* serializes SIF RPC between libmc and audsrv */
+
+void ps2_sif_lock(void) {
+    if (s_sif_sema >= 0) WaitSema(s_sif_sema);
+}
+
+int ps2_sif_trylock(void) {
+    if (s_sif_sema < 0) return 1;
+    return PollSema(s_sif_sema) >= 0;
+}
+
+void ps2_sif_unlock(void) {
+    if (s_sif_sema >= 0) SignalSema(s_sif_sema);
+}
+
+/* Non-blocking mcSync with bounded timeout (~1 s) so a missing/busy card
+ * can never hang the EE game thread. Returns 1 on completion, 0 on error/timeout. */
+static int ps2_mc_sync(int *out_ret) {
+    uint32_t start;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(start));
+    for (;;) {
+        int res = 0;
+        int st = mcSync(1, NULL, &res);
+        if (st == 1) {
+            if (out_ret) *out_ret = res;
+            return 1;
+        }
+        if (st < 0) {
+            if (out_ret) *out_ret = st;
+            return 0;
+        }
+        uint32_t now;
+        __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
+        if ((uint32_t)(now - start) > 294912000u) {
+            printf("[mc] mcSync timeout — disabling MC writes\n");
+            s_mc_ready = 0;
+            if (out_ret) *out_ret = -99;
+            return 0;
+        }
+    }
+}
+
+static int ps2_mc_find_card(void) {
+    int port;
+    if (!s_mc_ready) return -1;
+    for (port = 0; port < 2; port++) {
+        int type = 0, free_kb = 0, format = 0, ret = 0;
+        if (mcGetInfo(port, 0, &type, &free_kb, &format) < 0) continue;
+        if (!ps2_mc_sync(&ret)) continue;
+        /* ret == 0 (same card) or -1 (new formatted card) */
+        if ((ret == 0 || ret == -1) && type == MC_TYPE_PS2 && format != 0) {
+            return port;
+        }
+    }
+    return -1;
+}
+
+static void ps2_delay_ms(unsigned int ms) {
+    uint32_t start, now;
+    uint32_t wait_cyc = ms * 294912u;
+    __asm__ __volatile__("mfc0 %0, $9" : "=r"(start));
+    do {
+        __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
+    } while ((uint32_t)(now - start) < wait_cyc);
+}
+
+static int ps2_mmce_probe_and_set_gameid(void) {
+    int ret = 0;
+    SifExecModuleBuffer(ps2_iomanx_irx, (u32)(ps2_iomanx_irx_end - ps2_iomanx_irx), 0, NULL, &ret);
+    SifExecModuleBuffer(ps2_filexio_irx, (u32)(ps2_filexio_irx_end - ps2_filexio_irx), 0, NULL, &ret);
+    fileXioInit();
+
+    int id_mmce = SifExecModuleBuffer(ps2_mmceman_irx, (u32)(ps2_mmceman_irx_end - ps2_mmceman_irx), 0, NULL, &ret);
+    if (id_mmce < 0) {
+        printf("[mmce] mmceman.irx load skipped/failed (%d)\n", id_mmce);
+        return -1;
+    }
+
+    int port;
+    for (port = 0; port < 2; port++) {
+        char dev[8];
+        dev[0] = 'm'; dev[1] = 'm'; dev[2] = 'c'; dev[3] = 'e';
+        dev[4] = (char)('0' + port); dev[5] = ':'; dev[6] = '\0';
+        int ping = fileXioDevctl(dev, PS2_MMCE_CMD_PING, NULL, 0, NULL, 0);
+        if (ping >= 0) {
+            printf("[mmce] detected MMCE on %s (ping=0x%x)\n", dev, ping);
+            char gameid[16];
+            strcpy(gameid, PS2_MMCE_GAMEID);
+            int gres = fileXioDevctl(dev, PS2_MMCE_CMD_SET_GAMEID, gameid, strlen(gameid) + 1, NULL, 0);
+            printf("[mmce] SET_GAMEID('%s') -> %d\n", gameid, gres);
+            if (gres >= 0) {
+                /* Give sd2psXtd ~800 ms to mount the per-game VMC */
+                ps2_delay_ms(800);
+            }
+            return port;
+        }
+    }
+    return -1;
+}
+
+/* Must be called ONCE from main() BEFORE game threads start.
+ * Initializes PADMAN first (before mmceman hooks SIO2MAN), then detects
+ * MMCE (sd2psXtd / MemCard PRO2) to send GameID and use mmce0:/ directly
+ * via fileXio, or falls back to libmc for standard Sony Memory Cards. */
+void ps2_mc_boot_init(void) {
+    if (s_mc_inited) return;
+    s_mc_inited = 1;
+
+    ee_sema_t sema;
+    memset(&sema, 0, sizeof(sema));
+    sema.init_count = 1;
+    sema.max_count = 1;
+    s_sif_sema = CreateSema(&sema);
+
+    SifInitRpc(0);
+    SifLoadFileInit();
+
+    /* 1. Ensure ps2sdk sio2man.irx is resident first (required by mmceman hook & freepad) */
+    {
+        int sret = 0;
+        if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &sret) < 0) {
+            SifLoadModule("rom0:SIO2MAN", 0, NULL);
+        }
+    }
+
+    /* 2. Detect sd2psXtd / MMCE, switch VMC via GameID, and read save BEFORE
+     * PADMAN opens port 0 so mmceman's SIO2MAN hook is already in place. */
+    s_mmce_port = ps2_mmce_probe_and_set_gameid();
+    if (s_mmce_port >= 0) {
+        char path[32];
+        snprintf(path, sizeof(path), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_PATH);
+        int fd = fileXioOpen(path, PS2_MC_O_RDONLY);
+        if (fd >= 0) {
+            int nread = fileXioRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            fileXioClose(fd);
+            printf("[mmce] loaded %d bytes from %s\n", nread, path);
+        } else {
+            printf("[mmce] ready on mmce%d: (no existing %s yet)\n", s_mmce_port, PS2_MC_SAVE_PATH);
+        }
+        /* 3. Now initialize PADMAN cleanly on top of mmceman-hooked SIO2MAN */
+        ps2_pad_init_once();
+        return;
+    }
+
+    /* No MMCE found: initialize libmc for standard Sony Memory Cards */
+    SifLoadModule("rom0:MCMAN", 0, NULL);
+    SifLoadModule("rom0:MCSERV", 0, NULL);
+    if (mcInit(MC_TYPE_MC) >= 0) {
+        s_mc_ready = 1;
+    } else {
+        printf("[mc] mcInit failed (RAM-only EEPROM)\n");
+        ps2_pad_init_once();
+        return;
+    }
+
+    s_mc_port = ps2_mc_find_card();
+    if (s_mc_port < 0) {
+        printf("[mc] no formatted PS2 Memory Card found in slot 0/1 (RAM-only)\n");
+        ps2_pad_init_once();
+        return;
+    }
+
+    int fd = -1;
+    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_RDONLY) >= 0) {
+        ps2_mc_sync(&fd);
+    }
+    if (fd >= 0) {
+        int nread = 0, clret = 0;
+        if (mcRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+            ps2_mc_sync(&nread);
+        }
+        mcClose(fd);
+        ps2_mc_sync(&clret);
+        printf("[mc] loaded %d bytes from mc%d:%s\n", nread, s_mc_port, PS2_MC_SAVE_PATH);
+    } else {
+        printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
+    }
+    ps2_pad_init_once();
+}
+
+static void ps2_mc_save(void) {
+    if (s_mmce_port >= 0) {
+        char dir[24], path[32];
+        snprintf(dir, sizeof(dir), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_DIR);
+        snprintf(path, sizeof(path), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_PATH);
+        ps2_sif_lock();
+        fileXioMkdir(dir, 0777);
+        int fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
+        if (fd >= 0) {
+            SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
+            int nw = fileXioWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            fileXioClose(fd);
+            printf("[mmce] saved %d bytes to %s\n", nw, path);
+        } else {
+            printf("[mmce] fileXioOpen(%s) failed (%d)\n", path, fd);
+        }
+        ps2_sif_unlock();
+        return;
+    }
+
+    if (!s_mc_ready) return;
+    printf("[mc] save start (port=%d)\n", s_mc_port);
+    ps2_sif_lock();
+    if (s_mc_port < 0) {
+        /* Re-probe in case a Memory Card was inserted after boot */
+        s_mc_port = ps2_mc_find_card();
+        if (s_mc_port < 0) {
+            printf("[mc] save skip: no card\n");
+            ps2_sif_unlock();
+            return;
+        }
+    }
+
+    int ret = 0;
+    printf("[mc] mkdir %s\n", PS2_MC_SAVE_DIR);
+    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+        ps2_mc_sync(&ret); /* 0 = created, -4 = already exists */
+    }
+    printf("[mc] mkdir ret=%d, opening %s\n", ret, PS2_MC_SAVE_PATH);
+
+    int fd = -1;
+    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+        ps2_mc_sync(&fd);
+    }
+    if (fd < 0 && s_mc_ready) {
+        printf("[mc] open failed (%d), retrying find_card\n", fd);
+        /* Card might have been swapped/removed; reset port and retry once */
+        s_mc_port = ps2_mc_find_card();
+        if (s_mc_port < 0) {
+            printf("[mc] save failed: no Memory Card\n");
+            ps2_sif_unlock();
+            return;
+        }
+        if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+            ps2_mc_sync(&ret);
+        }
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+            ps2_mc_sync(&fd);
+        }
+        if (fd < 0) {
+            printf("[mc] mcOpen(%s) failed (%d)\n", PS2_MC_SAVE_PATH, fd);
+            ps2_sif_unlock();
+            return;
+        }
+    }
+    if (fd < 0) {
+        ps2_sif_unlock();
+        return;
+    }
+
+    int nwritten = 0, clret = 0;
+    printf("[mc] writing %d bytes (fd=%d)\n", PS2_EEPROM_SAVE_SIZE, fd);
+    SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
+    if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+        ps2_mc_sync(&nwritten);
+    }
+    mcClose(fd);
+    ps2_mc_sync(&clret);
+    ps2_sif_unlock();
+    printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
+}
+
+int osEepromProbe(void *mq) {
+    (void) mq;
+    /* EEPROM_TYPE_16K = 3 (libultra os_eeprom.h); BK save data uses the 16K type */
+    return g_eeprom_present ? 3 : 0;
+}
+
+int osEepromLongRead(void *mq, unsigned char address, unsigned char *buffer, int nbytes) {
+    (void) mq;
+    if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
+    memcpy(buffer, g_eeprom + address * 8, nbytes);
+    return 0;
+}
+
+int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buffer, int nbytes) {
+    (void) mq;
+    if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
+    if (memcmp(g_eeprom + address * 8, buffer, nbytes) != 0) {
+        memcpy(g_eeprom + address * 8, buffer, nbytes);
+        ps2_mc_save();
+    }
+    return 0;
+}
+
+/* ---- Controller pak / rumble (os_pfs.h/os_motor.h): stubs ---- */
+int osPfsInit(void *mq, void *pfs, int channel) {
+    (void) mq; (void) pfs; (void) channel;
+    return 1; /* PFS_ERR_NOPACK — no controller pak present (retail normal) */
+}
+
+int osMotorInit(void *mq, void *pfs, int channel) {
+    (void) mq; (void) pfs; (void) channel;
+    return 1; /* PFS_ERR_NOPACK — bamotor.c treats this as "not present" */
+}
+
+int osMotorStart(void *pfs) { (void) pfs; return 0; }
+int osMotorStop(void *pfs) { (void) pfs; return 0; }
+#endif

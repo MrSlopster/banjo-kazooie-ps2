@@ -1,0 +1,557 @@
+### Configuration ###
+BASENAME := banjo
+VERSION  ?= us.v10
+ANTI_TAMPER ?= 1
+ANTI_PIRACY ?= 1
+ifeq ($(TARGET_PS2),1)
+# [port] PS2: anti-tamper/anti-piracy read N64 hardware state the port does
+# not model; disable them on PS2 (gameplay-neutral on retail behaviour).
+ANTI_TAMPER = 0
+ANTI_PIRACY = 0
+endif
+
+ifeq ($(VERSION),us.v10)
+	C_VERSION=0
+endif
+
+ifeq ($(VERSION),pal)
+	C_VERSION=1
+endif
+
+ifeq ($(VERSION),us.v11)
+	C_VERSION=2
+endif
+
+ifeq ($(VERSION),jp)
+	C_VERSION=3
+endif
+
+### Utils ###
+
+# OS detection
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+
+ifeq ($(OS),Windows_NT)
+	$(error Native Windows is currently unsupported for building this repository, use WSL instead c:)
+else ifeq ($(UNAME_S),Linux)
+	ifneq ($(filter aarch%,$(UNAME_M)),)
+		DETECTED_OS := linux-arm
+	else
+		DETECTED_OS := linux
+	endif
+else ifeq ($(UNAME_S),Darwin)
+	DETECTED_OS := macos
+endif
+
+# Recomp configuration
+RECOMP_VERSION := v1.2
+RECOMP_FILE := ido-5.3-recomp-$(DETECTED_OS).tar.gz
+RECOMP_URL := https://github.com/decompals/ido-static-recomp/releases/download/$(RECOMP_VERSION)/$(RECOMP_FILE)
+RECOMP_DIR := tools/ido-recomp/$(DETECTED_OS)
+RECOMP_CC := $(RECOMP_DIR)/cc
+
+ifeq ($(wildcard $(RECOMP_CC)),)
+  $(info Fetching Recomp...)
+  $(shell mkdir -p $(RECOMP_DIR))
+  $(shell curl -L $(RECOMP_URL) -o $(RECOMP_FILE))
+  $(shell tar xf $(RECOMP_FILE) -C $(RECOMP_DIR))
+  $(shell rm $(RECOMP_FILE))
+endif
+
+# MIPS toolchain detection
+find-command = $(shell which $(1) 2>/dev/null)
+find-mips-prefix = $(shell test -n "$(call find-command,$(1)-ld)" && test -n "$(call find-command,$(1)-gcc)" && echo $(1))
+
+MIPS_PREFIX_CANDIDATES := mips64-elf mips-n64 mips64 mips-linux-gnu mips64-linux-gnu mips64-none-elf mips mips-suse-linux
+define _find-mips-toolchain-internal
+$(eval DETECTED_PREFIX :=)
+$(eval _unused := $(foreach prefix,$(MIPS_PREFIX_CANDIDATES),\
+  $(if $(DETECTED_PREFIX),,\
+    $(if $(call find-mips-prefix,$(prefix)),\
+      $(eval DETECTED_PREFIX := $(prefix)-)))))
+$(if $(DETECTED_PREFIX),,$(error Unable to detect a suitable MIPS toolchain installed))
+$(DETECTED_PREFIX)
+endef
+
+find-mips-toolchain = $(strip $(call _find-mips-toolchain-internal))
+
+### Tools ###
+
+# System tools
+MKDIR := mkdir
+CP := cp
+CD := cd
+RM := rm
+CAT := cat
+DIFF := diff
+
+# Build tools (skipped on PS2 target — no MIPS N64 toolchain needed)
+ifneq ($(TARGET_PS2),1)
+CROSS   := $(call find-mips-toolchain)
+CC      := $(RECOMP_CC)
+CPP     := cpp
+GCC     := $(CROSS)gcc
+AS      := $(CROSS)as
+LD      := $(CROSS)ld
+OBJDUMP := $(CROSS)objdump
+OBJCOPY := $(CROSS)objcopy
+endif
+PYTHON  := .venv/bin/python3
+GREP    := grep -rl
+SPLAT   := $(PYTHON) tools/n64splat/split.py
+PRINT   := printf
+ASM_PROCESSOR_DIR := tools/asm-processor
+BK_ROM_COMPRESS   := tools/bk_rom_compressor/target/release/bk_rom_compress
+BK_ROM_DECOMPRESS := tools/bk_rom_compressor/target/release/bk_rom_decompress
+BK_ASSET_TOOL     := tools/bk_asset_tool/target/release/bk_asset_tool
+ASM_PROCESSOR     := $(PYTHON) $(ASM_PROCESSOR_DIR)/asm_processor.py
+SPLAT_INPUTS      := $(PYTHON) tools/splat_inputs.py
+PROGRESS          := $(PYTHON) tools/progress.py
+PROGRESS_READ     := $(PYTHON) tools/progress_read.py
+
+### Files and Directories ###
+
+# Inputs
+OVERLAYS := core1 core2 MM TTC CC BGS FP lair GV CCW RBB MMM SM fight cutscenes
+
+# Source files
+SRC_ROOT          := src
+ASM_ROOT          := asm
+BIN_ROOT          := bin
+ASSET_ROOT        := assets
+SUBYAML           := subyaml
+NONMATCHINGS      := nonmatchings
+NONMATCHING_DIR   := $(ASM_ROOT)/$(NONMATCHINGS)
+BUILD_ROOT        := build
+BUILD_DIR         := $(BUILD_ROOT)/$(VERSION)
+ALL_ASSET_FILES   := $(shell find $(ASSET_ROOT) -type f -iname '*.*' 2> /dev/null)
+C_SRCS            := $(shell find $(SRC_ROOT) -type f -iname '*.c' 2> /dev/null)
+ifneq ($(TARGET_PS2),1)
+# [port] PS2 layer dirs are PS2-build-only; the native matching build must not
+# see them (they include ps2sdk headers and would fail under the N64 toolchain)
+C_SRCS            := $(filter-out $(SRC_ROOT)/ps2/% $(SRC_ROOT)/pc/% $(SRC_ROOT)/port/%,$(C_SRCS))
+endif
+BOOT_C_SRCS       := $(shell find $(SRC_ROOT)/boot -type f -iname '*.c' 2> /dev/null)
+ALL_ASM_SRCS      := $(filter-out $(ASM_ROOT)/$(NONMATCHINGS), $(shell find $(ASM_ROOT) -name $(NONMATCHINGS) -prune -o -iname '*.s' 2> /dev/null))
+ALL_BINS          := $(shell find $(BIN_ROOT) -type f -iname '*.bin' 2> /dev/null)
+# Files referenced in the splat file
+YAML_CALL := $(SPLAT_INPUTS) decompressed.$(VERSION).yaml
+YAML_SRCS   := $(sort $(shell $(SPLAT_INPUTS) decompressed.$(VERSION).yaml))
+YAML_C_SRCS := $(filter %.c, $(YAML_SRCS))
+YAML_ASM_SRCS := $(filter %.s, $(YAML_SRCS))
+YAML_BINS := $(filter %.bin, $(YAML_SRCS))
+# Files that need to be extracted
+NEW_C_SRCS := $(filter-out $(C_SRCS), $(YAML_C_SRCS))
+NEW_ASM_SRCS := $(filter-out $(ALL_ASM_SRCS), $(YAML_ASM_SRCS))
+NEW_BINS := $(filter-out $(ALL_BINS), $(YAML_BINS))
+NEW_FILES := $(NEW_C_SRCS) $(NEW_ASM_SRCS) $(NEW_BINS)
+BOOT_ASM_SRCS := $(filter-out asm/core1/% asm/data/core1/%,$(NEW_ASM_SRCS) $(ALL_ASM_SRCS))
+# Any source files that have GLOBAL_ASM in them or do not exist before splitting
+GLOBAL_ASM_C_SRCS := $(shell $(GREP) GLOBAL_ASM $(SRC_ROOT) </dev/null) $(NEW_C_SRCS)
+
+# Build folders
+C_DIRS         := $(sort $(dir $(C_SRCS) $(NEW_C_SRCS)))
+ASM_DIRS       := $(sort $(dir $(ALL_ASM_SRCS) $(NEW_ASM_SRCS)))
+BIN_DIRS       := $(sort $(dir $(ALL_BINS) $(NEW_BINS)))
+C_BUILD_DIRS   := $(addprefix $(BUILD_DIR)/,$(C_DIRS))
+ASM_BUILD_DIRS := $(addprefix $(BUILD_DIR)/,$(ASM_DIRS))
+BIN_BUILD_DIRS := $(addprefix $(BUILD_DIR)/,$(BIN_DIRS))
+ALL_DIRS       := $(C_BUILD_DIRS) $(ASM_BUILD_DIRS) $(BIN_BUILD_DIRS) $(BUILD_DIR)
+
+# Build files
+BASEROM              := baserom.$(VERSION).z64
+DECOMPRESSED_BASEROM := decompressed.$(VERSION).z64
+C_OBJS               := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.c.o))
+BOOT_C_OBJS          := $(addprefix $(BUILD_DIR)/,$(BOOT_C_SRCS:.c=.c.o))
+GLOBAL_ASM_C_OBJS    := $(addprefix $(BUILD_DIR)/,$(GLOBAL_ASM_C_SRCS:.c=.c.o))
+C_DEPS               := $(C_OBJS:.o=.d)
+ASM_OBJS             := $(addprefix $(BUILD_DIR)/,$(ALL_ASM_SRCS:.s=.s.o) $(NEW_ASM_SRCS:.s=.s.o))
+BOOT_ASM_OBJS        := $(addprefix $(BUILD_DIR)/,$(BOOT_ASM_SRCS:.s=.s.o))
+BIN_OBJS             := $(addprefix $(BUILD_DIR)/,$(ALL_BINS:.bin=.bin.o) $(NEW_BINS:.bin=.bin.o))
+PRELIM_Z64           := $(addprefix $(BUILD_DIR)/,$(BASENAME).$(VERSION).prelim.z64)
+PRELIM_ELF           := $(PRELIM_Z64:.z64=.elf)
+UNCOMPRESSED_Z64     := $(addprefix $(BUILD_DIR)/,$(BASENAME).$(VERSION).uncompressed.z64)
+FINAL_Z64            := $(addprefix $(BUILD_DIR)/,$(BASENAME).$(VERSION).z64)
+ELF                  := $(FINAL_Z64:.z64=.elf)
+LD_SCRIPT            := $(BASENAME).ld
+ASSET_BIN            := $(BUILD_DIR)/assets.bin
+ASSET_OBJS           := $(BUILD_DIR)/$(BIN_ROOT)/assets.bin.o
+BIN_OBJS             := $(filter-out $(ASSET_OBJS),$(BIN_OBJS))
+ALL_OBJS             := $(C_OBJS) $(ASM_OBJS) $(BIN_OBJS)
+SYMBOL_ADDRS         := symbol_addrs.$(VERSION).txt
+SYMBOL_ADDR_FILES    := $(filter-out $(SYMBOL_ADDRS), $(wildcard symbol_addrs.*.$(VERSION).txt))
+COMPRESSED_SYMBOLS   := $(BUILD_DIR)/compressed_symbols.txt
+
+# Progress files
+MAIN_PROG_CSV     := progress/progress.bk_boot.csv
+MAIN_PROG_SVG     := progress/progress_bk_boot.svg
+TOTAL_PROG_CSV    := progress/progress.total.csv
+TOTAL_PROG_SVG    := progress/progress_total.svg
+OVERLAY_PROG_CSVS := $(addprefix progress/progress., $(addsuffix .csv, $(OVERLAYS)))
+OVERLAY_PROG_SVGS := $(addprefix progress/progress_, $(addsuffix .svg, $(OVERLAYS)))
+README            := README.md
+
+### Functions ###
+
+# Colorful text printing
+NO_COL  := \033[0m
+RED     := \033[0;31m
+GREEN   := \033[0;32m
+BLUE    := \033[0;34m
+YELLOW  := \033[0;33m
+BLINK   := \033[33;5m
+
+# Print message with zero arguments (i.e. message)
+define print0
+  @$(PRINT) "$(GREEN)$(1)$(NO_COL)\n"
+endef
+
+# Print message with one argument (i.e. message arg)
+define print1
+  @$(PRINT) "$(GREEN)$(1) $(BLUE)$(2)$(NO_COL)\n"
+endef
+
+# Print message with two arguments (i.e. message arg1 -> arg2)
+define print2
+  @$(PRINT) "$(GREEN)$(1) $(YELLOW)$(2)$(GREEN) -> $(BLUE)$(3)$(NO_COL)\n"
+endef
+
+### Flags ###
+
+# Build tool flags
+CFLAGS         := -c -Wab,-r4300_mul -non_shared -G 0 -Xcpluscomm $(OPT_FLAGS) $(MIPSBIT) -D_FINALROM -DF3DEX_GBI -DVERSION='$(C_VERSION)' -DNDEBUG -DBUILD_VERSION=VERSION_I -DBKDIFFS -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)'
+CFLAGS         += -woff 649,654,838,807
+CPPFLAGS       := -D_FINALROM -DN_MICRO -DNDEBUG -DBUILD_VERSION=VERSION_I -DBKDIFFS
+INCLUDE_CFLAGS := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR -I lib/ultralib/include/PRinternal -I lib/ultralib/include/compiler/ido -I include/n_audio/PR -I lib/ultralib/src/audio
+OPT_FLAGS      := -O2
+MIPSBIT        := -mips2
+ASFLAGS        := -EB -mtune=vr4300 -march=vr4300 -mabi=32 -I include
+GCC_ASFLAGS    := -c -x assembler-with-cpp -Wa,-Iinclude -mabi=32 -ffreestanding -mtune=vr4300 -march=vr4300 -mfix4300 -G 0 -O -mno-shared -fno-PIC -mno-abicalls
+LDFLAGS        := -T $(LD_SCRIPT) -Map $(ELF:.elf=.map) --no-check-sections --accept-unknown-input-arch -T manual_syms.$(VERSION).txt
+BINOFLAGS      := -r -b binary
+
+### Rules ###
+
+# Default target, all
+all: verify
+
+# Shows progress for all overlays, boot, and total
+progress: $(OVERLAY_PROG_CSVS) $(MAIN_PROG_CSV) $(TOTAL_PROG_CSV) 
+	@$(foreach overlay,$(OVERLAYS),$(PROGRESS_READ) progress/progress.$(overlay).csv $(VERSION) $(overlay) &&) \
+	$(PROGRESS_READ) $(MAIN_PROG_CSV) $(VERSION) bk_boot
+	@$(PROGRESS_READ) $(TOTAL_PROG_CSV) $(VERSION) total
+	@head -n 21 $(TOTAL_PROG_SVG) | tail -n 1 | head -c -8 | tail -c +32 | xargs -i sed -i "/# banjo*/c\# banjo ({})" $(README)
+
+# Shows progress for a single overlay (e.g. progress-SM)
+$(addprefix progress-,$(OVERLAYS)) : progress-% : progress/progress.%.csv
+	@$(PROGRESS_READ) $< $(VERSION) $*
+
+# Verify that the roms match, also sets up diff_settings
+ifeq ($(VERSION), us.v10)
+verify: $(BASEROM) $(FINAL_Z64)
+	@$(DIFF) $(BASEROM) $(FINAL_Z64) > /dev/null && \
+	$(PRINT) "$(YELLOW)        _\n      _( )_\n     [     ]_\n      ) _   _)\n     [_( )_]\n$(BLUE)$(BASENAME).$(VERSION).z64$(NO_COL): $(GREEN)OK$(NO_COL)\n" || \
+	$(PRINT) "$(BLUE)$(BASEROM) $(RED)differs$(NO_COL)\n"
+else
+verify: $(DECOMPRESSED_BASEROM) $(PRELIM_Z64)
+	@$(DIFF) $^ > /dev/null && \
+	$(PRINT) "$(YELLOW)        _\n      _( )_\n     [     ]_\n      ) _   _)\n     [_( )_]\n$(BLUE)$(BASENAME).$(VERSION).z64$(NO_COL): $(GREEN)OK$(NO_COL)\n" || \
+	$(PRINT) "$(BLUE)$(BASEROM) $(RED)differs$(NO_COL)\n"
+endif
+
+$(OVERLAY_PROG_SVGS) : progress/progress_%.svg: progress/progress.%.csv
+	$(call print1,Creating progress svg for:,$*)
+	@$(PROGRESS_READ) $< $(VERSION) $*
+
+$(OVERLAY_PROG_CSVS) : progress/progress.%.csv: $(ELF)
+	$(call print1,Calculating progress for:,$*)
+	@$(PROGRESS) . $(ELF) .$* --version $(VERSION) --subcode $* > $@
+
+$(MAIN_PROG_SVG): $(MAIN_PROG_CSV)
+	$(call print1,Creating progress svg for:,boot)
+	@$(PROGRESS_READ) $< $(VERSION) bk_boot
+
+$(MAIN_PROG_CSV): $(ELF)
+	$(call print1,Calculating progress for:,boot)
+	@$(PROGRESS) . $< .boot_bk_boot --version $(VERSION) > $@
+
+$(TOTAL_PROG_SVG): $(TOTAL_PROG_CSV)
+	$(call print0,Creating total progress svg)
+	@$(PROGRESS_READ) $< $(VERSION) total
+	
+
+$(TOTAL_PROG_CSV): $(OVERLAY_PROG_CSVS) $(MAIN_PROG_CSV)
+	$(call print0,Calculating total progress)
+	@cat $^ > $@
+
+# mkdir
+$(ALL_DIRS) :
+	$(call print1,Making folder:,$@)
+	@$(MKDIR) -p $@
+
+# .s -> .o (assemble with gcc for preprocessor support)
+$(BUILD_DIR)/%.s.o: %.s | $(ASM_BUILD_DIRS)
+	$(call print2,Assembling:,$<,$@)
+	@$(GCC) $(GCC_ASFLAGS) $(INCLUDE_CFLAGS) -o $@ $<
+
+# .s -> .o (boot)
+$(BOOT_ASM_OBJS) : $(BUILD_DIR)/%.s.o : %.s | $(ASM_BUILD_DIRS)
+	$(call print2,Assembling:,$<,$@)
+	@$(GCC) $(GCC_ASFLAGS) $(INCLUDE_CFLAGS) -o $@ $<
+	@$(OBJCOPY) --prefix-symbols=boot_ $@
+
+# .bin -> .o
+$(BIN_OBJS) : $(BUILD_DIR)/%.bin.o : %.bin | $(BIN_BUILD_DIRS)
+	$(call print2,Embedding:,$<,$@)
+	@$(LD) $(BINOFLAGS) -o $@ $<
+
+# .c -> .o
+$(BUILD_DIR)/%.c.o : %.c | $(C_BUILD_DIRS)
+	$(call print2,Compiling:,$<,$@)
+	@$(CC) $(CFLAGS) $(CPPFLAGS) $(INCLUDE_CFLAGS) $(OPT_FLAGS) $(MIPSBIT) -o $@ $<
+
+# .c -> .o with asm processor
+$(GLOBAL_ASM_C_OBJS) : $(BUILD_DIR)/%.c.o : %.c | $(C_BUILD_DIRS)
+	$(call print2,Compiling (with ASM Processor):,$<,$@)
+	@$(ASM_PROCESSOR) $(OPT_FLAGS) $< > $(BUILD_DIR)/$<
+	@$(CC) -32 $(CFLAGS) $(CPPFLAGS) $(INCLUDE_CFLAGS) $(OPT_FLAGS) $(MIPSBIT) -o $@ $(BUILD_DIR)/$<
+	@$(ASM_PROCESSOR) $(OPT_FLAGS) $< --post-process $@ --assembler "$(AS) $(ASFLAGS)" --asm-prelude include/prelude.s
+
+# .c -> .o (boot)
+$(BOOT_C_OBJS) : $(BUILD_DIR)/%.c.o : %.c | $(C_BUILD_DIRS)
+	$(call print2,Compiling:,$<,$@)
+	@$(CC) $(CFLAGS) $(CPPFLAGS) $(INCLUDE_CFLAGS) $(OPT_FLAGS) $(MIPSBIT) -o $@ $<
+	@$(CROSS)strip $@ -N asdasdasasdasd
+	@$(OBJCOPY) --prefix-symbols=boot_ $@
+	@$(OBJCOPY) --strip-unneeded $@
+
+# Split baserom
+$(BUILD_DIR)/SPLAT_TIMESTAMP: decompressed.$(VERSION).yaml $(SYMBOL_ADDRS) $(DECOMPRESSED_BASEROM) | $(BUILD_DIR)
+	$(call print1,Splitting rom:,$<)
+	@$(SPLAT) decompressed.$(VERSION).yaml
+	@touch $@
+	@touch $(LD_SCRIPT)
+
+# Dummy target to make the LD script and overlay rzips depend on splat being run
+#   without causing it to be rerun once for every overlay
+# Bin files are also dependent on the splat timestamp since they get overwritten on resplit
+$(NEW_FILES) $(LD_SCRIPT) $(ALL_BINS) : $(BUILD_DIR)/SPLAT_TIMESTAMP
+	@:
+# Dummy target to make sure extraction happens before compilation, mainly for extracted asm
+ifeq ($(TARGET_PS2),1)
+# [port] PS2: no splat dependency — the embedded ROM feeds the game's own
+# boot/decompress path; asset extraction is native-build-only.
+else
+$(C_SRCS) $(ASM_SRCS) : | $(BUILD_DIR)/SPLAT_TIMESTAMP
+endif
+	@:
+
+# .bin -> .yaml
+$(ASSET_ROOT)/assets.yaml : $(BIN_ROOT)/assets.bin $(BK_ASSET_TOOL)
+	$(call print1,Extracting Assets:,$@)
+	$(BK_ASSET_TOOL) -e $< $(ASSET_ROOT)
+
+# .yaml -> .
+ifeq ($(VERSION),pal) 
+$(ASSET_BIN): $(BIN_ROOT)/assets.bin
+	$(call print2,Copying Asset Binary (install cargo to construct instead):,$<,$@)
+	@$(CP) $< $@
+else ifneq (,$(shell which cargo))
+$(ASSET_BIN): $(ASSET_ROOT)/assets.yaml $(BK_ASSET_TOOL) $(ALL_ASSET_FILES)
+	$(call print2,Constructing Asset Binary:,$<,$@)
+	$(BK_ASSET_TOOL) -c $< $@
+else
+$(ASSET_BIN): $(BIN_ROOT)/assets.bin
+	$(call print2,Copying Asset Binary (install cargo to construct instead):,$<,$@)
+	@$(CP) $< $@
+endif
+
+# .bin -> .o
+$(ASSET_OBJS): $(ASSET_BIN)
+	$(call print2,Embedding:,$<,$@)
+	@$(LD) $(BINOFLAGS) -o $@ $<
+
+# decompress baserom
+$(DECOMPRESSED_BASEROM): $(BASEROM) $(BK_ROM_DECOMPRESS)
+	@$(BK_ROM_DECOMPRESS) $< $@
+	
+# .o -> .elf (dummy symbols)
+$(PRELIM_ELF): $(ALL_OBJS) $(LD_SCRIPT) $(ASSET_OBJS) $(BUILD_DIR)/libultra_rom.a $(BUILD_DIR)/libultra_rom_boot.a
+	$(call print1,Linking elf:,$@)
+	@$(LD) $(LDFLAGS) -T rzip_dummy_addrs.$(VERSION).txt $(BUILD_DIR)/libultra_rom.a $(BUILD_DIR)/libultra_rom_boot.a -o $@
+
+# .elf -> .z64 (dummy symbols)
+$(PRELIM_Z64) : $(PRELIM_ELF)
+	$(call print1,Creating z64:,$@)
+	@$(OBJCOPY) $< $@ -O binary $(OCOPYFLAGS)
+
+# generate compressed ROM symbols
+$(COMPRESSED_SYMBOLS): $(PRELIM_ELF) $(PRELIM_Z64) $(BK_ROM_COMPRESS)
+	@$(BK_ROM_COMPRESS) --symbols $(PRELIM_ELF) $(PRELIM_Z64) $@
+
+# .o -> .elf (game)
+$(ELF): $(ALL_OBJS) $(LD_SCRIPT) $(ASSET_OBJS) $(COMPRESSED_SYMBOLS) $(BUILD_DIR)/libultra_rom.a $(BUILD_DIR)/libultra_rom_boot.a
+	$(call print1,Linking elf:,$@)
+	@$(LD) $(LDFLAGS) -T $(COMPRESSED_SYMBOLS) $(BUILD_DIR)/libultra_rom.a $(BUILD_DIR)/libultra_rom_boot.a -o $@
+
+# .elf -> .z64 (uncompressed)
+$(UNCOMPRESSED_Z64) : $(ELF)
+	$(call print1,Creating z64:,$@)
+	@$(OBJCOPY) $< $@ -O binary $(OCOPYFLAGS)
+
+# .z64 (uncompressed) + .elf -> .z64 (final)
+$(FINAL_Z64) : $(UNCOMPRESSED_Z64) $(ELF) $(BK_ROM_COMPRESS)
+	@$(BK_ROM_COMPRESS) $(ELF) $(UNCOMPRESSED_Z64) $@
+
+# Libultra files
+$(BUILD_DIR)/libultra_rom.a:
+	@$(MAKE) -C lib/ultralib VERSION=I TARGET=libultra_rom COMPARE=0 MODERN_LD=1 setup
+	@$(MAKE) -C lib/ultralib VERSION=I TARGET=libultra_rom COMPARE=0 MODERN_LD=1 CC="$(abspath $(RECOMP_CC))" AS="$(abspath $(RECOMP_CC))"
+	@$(CP) lib/ultralib/build/I/libultra_rom/libultra_rom.a $@
+
+$(BUILD_DIR)/libultra_rom_boot.a: $(BUILD_DIR)/libultra_rom.a
+	@$(OBJCOPY) --prefix-symbols=boot_ $< $@
+
+# TOOLS
+# Tool for spliting BK asset sections into and from ROM Bin and transforming certain file types
+$(BK_ASSET_TOOL): tools/bk_asset_tool/Cargo.toml tools/bk_asset_tool/Cargo.lock $(wildcard tools/bk_rom_compressor/src/*.rs)
+	@$(CD) tools/bk_asset_tool && cargo build --release 2> /dev/null
+
+# Tool to compress BK and correct checksums from elf and uncompressed rom
+$(BK_ROM_COMPRESS): tools/bk_rom_compressor/Cargo.toml tools/bk_rom_compressor/Cargo.lock $(wildcard tools/bk_rom_compressor/src/comp/*.rs)
+	@$(CD) tools/bk_rom_compressor && cargo build --release --bin bk_rom_compress 2> /dev/null
+
+# Tool to turn compressed BK into uncompressed ROM
+$(BK_ROM_DECOMPRESS): tools/bk_rom_compressor/Cargo.toml tools/bk_rom_compressor/Cargo.lock $(wildcard tools/bk_rom_compressor/src/decomp/*.rs)
+	@$(CD) tools/bk_rom_compressor && cargo build --release --bin bk_rom_decompress 2> /dev/null
+
+clean:
+	$(call print0,Cleaning build artifacts)
+	@$(MAKE) -C lib/ultralib clean
+	@$(RM) -rf $(BUILD_ROOT)
+	@$(RM) -rf $(DECOMPRESSED_BASEROM)
+	@$(RM) -rf $(BIN_ROOT)
+	@$(RM) -rf $(NONMATCHING_DIR)
+	@$(RM) -rf $(ASM_ROOT)/*.s
+	@$(RM) -rf $(addprefix $(ASM_ROOT)/,$(filter-out core1,$(OVERLAYS)))
+	@$(RM) -rf $(ASM_ROOT)/data
+	@$(RM) -rf $(ASM_ROOT)/core1/*.s
+	@$(RM) -f *.ld
+
+# Per-file flag definitions
+build/$(VERSION)/src/core1/ultra/audio/%.c.o: OPT_FLAGS = -O3
+build/$(VERSION)/src/core1/n_audio/%.c.o: OPT_FLAGS = -O3
+
+# Disable implicit rules
+MAKEFLAGS += -r
+
+# Disable built-in rules
+.SUFFIXES:
+
+# Phony targets
+.PHONY: all clean verify $(OVERLAYS) progress $(addprefix progress-,$(OVERLAYS))
+
+
+# Set up pipefail
+SHELL = /bin/bash -e -o pipefail
+
+# Debug variable print target
+print-% : ; $(info $* is a $(flavor $*) variable set to [$($*)]) @true
+
+### PS2 port build (spec: docs/superpowers/specs/2026-11-18-banjo-kazooie-ps2-port-design.md) ###
+ifeq ($(TARGET_PS2),1)
+  EE_PREFIX ?= mips64r5900el-ps2-elf-
+  PS2_CC    := $(EE_PREFIX)gcc -std=gnu99
+  PS2_LD    := $(EE_PREFIX)gcc
+  PS2_BUILD_DIR := $(BUILD_ROOT)/$(VERSION)_ps2
+  PS2_ELF       := $(PS2_BUILD_DIR)/banjo.elf
+
+  # Full game: every decomp C file + the PS2 shim/boot layer.
+  # Full game: every decomp C file (incl. src/ps2) + the libultra audio/gu subset.
+  PS2_C_SRCS := $(C_SRCS) \
+    $(wildcard lib/ultralib/src/audio/*.c) $(wildcard lib/ultralib/src/gu/*.c)
+  # core1 duplicates the boot rarezip/inflate code under the same symbol
+  # names — drop the boot copies (boot calls the core1 ones) to avoid
+  # multiple-definition link errors.
+  PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c,$(PS2_C_SRCS))
+  # [port] PS2: libultra's sinf/cosf build their double constants as
+  # {u32 hi, u32 lo} union initialisers, which are big-endian bit patterns.
+  # On the little-endian EE those doubles are denormals, so the functions
+  # return garbage (observed: cosf -> FLT_MAX, sinf -> -inf, which collapsed
+  # the projection matrix to zero and clipped every triangle). Use newlib's
+  # libm implementations instead (-lm); same semantics, correct on LE.
+  PS2_C_SRCS := $(filter-out lib/ultralib/src/gu/sinf.c lib/ultralib/src/gu/cosf.c \
+                             lib/ultralib/src/gu/sins.c lib/ultralib/src/gu/coss.c,$(PS2_C_SRCS))
+  # src/ps2/*.c are already in $(C_SRCS) for PS2 builds (the ps2/pc/port
+  # filter-out is native-only); the find picks up new shim files automatically.
+
+  PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
+    -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
+    -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
+  PS2_CFLAGS := -c -O2 -G0 -fcommon -funsigned-char -fno-strict-aliasing -ffunction-sections -fdata-sections \
+    -MMD -MP \
+    -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
+    -DPS2_TRACE=0 \
+    -D_EE -DTARGET_PS2 -DF3DEX_GBI -DN_MICRO -DVERSION='$(C_VERSION)' -DNDEBUG \
+    -DBUILD_VERSION=VERSION_I -DBKDIFFS \
+    -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
+    $(PS2_INCLUDES)
+  PS2_LDFLAGS := -Wl,-zmax-page-size=128 -T$(CURDIR)/ps2/linkfile -Wl,--gc-sections \
+    -Wl,--allow-multiple-definition -Wl,-Map,$(PS2_BUILD_DIR)/banjo.map \
+    -L$(PS2SDK)/ee/lib -L$(GSKIT)/lib
+  PS2_LIBS := -lgskit -ldmakit -lmc -lfileXio -lpad -lpatches -laudsrv -lkernel -lcglue -lm
+
+  PS2_OBJS := $(addprefix $(PS2_BUILD_DIR)/,$(PS2_C_SRCS:.c=.o))
+  PS2_DEPS := $(PS2_OBJS:.o=.d)
+
+  -include $(PS2_DEPS)
+
+  $(PS2_BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(PS2_CC) $(PS2_CFLAGS) -o $@ $<
+
+  # Heap blob (gHeapBase + D_8023DA00 aliased adjacency)
+  $(PS2_BUILD_DIR)/ps2_heap.s.o: src/ps2/ps2_heap.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
+  # Embedded ROM image (retail, big-endian) via .incbin
+  # Trim at 0xF19250 (soundfont2tbl_ROM_END): everything from 0xF19250..0x1000000
+  # is compressed N64 MIPS code overlays (774 KiB) + 0xFF padding (149.5 KiB),
+  # none of which are needed on PS2 since all C code is natively compiled.
+  PS2_ROM_FILE ?= baserom.$(VERSION).z64
+  PS2_ROM_TRIM_SIZE ?= 0xF19250
+  $(PS2_BUILD_DIR)/bk_rom.s: $(PS2_ROM_FILE)
+	@mkdir -p $(dir $@)
+	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)", 0, $(PS2_ROM_TRIM_SIZE)\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+  $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
+  # Embedded IOP IRX modules (libsd.irx, audsrv.irx)
+  $(PS2_BUILD_DIR)/ps2_irx.s.o: src/ps2/ps2_irx.s
+	@mkdir -p $(dir $@)
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
+  # VU1 microprogram (dvp-as)
+  $(PS2_BUILD_DIR)/vu1_draw.vsm.o: src/ps2/vu1_draw.vsm
+	@mkdir -p $(dir $@)
+	dvp-as $< -o $@
+
+  # ROM-less stub ELF for the Web/CLI Builder (contains zero copyrighted ROM data;
+  # .bkrom holds a 16-byte sentinel + zeros of identical size 0xF19250).
+  PS2_STUB_ELF := $(PS2_BUILD_DIR)/banjo-stub.elf
+  $(PS2_BUILD_DIR)/bk_rom_stub.s:
+	@mkdir -p $(dir $@)
+	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.ascii "BKPS2ROM_STUBv01"\n\t.space ($(PS2_ROM_TRIM_SIZE) - 16), 0\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+  $(PS2_BUILD_DIR)/bk_rom_stub.s.o: $(PS2_BUILD_DIR)/bk_rom_stub.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
+  .DEFAULT_GOAL := ps2elf
+  ps2elf: $(PS2_ELF)
+  $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
+
+  ps2stub: $(PS2_STUB_ELF)
+  $(PS2_STUB_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom_stub.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom_stub.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
+endif

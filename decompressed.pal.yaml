@@ -1,0 +1,2375 @@
+sha1: e93112b7a5da3788a8c6f99ac7f45f8a068a6df5
+options:
+  basename: banjo
+  find_file_boundaries: True
+  compiler: "IDO"
+  platform: n64
+  asm_end_label: "endlabel"
+  generated_c_preamble: |
+    #include <ultra64.h>
+    #include "functions.h"
+    #include "variables.h"
+  symbol_addrs_path:   symbol_addrs.pal.txt
+  create_undefined_funcs_auto: yes
+  create_undefined_syms_auto: yes
+  base_path: .
+  target_path: decompressed.pal.z64
+  asset_path: bin
+  build_path: build/pal
+  lib_path: build/pal
+  libultra_symbols: True
+  hardware_regs: True
+  ld_sections_allowlist:
+    - .shstrtab
+    - .mdebug
+    - .mdebug.abi32
+segments:
+- name:  header
+  type:  header
+  start: 0x00000000
+- name: boot
+  type: code
+  start: 0x0040
+  vram: 0xA4000040
+  exclusive_ram_id: ipl3
+  subsegments:
+  - [0x0040, bin, ipl3]
+  - [0x0B70, bin, ipl3font]
+- name:  entry
+  type:  code
+  start: 0x1000
+  vram:  0x80000400
+  subsegments:
+  - [0x1000, hasm, entry]
+- name:  boot/bk_boot
+  dir: boot
+  type:  code
+  start: 0x1050
+  vram:  0x80000450
+  subsegments:
+  - [0x1050, c, bk_boot_1050]
+  - [0x1150, c, rarezip]
+  - [0x12B0, c, inflate]
+  - [0x27F0, c, overlaytable]
+  - [0x2970, lib, libultra_rom_boot, initialize, .text]
+  - [0x2C00, lib, libultra_rom_boot, pirawdma, .text]
+  - [0x2CE0, lib, libultra_rom_boot, pigetstat, .text]
+  - [0x2CF0, lib, libultra_rom_boot, bzero, .text]
+  - [0x2D90, lib, libultra_rom_boot, setsr, .text]
+  - [0x2DA0, lib, libultra_rom_boot, getsr, .text]
+  - [0x2DB0, lib, libultra_rom_boot, setfpccsr, .text]
+  - [0x2DC0, lib, libultra_rom_boot, sirawread, .text]
+  - [0x2E10, lib, libultra_rom_boot, sirawwrite, .text]
+  - [0x2E60, lib, libultra_rom_boot, exceptasm, .text]
+  - [0x3770, lib, libultra_rom_boot, writebackdcache, .text]
+  - [0x37F0, lib, libultra_rom_boot, invalicache, .text]
+  - [0x3870, lib, libultra_rom_boot, maptlbrdb, .text]
+  - [0x38D0, lib, libultra_rom_boot, pirawread, .text]
+  - [0x3930, lib, libultra_rom_boot, ll, .text]
+  - [0x3BF0, lib, libultra_rom_boot, parameters, .text]
+  - [0x3C50, lib, libultra_rom_boot, virtualtophysical, .text]
+  - [0x3CD0, lib, libultra_rom_boot, si, .text]
+  - [0x3D00, lib, libultra_rom_boot, thread, .text]
+  - [0x3D40, lib, libultra_rom_boot, leointerrupt, .text]
+  - [0x45C0, lib, libultra_rom_boot, seteventmesg, .text]
+  - [0x4630, lib, libultra_rom_boot, setintmask, .text]
+  - [0x46D0, lib, libultra_rom_boot, destroythread, .text]
+  - [0x47D0, lib, libultra_rom_boot, probetlb, .text]
+  - [0x4890, lib, libultra_rom_boot, leodiskinit, .text]
+  - [0x4990, lib, libultra_rom_boot, epirawdma, .text]
+  - [0x4BC0, lib, libultra_rom_boot, interrupt, .text]
+  - [0x4C00, lib, libultra_rom_boot, pimgr, .text]
+  - [0x4D90, lib, libultra_rom_boot, cartrominit, .text]
+  - [0x4E90, lib, libultra_rom_boot, createmesgqueue, .text]
+  - [0x4EC0, lib, libultra_rom_boot, piacs, .text]
+  - [0x4F80, lib, libultra_rom_boot, getthreadpri, .text]
+  - [0x4FA0, lib, libultra_rom_boot, setthreadpri, .text]
+  - [0x5080, lib, libultra_rom_boot, createthread, .text]
+  - [0x51D0, lib, libultra_rom_boot, devmgr, .text]
+  - [0x5660, lib, libultra_rom_boot, startthread, .text]
+  - [0x57B0, lib, libultra_rom_boot, sendmesg, .text]
+  - [0x5900, lib, libultra_rom_boot, recvmesg, .text]
+  - [0x5A40, lib, libultra_rom_boot, resetglobalintmask, .text]
+  - [0x5AA0, lib, libultra_rom_boot, epirawwrite, .text]
+  - [0x5AF0, lib, libultra_rom_boot, epirawread, .text]
+  - [0x5B40, lib, libultra_rom_boot, setglobalintmask, .text]
+  - [0x5B90, lib, libultra_rom_boot, yieldthread, .text]
+  - [0x5BE0, lib, libultra_rom_boot, kdebugserver, .text]
+  - [0x5BE0, .data, inflate]
+  - [0x5CE0, lib, libultra_rom_boot, initialize, .data]
+  - [0x5D00, lib, libultra_rom_boot, exceptasm, .data]
+  - [0x5D20, lib, libultra_rom_boot, thread, .data]
+  - [0x5D40, lib, libultra_rom_boot, pimgr, .data]
+  - [0x5D70, lib, libultra_rom_boot, piacs, .data]
+  - [0x5D80, lib, libultra_rom_boot, exceptasm, .rodata]
+  - [0x5DD0, lib, libultra_rom_boot, setintmask, .rodata]
+  - [0x5E50, lib, libultra_rom_boot, devmgr, .rodata]
+  - [0x5E70, .bss, bk_boot_1050]
+  - [0x5E70, .bss, rarezip]
+  - [0x5E70, .bss, inflate]
+  - [0x5E70, lib, libultra_rom_boot, initialize, .bss]
+  - [0x5E70, lib, libultra_rom_boot, kdebugserver, .bss]
+  - [0x5E70, lib, libultra_rom_boot, leointerrupt, .bss]
+  - [0x5E70, lib, libultra_rom_boot, seteventmesg, .bss]
+  - [0x5E70, lib, libultra_rom_boot, leodiskinit, .bss]
+  - [0x5E70, lib, libultra_rom_boot, pimgr, .bss]
+  - [0x5E70, lib, libultra_rom_boot, cartrominit, .bss]
+  - [0x5E70, lib, libultra_rom_boot, piacs, .bss]
+- name: crc
+  type: bin
+  start: 0x5E70
+  align: 16
+  subsegments:
+  - [0x5E70, bin, crc]
+- name: assets
+  type: bin
+  start: 0x5E90
+  subsegments:
+  - [0x5E90, bin, assets]
+- name: soundfont1ctl
+  type: bin
+  start: 0xDA8DF0
+- name: soundfont1tbl
+  type: bin
+  start: 0xDB9BE0
+
+- name: soundfont2ctl
+  type: bin
+  start: 0xEC85E0
+- name: soundfont2tbl
+  type: bin
+  start: 0xED2590
+
+- name: core1
+  dir: core1
+  type: code
+  start: 0x00F3D980
+  vram:  0x8023E620 # via https://hack64.net/wiki/doku.php?id=player_kazooie:ram_map
+  subalign: 4
+  subsegments:
+  - [0xF3D980, c, code_0]
+  - [0xF3DFE0, c, code_660]
+  - [0xF3E140, c, inflate]
+  - [0xF3F680, c, code_1D00] # NONMATCHING
+  - [0xF40490, c, pimanager]
+  - [0xF40650, c, defragmanager]
+  - [0xF40850, c, stub_2FA0]
+  - [0xF40A70, c, initthread]
+  - [0xF40B00, c, code_3250]
+  - [0xF41320, c, stub_3A70]
+  - [0xF42F00, c, code_5650]
+  - [0xF44940, c, code_7090]
+  - [0xF44b60, c, code_72B0]
+  - [0xF45810, c, code_7F60]
+  - [0xF46500, c, code_8C50]
+  - [0xF475C0, c, framebufferdraw]
+  - [0xF49870, c, code_CE60]
+  - [0xF4AD70, c, vimgr]
+  - [0xF4B4C0, c, viewport]
+  - [0xF4D3D0, c, joy]
+  - [0xF4E490, c, code_11AC0]
+  - [0xF4F890, c, bamotor]
+  - [0xF50010, c, stub_13640]
+  - [0xF50050, c, sprite]
+  - [0xF500a0, c, overlaymanager]
+  - [0xF50360, c, mlmtx]   
+  - [0xF51FC0, hasm, bkmemops64]
+  - [0xF52000, c, overlay]
+  - [0xF52140, c, depthbuffer]
+  - [0xF52500, c, code_15B30]
+  - [0xF53420, c, memory]
+  - [0xF54AE0, c, eeprom]
+  - [0xF54BE0, c, ucode]
+  - [0xF54CE0, c, lookup]
+  - [0xF54D20, c, ml]
+  - [0xF58860, c, musicplayer]
+  - [0xF59F60, c, stub_1D590]
+  - [0xF59F90, hasm, bkgetsr]
+  - [0xF59FA0, c, code_1D5D0]
+  - [0xF5AD30, c, sns]
+  - [0xF5B0B0, c, glcrc]
+  - [0xF5B1F0, hasm, code_1E820]
+  - [0xF5B290, c, n_audio/n_sl]
+  - [0xF5B320, c, n_audio/n_synthesizer]
+  - [0xF5BD00, lib, libultra_rom, event, .text]
+  - [0xF5BFE0, c, n_audio/n_synaddplayer]
+  - [0xF5C1B0, c, n_audio/n_synallocvoice]
+  - [0xF5C3B0, c, n_audio/n_synsetvol]
+  - [0xF5C450, c, n_audio/n_synstartvoice]
+  - [0xF5C4D0, c, n_audio/n_synsetpan]
+  - [0xF5C550, c, n_audio/n_synsetpitch]
+  - [0xF5C5D0, c, n_audio/n_synsetfxmix]
+  - [0xF5C660, c, n_audio/n_synstopvoice]
+  - [0xF5C6D0, c, n_audio/n_synfreevoice]
+  - [0xF5C770, c, n_audio/n_csplayer]
+  - [0xF5DBE0, lib, libultra_rom, cspsetbank, .text]
+  - [0xF5DC20, lib, libultra_rom, cspstop, .text]
+  - [0xF5DC50, c, n_audio/n_csq]
+  - [0xF5E2F0, lib, libultra_rom, cspsetseq, .text]
+  - [0xF5E330, lib, libultra_rom, cspplay, .text]
+  - [0xF5E360, lib, libultra_rom, cspsetvol, .text]
+  - [0xF5E3A0, c, ultra/audio/code_219D0]
+  - [0xF5E3E0, lib, libultra_rom, cspsettempo, .text]
+  - [0xF5E450, c, n_audio/code_21A80]
+  - [0xF5E480, lib, libultra_rom, cspgettempo, .text]
+  - [0xF5E4C0, c, ultra/audio/code_21AF0]
+  - [0xF5E520, c, n_audio/code_21B50]
+  - [0xF5E5C0, c, n_audio/n_syndelete]
+  - [0xF5E620, c, n_audio/n_synallocfx]
+  - [0xF5E680, c, n_audio/n_reverb]
+  - [0xF5F110, c, n_audio/n_auxbus]
+  - [0xF5F1C0, c, n_audio/n_drvrNew]
+  - [0xF5F720, c, n_audio/n_save]
+  - [0xF5F770, c, n_audio/n_envresample]
+  - [0xF5F810, c, n_audio/n_env]
+  - [0xF601C0, c, n_audio/n_seqplayer]
+  - [0xF61D30, c, n_audio/n_synstartvoiceparam]
+  - [0xF61E10, c, n_audio/n_mainbus]
+  - [0xF61E90, c, n_audio/n_load]
+  - [0xF62050, c, n_audio/n_adpcm]
+  - [0xF62610, c, n_audio/n_resample]
+  - [0xF627F0, c, n_audio/n_seq]
+  - [0xF62AE0, c, n_audio/n_synsetpriority]
+  - [0xF62AF0, lib, libultra_rom, bzero, .text]
+  - [0xF62B90, lib, libultra_rom, writebackdcacheall, .text]
+  - [0xF62BC0, lib, libultra_rom, initialize, .text]
+  - [0xF62E50, lib, libultra_rom, parameters, .text]
+  - [0xF62EB0, lib, libultra_rom, createthread, .text]
+  - [0xF63000, lib, libultra_rom, sinf, .text]
+  - [0xF631C0, lib, libultra_rom, cents2ratio, .text]
+  - [0xF63210, lib, libultra_rom, heapinit, .text]
+  - [0xF63250, lib, libultra_rom, createmesgqueue, .text]
+  - [0xF63280, lib, libultra_rom, aisetfreq, .text]
+  - [0xF633E0, lib, libultra_rom, sl, .text]
+  - [0xF634A0, lib, libultra_rom, heapalloc, .text]
+  - [0xF63500, lib, libultra_rom, recvmesg, .text]
+  - [0xF63640, lib, libultra_rom, aigetlen, .text]
+  - [0xF63650, lib, libultra_rom, virtualtophysical, .text]
+  - [0xF636D0, lib, libultra_rom, aisetnextbuf, .text]
+  - [0xF63780, lib, libultra_rom, pidma, .text]
+  - [0xF63890, lib, libultra_rom, stopthread, .text]
+  - [0xF63950, lib, libultra_rom, startthread, .text]
+  - [0xF63AA0, lib, libultra_rom, writebackdcache, .text]
+  - [0xF63B20, lib, libultra_rom, invaldcache, .text]
+  - [0xF63BD0, lib, libultra_rom, pimgr, .text]
+  - [0xF63D60, lib, libultra_rom, destroythread, .text]
+  - [0xF63E60, lib, libultra_rom, sendmesg, .text]
+  - [0xF63FB0, lib, libultra_rom, setthreadpri, .text]
+  - [0xF64090, lib, libultra_rom, mtxutil, .text]
+  - [0xF64300, lib, libultra_rom, sqrtf, .text]
+  - [0xF64310, lib, libultra_rom, cosf, .text]
+  - [0xF64480, lib, libultra_rom, setintmask, .text]
+  - [0xF64520, lib, libultra_rom, dpsetstat, .text]
+  - [0xF64530, lib, libultra_rom, sptask, .text]
+  - [0xF64820, lib, libultra_rom, dpgetstat, .text]
+  - [0xF64830, lib, libultra_rom, vigetcurrframebuf, .text]
+  - [0xF64870, lib, libultra_rom, stoptimer, .text]
+  - [0xF64960, lib, libultra_rom, settimer, .text]
+  - [0xF64A40, lib, libultra_rom, llcvt, .text]
+  - [0xF64C50, lib, libultra_rom, sptaskyielded, .text]
+  - [0xF64CD0, lib, libultra_rom, sptaskyield, .text]
+  - [0xF64CF0, lib, libultra_rom, visetmode, .text]
+  - [0xF64D60, lib, libultra_rom, seteventmesg, .text]
+  - [0xF64DD0, lib, libultra_rom, vimgr, .text]
+  - [0xF65130, lib, libultra_rom, visetspecial, .text]
+  - [0xF652F0, lib, libultra_rom, viswapbuf, .text]
+  - [0xF65340, lib, libultra_rom, visetevent, .text]
+  - [0xF653B0, lib, libultra_rom, vigetnextframebuf, .text]
+  - [0xF653F0, lib, libultra_rom, viblack, .text]
+  - [0xF65460, lib, libultra_rom, ortho, .text]
+  - [0xF65620, lib, libultra_rom, translate, .text]
+  - [0xF656C0, lib, libultra_rom, rotate, .text]
+  - [0xF658B0, lib, libultra_rom, contreaddata, .text]
+  - [0xF65B10, lib, libultra_rom, controller, .text]
+  - [0xF65ED0, lib, libultra_rom, contsetch, .text]
+  - [0xF65F40, lib, libultra_rom, bnkf, .text]
+  - [0xF66190, lib, libultra_rom, gettime, .text]
+  - [0xF66220, lib, libultra_rom, cseq, .text]
+  - [0xF66CE0, lib, libultra_rom, motor, .text]
+  - [0xF67300, lib, libultra_rom, pfsinit, .text]
+  - [0xF673C0, lib, libultra_rom, invalicache, .text]
+  - [0xF67440, lib, libultra_rom, conteeplongwrite, .text]
+  - [0xF67570, lib, libultra_rom, conteeplongread, .text]
+  - [0xF67600, lib, libultra_rom, piread, .text]
+  - [0xF67640, lib, libultra_rom, copy, .text]
+  - [0xF676C0, lib, libultra_rom, drvrnew, .text]
+  - [0xF67AB0, lib, libultra_rom, reverb, .text]
+  - [0xF67E60, lib, libultra_rom, syncprintf, .text]
+  - [0xF67EA0, lib, libultra_rom, seq, .text]
+  - [0xF69110, lib, libultra_rom, setsr, .text]
+  - [0xF69120, lib, libultra_rom, getsr, .text]
+  - [0xF69130, lib, libultra_rom, setfpccsr, .text]
+  - [0xF69140, lib, libultra_rom, sirawread, .text]
+  - [0xF69190, lib, libultra_rom, sirawwrite, .text]
+  - [0xF691E0, lib, libultra_rom, exceptasm, .text]
+  - [0xF69AF0, lib, libultra_rom, maptlbrdb, .text]
+  - [0xF69B50, lib, libultra_rom, pirawread, .text]
+  - [0xF69BB0, lib, libultra_rom, ll, .text]
+  - [0xF69E70, lib, libultra_rom, interrupt, .text]
+  - [0xF69EB0, lib, libultra_rom, thread, .text]
+  - [0xF69EF0, lib, libultra_rom, synthesizer, .text]
+  - [0xF6A5D0, lib, libultra_rom, syndelete, .text]
+  - [0xF6A5E0, lib, libultra_rom, probetlb, .text]
+  - [0xF6A6A0, lib, libultra_rom, ai, .text]
+  - [0xF6A6D0, lib, libultra_rom, jammesg, .text]
+  - [0xF6A720, lib, libultra_rom, pigetcmdq, .text]
+  - [0xF6A750, lib, libultra_rom, cartrominit, .text]
+  - [0xF6A950, lib, libultra_rom, leodiskinit, .text]
+  - [0xF6AA50, lib, libultra_rom, piacs, .text]
+  - [0xF6AB10, lib, libultra_rom, getthreadpri, .text]
+  - [0xF6AB30, lib, libultra_rom, pirawdma, .text]
+  - [0xF6AC10, lib, libultra_rom, epirawdma, .text]
+  - [0xF6AE40, lib, libultra_rom, devmgr, .text]
+  - [0xF6B2D0, lib, libultra_rom, bcopy, .text]
+  - [0xF6B5E0, lib, libultra_rom, spsetstat, .text]
+  - [0xF6B5F0, lib, libultra_rom, spsetpc, .text]
+  - [0xF6B630, lib, libultra_rom, sprawdma, .text]
+  - [0xF6B6C0, lib, libultra_rom, sp, .text]
+  - [0xF6B6F0, lib, libultra_rom, vi, .text]
+  - [0xF6B830, lib, libultra_rom, timerintr, .text]
+  - [0xF6BC30, lib, libultra_rom, setcompare, .text]
+  - [0xF6BC40, lib, libultra_rom, spgetstat, .text]
+  - [0xF6BC50, lib, libultra_rom, vigetcurrcontext, .text]
+  - [0xF6BC60, lib, libultra_rom, viswapcontext, .text]
+  - [0xF6BFC0, lib, libultra_rom, getcount, .text]
+  - [0xF6BFD0, lib, libultra_rom, normalize, .text]
+  - [0xF6C060, lib, libultra_rom, siacs, .text]
+  - [0xF6C120, lib, libultra_rom, sirawdma, .text]
+  - [0xF6C1D0, lib, libultra_rom, pfsisplug, .text]
+  - [0xF6C540, lib, libultra_rom, crc, .text]
+  - [0xF6C6C0, lib, libultra_rom, contramwrite, .text]
+  - [0xF6CA40, lib, libultra_rom, contramread, .text]
+  - [0xF6CE80, lib, libultra_rom, pfsgetstatus, .text]
+  - [0xF6CEE0, lib, libultra_rom, contpfs, .text]
+  - [0xF6DC40, lib, libultra_rom, pfschecker, .text]
+  - [0xF6E6A0, lib, libultra_rom, conteepwrite, .text]
+  - [0xF6EBF0, lib, libultra_rom, conteepread, .text]
+  - [0xF6EF50, lib, libultra_rom, filter, .text]
+  - [0xF6EF70, lib, libultra_rom, env, .text]
+  - [0xF6FAF0, lib, libultra_rom, load, .text]
+  - [0xF70640, lib, libultra_rom, resample, .text]
+  - [0xF70840, lib, libultra_rom, auxbus, .text]
+  - [0xF70940, lib, libultra_rom, mainbus, .text]
+  - [0xF70A90, lib, libultra_rom, save, .text]
+  - [0xF70B50, lib, libultra_rom, si, .text]
+  - [0xF70B80, lib, libultra_rom, leointerrupt, .text]
+  - [0xF71400, lib, libultra_rom, synallocfx, .text]
+  - [0xF715B0, lib, libultra_rom, resetglobalintmask, .text]
+  - [0xF71610, lib, libultra_rom, epirawwrite, .text]
+  - [0xF71660, lib, libultra_rom, epirawread, .text]
+  - [0xF716B0, lib, libultra_rom, setglobalintmask, .text]
+  - [0xF71700, lib, libultra_rom, yieldthread, .text]
+  - [0xF71750, textbin, n_aspMain]
+  - [0xF723B0, textbin, gSPF3DEX_fifo]
+  - [0xF737E0, textbin, gSPL3DEX_fifo]
+  - [0xF747D0, linker_offset, DATA_START] #data Section
+  - [0xF747D0, .data, code_0]
+  - [0xF74830, .data, code_660]
+  - [0xF74930, .data, code_1D00]
+  - [0xF74A10, .data, stub_2FA0]
+  - [0xF74A30, .data, code_3250]
+  - [0xF74A40, .data, stub_3A70]
+  - [0xF74A80, .data, code_5650]
+  - [0xF74AA0, .data, code_7090]
+  - [0xF74AB0, .data, code_72B0]
+  - [0xF74AC0, .data, code_7F60]
+  - [0xF74AD0, .data, code_8C50]
+  - [0xF74C60, .data, framebufferdraw]
+  - [0xF74C70, .data, code_CE60]
+  - [0xF74CE0, .data, vimgr]
+  - [0xF74DD0, .data, viewport]
+  - [0xF74DE0, .data, joy]
+  - [0xF74DF0, .data, code_11AC0]
+  - [0xF75380, .data, overlaymanager]
+  - [0xF75620, .data, mlmtx]
+  - [0xF75630, .data, code_15B30]
+  - [0xF75640, .data, memory]
+  - [0xF75670, .data, lookup]
+  - [0xF75D60, .data, ml]
+  - [0xF75EE0, .data, musicplayer]
+  - [0xF75EF0, .data, code_1D5D0]
+  - [0xF75F10, .data, sns]
+  - [0xF75F20, .data, data_1E820]
+  - [0xF75F30, .data, n_audio/n_sl]
+  - [0xF75F40, .data, n_audio/n_drvrNew]
+  - [0xF760D0, .data, n_audio/n_env]
+  - [0xF761D0, lib, libultra_rom, initialize, .data]
+  - [0xF761F0, lib, libultra_rom, sl, .data]
+  - [0xF76200, lib, libultra_rom, aisetnextbuf, .data]
+  - [0xF76210, lib, libultra_rom, pimgr, .data]
+  - [0xF76240, lib, libultra_rom, vimgr, .data]
+  - [0xF76260, lib, libultra_rom, controller, .data]
+  - [0xF76270, lib, libultra_rom, drvrnew, .data]
+  - [0xF76400, lib, libultra_rom, exceptasm, .data]
+  - [0xF76420, lib, libultra_rom, thread, .data]
+  - [0xF76440, lib, libultra_rom, piacs, .data]
+  - [0xF76450, lib, libultra_rom, vi, .data]
+  - [0xF764C0, lib, libultra_rom, timerintr, .data]
+  - [0xF764D0, lib, libultra_rom, siacs, .data]
+  - [0xF764E0, lib, libultra_rom, env, .data]
+  - [0xF765E0, lib, libultra_rom, vimodepallan1, .data]
+  - [0xF76630, lib, libultra_rom, vimodempallan1, .data]
+  - [0xF76680, lib, libultra_rom, vimodentsclan1, .data]
+  - [0xF766D0, .rodata, code_1D00]
+  - [0xF766F0, .rodata, code_3250]
+  - [0xF76700, .rodata, stub_3A70]
+  - [0xF76710, .rodata, code_5650]
+  - [0xF76770, .rodata, code_72B0]
+  - [0xF76790, .rodata, code_7F60]
+  - [0xF767B0, .rodata, code_CE60]
+  - [0xF76A80, .rodata, viewport]
+  - [0xF76B00, .rodata, joy]
+  - [0xF77210, .rodata, code_11AC0]
+  - [0xF77220, .rodata, bamotor]
+  - [0xF77230, .rodata, overlaymanager]
+  - [0xF772B0, .rodata, mlmtx]
+  - [0xF772D0, .rodata, ml]
+  - [0xF773D0, .rodata, musicplayer]
+  - [0xF77400, .rodata, code_1D5D0]
+  - [0xF77460, .rodata, n_audio/n_synthesizer]
+  - [0xF77470, .rodata, n_audio/n_csplayer]
+  - [0xF777E0, .rodata, n_audio/n_reverb]
+  - [0xF77810, .rodata, n_audio/n_drvrNew]
+  - [0xF77830, .rodata, n_audio/n_env]
+  - [0xF77880, .rodata, n_audio/n_seqplayer]
+  - [0xF77C30, .rodata, n_audio/n_resample]
+  - [0xF77C40, lib, libultra_rom, sinf, .rodata]
+  - [0xF77C90, lib, libultra_rom, cents2ratio, .rodata]
+  - [0xF77CA0, lib, libultra_rom, cosf, .rodata]
+  - [0xF77CF0, lib, libultra_rom, setintmask, .rodata]
+  - [0xF77D70, lib, libultra_rom, llcvt, .rodata]
+  - [0xF77D80, lib, libultra_rom, rotate, .rodata]
+  - [0xF77D90, lib, libultra_rom, cseq, .rodata]
+  - [0xF77DA0, lib, libultra_rom, drvrnew, .rodata]
+  - [0xF77DC0, lib, libultra_rom, reverb, .rodata]
+  - [0xF77DF0, lib, libultra_rom, seq, .rodata]
+  - [0xF77E00, lib, libultra_rom, exceptasm, .rodata]
+  - [0xF77E50, lib, libultra_rom, libm_vals, .rodata]
+  - [0xF77E60, lib, libultra_rom, synthesizer, .rodata]
+  - [0xF77E70, lib, libultra_rom, devmgr, .rodata]
+  - [0xF77E90, lib, libultra_rom, env, .rodata]
+  - [0xF77EE0, lib, libultra_rom, resample, .rodata]
+  - [0xF77F20, rodatabin, n_aspMain]
+  - [0xF781D0, rodatabin, gSPF3DEX_fifo]
+  - [0xF789D0, rodatabin, gSPL3DEX_fifo]
+  - [0xF791D0, .bss, code_0]
+  - [0xF791D0, .bss, code_660]
+  - [0xF791D0, .bss, inflate]
+  - [0xF791D0, .bss, code_1D00]
+  - [0xF791D0, .bss, pimanager]
+  - [0xF791D0, .bss, defragmanager]
+  - [0xF791D0, .bss, initthread]
+  - [0xF791D0, .bss, code_5650]
+  - [0xF791D0, .bss, code_7090]
+  - [0xF791D0, .bss, code_72B0]
+  - [0xF791D0, .bss, code_8C50]
+  - [0xF791D0, .bss, framebufferdraw]
+  - [0xF791D0, .bss, code_CE60]
+  - [0xF791D0, .bss, vimgr]
+  - [0xF791D0, .bss, viewport]
+  - [0xF791D0, .bss, joy]
+  - [0xF791D0, .bss, code_11AC0]
+  - [0xF791D0, .bss, bamotor]
+  - [0xF791D0, .bss, stub_13640]
+  - [0xF791D0, .bss, overlaymanager]
+  - [0xF791D0, .bss, mlmtx]
+  - [0xF791D0, .bss, depthbuffer]
+  - [0xF791D0, .bss, code_15B30]
+  - [0xF791D0, .bss, memory]
+  - [0xF791D0, .bss, ucode]
+  - [0xF791D0, .bss, code_1D5D0]
+  - [0xF791D0, .bss, sns]
+  - [0xF791D0, lib, libultra_rom, initialize, .bss]
+  - [0xF791D0, lib, libultra_rom, pimgr, .bss]
+  - [0xF791D0, lib, libultra_rom, sptask, .bss]
+  - [0xF791D0, lib, libultra_rom, seteventmesg, .bss]
+  - [0xF791D0, lib, libultra_rom, vimgr, .bss]
+  - [0xF791D0, lib, libultra_rom, rotate, .bss]
+  - [0xF791D0, lib, libultra_rom, controller, .bss]
+  - [0xF791D0, lib, libultra_rom, motor, .bss]
+  - [0xF791D0, lib, libultra_rom, cartrominit, .bss]
+  - [0xF791D0, lib, libultra_rom, leodiskinit, .bss]
+  - [0xF791D0, lib, libultra_rom, piacs, .bss]
+  - [0xF791D0, lib, libultra_rom, timerintr, .bss]
+  - [0xF791D0, lib, libultra_rom, siacs, .bss]
+  - [0xF791D0, lib, libultra_rom, pfsisplug, .bss]
+  - [0xF791D0, lib, libultra_rom, conteepread, .bss]
+  - [0xF791D0, lib, libultra_rom, kdebugserver, .bss]
+  - [0xF791D0, lib, libultra_rom, leointerrupt, .bss]
+- name: core2
+  dir: core2
+  type: code
+  start: 0x00F791D0
+  vram:  0x80286DB0 # via https://hack64.net/wiki/doku.php?id=player_kazooie:ram_map
+  follows_vram: core1
+  subsegments:
+  - [0xF791D0, c, anctrl]
+  - [0xF79CA0, c, anim/sprite]
+  - [0xF7A2B0, c, animcache]
+  - [0xF7A720, c, code_1550]
+  - [0xF7AB00, c, anseq]
+  - [0xF7B410, c, code_2240]
+  - [0xF7BA60, c, ba/anim]
+  - [0xF7C650, c, snackerctl]
+  - [0xF7CBA0, c, playerutils]
+  - [0xF7D990, c, ba/marker]
+  - [0xF7FD00, c, code_6B30]
+  - [0xF7FFA0, c, ba/carriedobj]
+  - [0xF80230, c, code_7060]
+  - [0xF81F70, c, ba/flap]
+  - [0xF822B0, c, code_90E0]
+  - [0xF82460, c, code_9290]
+  - [0xF82620, c, code_9450]
+  - [0xF82AD0, c, babuzz]
+  - [0xF82DA0, c, code_9BD0]
+  - [0xF837D0, c, code_A600]
+  - [0xF838B0, c, statetimer]
+  - [0xF83B30, c, code_A960]
+  - [0xF83C30, c, ba/model]
+  - [0xF84820, c, ba/drone]
+  - [0xF84A20, c, code_B850]
+  - [0xF84D20, c, eggshatter]
+  - [0xF84EF0, c, baeyes]
+  - [0xF852B0, c, ba/falldamage]
+  - [0xF855C0, c, baflag]
+  - [0xF85680, c, code_C4B0]
+  - [0xF869D0, c, ba/carry]
+  - [0xF86B80, c, code_D9B0]
+  - [0xF87140, c, bainput]
+  - [0xF875E0, c, bakey]
+  - [0xF87870, c, abilityprogress]
+  - [0xF87B00, c, bsmethods]
+  - [0xF88030, c, babounds]
+  - [0xF88140, c, code_EF50]
+  - [0xF88F50, c, ba/physics]
+  - [0xF89EC0, c, ba/iFrame]
+  - [0xF89F90, c, pitch]
+  - [0xF8A230, c, code_11040]
+  - [0xF8A440, c, climb]
+  - [0xF8A650, c, playerposition]
+  - [0xF8A850, c, playermodel]
+  - [0xF8A9C0, c, code_117D0]
+  - [0xF8AA60, c, balookat]
+  - [0xF8AD30, c, roll]
+  - [0xF8AFD0, c, yaw]
+  - [0xF8B550, c, code_12360]
+  - [0xF8B8B0, c, basfx]
+  - [0xF8C120, c, code_12F30]
+  - [0xF8C860, c, bsList]
+  - [0xF8C970, c, code_13780]
+  - [0xF8CAF0, c, bsStoredState]
+  - [0xF8CBF0, c, code_13A00]
+  - [0xF8D1A0, c, bastick]
+  - [0xF8D610, c, code_14420]
+  - [0xF8F110, c, code_15F20]
+  - [0xF8F200, c, hazards]
+  - [0xF8FE50, c, modelappendages]
+  - [0xF903E0, c, batimer]
+  - [0xF90640, c, bs/ant]
+  - [0xF91740, c, bs/bBarge]
+  - [0xF91D80, c, bs/bbuster]
+  - [0xF92520, c, bs/bee]
+  - [0xF92750, c, bs/beeFly]
+  - [0xF931F0, c, bs/beeMain]
+  - [0xF943D0, c, bs/bEggAss]
+  - [0xF94640, c, bs/bEggHead]
+  - [0xF948F0, c, bs/bFlap]
+  - [0xF94FC0, c, bs/bFlip]
+  - [0xF955B0, c, bs/bFly]
+  - [0xF97430, c, bs/bLongLeg]
+  - [0xF98770, c, bs/bPeck]
+  - [0xF98C10, c, bs/bShock]
+  - [0xF993A0, c, bs/bSwim]
+  - [0xF9AA20, c, bs/bTrot]
+  - [0xF9C660, c, bs/bWhirl]
+  - [0xF9D0E0, c, bs/carry]
+  - [0xF9D4E0, c, bs/claw]
+  - [0xF9D820, c, bs/climb]
+  - [0xF9E020, c, bs/croc]
+  - [0xF9F930, c, bs/crouch]
+  - [0xFA0060, c, bs/die]
+  - [0xFA05D0, c, bs/drone]
+  - [0xFA0740, c, bs/droneenter]
+  - [0xFA0DC0, c, bs/dronegoto]
+  - [0xFA1130, c, bs/dronelook]
+  - [0xFA1410, c, bs/dronevanish]
+  - [0xFA1A00, c, bs/dronexform]
+  - [0xFA2CC0, c, bs/jig]
+  - [0xFA3370, c, bs/jump]
+  - [0xFA4240, c, bs/ow]
+  - [0xFA4440, c, bs/pumpkin]
+  - [0xFA5840, c, bs/rebound]
+  - [0xFA5CC0, c, bs/rest]
+  - [0xFA6190, c, bs/sled]
+  - [0xFA6360, c, bs/slide]
+  - [0xFA6800, c, bs/splat]
+  - [0xFA6B00, c, bs/stand]
+  - [0xFA7710, c, bs/swim]
+  - [0xFA8260, c, bs/surf]
+  - [0xFA83C0, c, bs/talk]
+  - [0xFA8500, c, bs/timeout]
+  - [0xFA87D0, c, bs/throw]
+  - [0xFA89F0, c, bs/turn]
+  - [0xFA8CD0, c, bs/twirl]
+  - [0xFA8F90, c, bs/walk]
+  - [0xFAA090, c, bs/walrus]
+  - [0xFABC10, c, bs/washy]
+  - [0xFABFD0, c, nc/cameranodelist]
+  - [0xFAC470, c, code_33250]
+  - [0xFAC530, c, code_33310]
+  - [0xFAC910, c, code_336F0]
+  - [0xFACCD0, c, code_33AB0]
+  - [0xFACE50, c, code_33C30]
+  - [0xFACF60, c, nc/staticCamera]
+  - [0xFAD1B0, c, code_33F90]
+  - [0xFAD530, c, code_34310]
+  - [0xFAD9B0, c, code_34790]
+  - [0xFAE740, c, code_35520]
+  - [0xFAE8D0, c, nc/dynamicCamera]
+  - [0xFB0BE0, c, code_379B0] #DONE
+  - [0xFB0F00, c, nc/randomCamera] #DONE
+  - [0xFB1080, c, code_37E50] #DONE
+  - [0xFB1380, c, nc/dynamicCam10] #DONE
+  - [0xFB1510, c, nc/ba/die] #DONE
+  - [0xFB1690, c, nc/dynamicCam5] #DONE
+  - [0xFB1860, c, nc/dynamicCam11] #DONE
+  - [0xFB1B10, c, nc/dynamicCam8] #DONE
+  - [0xFB1D00, c, nc/ba/fly] #DONE
+  - [0xFB2170, c, nc/dynamicCamC] #DONE
+  - [0xFB23C0, c, code_F8EAF0] #DONE
+  - [0xFB2610, c, nc/dynamicCamB] #DONE
+  - [0xFB28E0, c, nc/dynamicCam13] #DONE
+  - [0xFB2C40, c, nc/dynamicCam9] #DONE
+  - [0xFB3120, c, nc/dynamicCam12] #DONE
+  - [0xFB3B50, c, nc/dynamicCam1] #DONE
+  - [0xFB3D70, c, nc/dynamicCam3] #DONE
+  - [0xFB4040, c, nc/dynamicCamA] #DONE
+  - [0xFB44F0, c, code_3B2C0] #DONE
+  - [0xFB4700, c, nc/dynamicCamF] #DONE
+  - [0xFB47F0, c, nc/ba/1p] #DONE
+  - [0xFB4DB0, c, spawnqueue]
+  - [0xFB6600, c, ch/gameSelect]
+  - [0xFB7F70, c, fx/shoesparkle] #DONE
+  - [0xFB80D0, c, ch/explosionripple] #DONE
+  - [0xFB8180, c, ch/bubble] #DONE
+  - [0xFB8390, c, ch/bigbutt] #DONE
+  - [0xFB9590, c, code_400F0] #DONE
+  - [0xFB9F40, c, ch/jiggy]
+  - [0xFBA6A0, c, ch/jigsawdance] #DONE
+  - [0xFBA9D0, c, code_41460]    #DONE
+  - [0xFBB4A0, c, code_41F30]    #DONE
+  - [0xFBB520, c, code_41FB0]    #DONE
+  - [0xFBC210, c, ch/musicnote]  #DONE
+  - [0xFBC220, c, code_42CB0]    #DONE
+  - [0xFBC7C0, c, code_43250]    #DONE
+  - [0xFBC900, c, ch/trainers]   #DONE
+  - [0xFBCD70, c, code_43800]    #DONE
+  - [0xFBCFB0, c, code_43A40]    #DONE
+  - [0xFBD240, c, mapspecificflags] #DONE
+  - [0xFBD620, c, ch/crab]    #DONE
+  - [0xFBE880, c, code_45310]    #DONE
+  - [0xFBFE50, c, ch/code_468E0] #DONE
+  - [0xFC0130, c, ch/jinjo]   #DONE
+  - [0xFC0DC0, c, ch/beehive] #DONE
+  - [0xFC1140, c, ch/beeswarm] #DONE
+  - [0xFC2AE0, c, ch/soundsource] #DONE
+  - [0xFC2FE0, c, ch/shrapnel] #DONE
+  - [0xFC3990, c, ch/gloop] #DONE
+  - [0xFC3C60, c, ch/mumbo] #DONE
+  - [0xFC52E0, c, mumbosign] #DONE
+  - [0xFC5380, c, code_4BE10] #DONE
+  - [0xFC5590, c, code_4C020]
+  - [0xFC9110, c, ch/wadingboots] #DONE
+  - [0xFC94A0, c, ch/badShad] #DONE
+  - [0xFC9A20, c, code_50490] #DONE
+  - [0xFC9CE0, c, ch/climbBase] #DONE
+  - [0xFC9F60, c, levelcollectible] #DONE
+  - [0xFCAD30, c, ch/piranhaWaterParticles] #DONE
+  - [0xFCAEE0, c, code_51950] #DONE
+  - [0xFCB220, c, ch/collectible] #DONE
+  - [0xFCB820, c, ch/mole]     #DONE
+  - [0xFCCB60, c, ch/molehill] #DONE
+  - [0xFCCFA0, c, code_53A10]  #DONE
+  - [0xFCD1A0, c, code_53C10] #DONE
+  - [0xFCE2E0, c, code_54D50] #DONE
+  - [0xFCE710, c, code_55180] #DONE
+  - [0xFCE920, c, gc/gameoversign] #DONE
+  - [0xFCEC50, c, gc/theendsign] #DONE
+  - [0xFCEDE0, c, gc/banjokazooiesign] #DONE
+  - [0xFCF020, c, ch/overlaycopyright] #DONE
+  - [0xFCF150, c, ch/overlaypressstart] #DONE
+  - [0xFCF400, c, ch/overlaynocontroller] #DONE
+  - [0xFCF680, c, ch/bottlesbonus]
+  - [0xFD1210, c, ch/mumboshandwithpicture]
+  - [0xFD1770, c, code_581D0] #DONE
+  - [0xFD1A70, c, ch/bottlesbonuscursor] #DONE
+  - [0xFD2D20, c, code_59780] #DONE
+  - [0xFD2F80, c, code_599E0] #DONE
+  - [0xFD3020, c, ch/mumbotoken] #DONE
+  - [0xFD32E0, c, ch/snacker] #DONE
+  - [0xFD40D0, c, ch/snowman] #DONE
+  - [0xFD4C40, c, ch/snowball] #DONE
+  - [0xFD5330, c, ch/snowmanhat] #DONE
+  - [0xFD5450, c, mapsavestate]
+  - [0xFD57E0, c, code_5C240] #DONE
+  - [0xFD5E10, c, code_5C870] #DONE
+  - [0xFD7160, c, code_5DBC0]
+  - [0xFD9090, c, code_5FB00] #DONE
+  - [0xFD9310, c, code_5FD80] #DONE
+  - [0xFD9320, c, code_5FD90] #DONE
+  - [0xFDC560, c, code_62FD0] #DONE
+  - [0xFDC660, c, code_630D0] #DONE
+  - [0xFDC9A0, c, code_63410] #DONE
+  - [0xFDCC20, c, code_63690] #DONE
+  - [0xFDCD60, c, code_637D0] #DONE
+  - [0xFDEA50, c, code_654C0] #DONE
+  - [0xFDFA20, c, code_66490] #DONE
+  - [0xFDFC20, c, vla]        #DONE
+  - [0xFE0040, c, fla]        #DONE
+  - [0xFE0320, c, code_66D90] #DONE
+  - [0xFE0540, c, code_66FB0] #DONE
+  - [0xFE0A20, c, gc/bound]   #DONE
+  - [0xFE0BE0, c, dustemitter] #DONE
+  - [0xFE0F30, c, particle] #DONE
+  - [0xFE34F0, c, particleemittermanager] #DONE
+  - [0xFE3A40, c, code_6A4B0]
+  - [0xFE4480, c, code_6AEF0] #DONE
+  - [0xFE45C0, c, code_6B030] #DONE
+  - [0xFE5970, c, fx/ripple] #DONE
+  - [0xFE5C70, c, fx/sparkle] #DONE
+  - [0xFE62B0, c, code_6CD20] #DONE
+  - [0xFE6450, c, code_6CEC0] #DONE
+  - [0xFE65C0, c, code_6D030] #DONE
+  - [0xFE6800, c, code_6D270] #DONE
+  - [0xFE6A20, c, code_6D490] #DONE
+  - [0xFE6FC0, c, print]
+  - [0xFEA1C0, c, code_70C30] #DONE
+  - [0xFEA4B0, c, code_70F20] #DONE
+  - [0xFEADB0, c, code_71820] #DONE
+  - [0xFEB5F0, c, code_72060] #DONE
+  - [0xFEC0A0, c, code_72B10] #DONE
+  - [0xFECBD0, c, code_73640] #DONE
+  - [0xFED620, c, code_74090] #DONE
+  - [0xFED820, c, code_74290] #DONE
+  - [0xFED9B0, c, code_74420] #DONE
+  - [0xFEDEA0, c, code_74910] #DONE
+  - [0xFEE460, c, code_74ED0] #DONE
+  - [0xFEEA10, c, code_75480] #DONE
+  - [0xFEEEC0, c, code_75930] #DONE
+  - [0xFEF420, c, code_75E90] #DONE
+  - [0xFEF920, c, fx/common1score] #DONE
+  - [0xFEF960, c, fx/common2score] #DONE
+  - [0xFF0320, c, fx/honeycarrierscore] #DONE
+  - [0xFF13E0, c, code_77E50] #DONE
+  - [0xFF1690, c, fx/jinjoscore] #DONE
+  - [0xFF23E0, c, fx/lifescore] #DONE
+  - [0xFF2DC0, c, fx/common3score] #DONE
+  - [0xFF3210, c, fx/healthscore] #DONE
+  - [0xFF3CF0, c, fx/airscore]
+  - [0xFF44D0, c, gccube]
+  - [0xFFB550, c, mapModel]
+  - [0xFFC890, c, propModelList] #DONE
+  - [0xFFD2C0, c, gc/section] #DONE
+  - [0xFFD620, c, gc/sky] #DONE
+  - [0xFFD9C0, c, gc/transition] #DONE
+  - [0xFFE720, c, code_851D0] #DONE
+  - [0xFFED00, c, code_857B0] #DONE
+  - [0xFFED50, c, code_85800] #DONE
+  - [0x1001380, c, gc/dialog]
+  - [0x1003DB0, c, gc/pauseMenu]
+  - [0x1007320, c, code_8DC20] #DONE
+  - [0x1007970, c, gc/zoombox]
+  - [0x100B570, c, code_91E10]
+  - [0x100CD50, c, minigame]
+  - [0x100D370, c, gc/parade]
+  - [0x100DDB0, c, code_94620] #DONE
+  - [0x100DF10, c, code_94780] #DONE
+  - [0x100E1B0, c, code_94A20] #DONE
+  - [0x100EE40, c, code_956B0]
+  - [0x1012450, c, code_98CB0]
+  - [0x1013000, c, quizquestionaskedbitfield] #DONE
+  - [0x1013140, c, code_999A0] #DONE
+  - [0x1013720, c, jiggyscore] #DONE
+  - [0x1013AC0, c, honeycombscore] #DONE
+  - [0x1013D20, c, mumboscore] #DONE
+  - [0x1013EE0, c, code_9A740] #DONE
+  - [0x1014170, c, code_9A9D0] #DONE
+  - [0x10144A0, c, levelspecificflags] #DONE
+  - [0x1014920, c, code_9B180]
+  - [0x1014E00, c, code_9B650] #DONE
+  - [0x1015140, c, code_9B990]
+  - [0x1015970, c, code_9C170] #DONE
+  - [0x1016E40, c, code_9D640] #DONE
+  - [0x1016F60, c, code_9D760] #DONE
+  - [0x1017060, c, timedfuncqueue] #DONE
+  - [0x1017B70, c, code_9E370]
+  - [0x101E500, c, code_A4D00] #DONE
+  - [0x101F3C0, c, code_A5BC0]
+  - [0x1025400, c, code_ABC00] #DONE
+  - [0x1025D20, c, gclights] #DONE
+  - [0x1026910, c, code_AD110]
+  - [0x1026DB0, c, gsworld]
+  - [0x1027A90, c, code_AE290] #DONE
+  - [0x1027DD0, c, skeletalanim] #DONE
+  - [0x10285A0, c, code_AEDA0]
+  - [0x102AC00, c, modelRender]
+  - [0x102CD80, c, code_B3580] #DONE
+  - [0x102D280, c, animationfile] #DONE
+  - [0x102D890, c, code_B3A80] #DONE
+  - [0x102E840, c, code_B5040] #DONE
+  - [0x102F600, c, code_B5E00] #DONE
+  - [0x102FAB0, c, code_B62B0] #DONE
+  - [0x102FE40, c, code_B6640] #DONE
+  - [0x102FED0, c, string]
+  - [0x1030460, c, code_B6C60] #DONE
+  - [0x10304E0, c, time] #DONE
+  - [0x10306A0, c, commonParticle]
+  - [0x1031320, c, coords] #DONE
+  - [0x1031740, c, code_B7F40] #DONE
+  - [0x1031820, c, code_B8020] #DONE
+  - [0x1031870, c, ultra/debug/assert] #DONE
+  - [0x1031880, c, code_B8080] #DONE
+  - [0x1032060, c, code_B8860] #DONE
+  - [0x1032890, c, code_B9090] #DONE
+  - [0x1032F70, c, code_B9770]
+  - [0x1036900, c, code_BD100] #DONE
+  - [0x10374C0, c, code_BDCC0] #DONE
+  - [0x1037AC0, c, code_BE2C0] #DONE
+  - [0x1038720, c, code_BEF20]
+  - [0x103A380, c, code_C0B80] #DONE
+  - [0x103A4F0, c, code_C0CF0] #DONE
+  - [0x103A660, c, code_C0E60] #DONE
+  - [0x103C420, c, animtexturecache] #DONE
+  - [0x103C730, c, demo]
+  - [0x103C9A0, c, code_C31A0] #DONE
+  - [0x103CC00, c, rand]       #DONE
+  - [0x103D240, c, code_C3A40] #DONE
+  - [0x103D320, c, file] #DONE
+  - [0x103DB20, c, code_C4320]
+  - [0x103E750, c, code_C4F40] #DONE
+  - [0x103EC50, c, code_C5440] #DONE
+  - [0x103F300, c, code_C5AF0] #DONE
+  - [0x103F4D0, c, code_C5CC0] #DONE
+  - [0x103F710, c, code_C5F00] #DONE
+  - [0x103F9D0, c, code_C61C0] #DONE
+  - [0x103FAC0, c, code_C62B0] #DONE
+  - [0x1040EE0, c, code_C76D0] #DONE
+  - [0x10414D0, c, code_C7CC0] #DONE
+  - [0x1041A40, c, code_C8230] #DONE
+  - [0x1041B70, c, code_C8360] #DONE
+  - [0x1041CA0, c, code_C8490] #DONE
+  - [0x1041F70, c, code_C8760] #DONE
+  - [0x10421D0, c, code_C89C0] #DONE
+  - [0x1043000, c, lensflare] #DONE
+  - [0x1043680, c, code_C9E70] #DONE
+  - [0x1043710, c, code_C9F00] #DONE
+  - [0x1044860, c, code_CB050] #DONE
+  - [0x1044E20, c, code_CB610] #DONE
+  - [0x10450B0, c, commonParticleTypeMap] #DONE
+  - [0x1045400, c, code_CBBF0] #DONE
+  - [0x1045520, c, code_CBD10] #DONE
+  - [0x10459F0, c, code_CC1E0] #DONE
+  - [0x10468B0, c, code_CD0A0] #DONE
+  - [0x1046C00, c, code_CD3F0] #DONE
+  - [0x1046EF0, c, code_CD6E0] #DONE
+  - [0x10484E0, c, code_CECD0] #DONE
+  - [0x10488A0, c, code_CF090] #DONE
+  - [0x1048BF0, c, progressDialog] #DONE
+  - [0x1048E00, c, code_CF5F0] #DONE
+  - [0x1048FF0, c, ch/clankerwhipcrack] #DONE
+  - [0x1049270, c, ch/grillechompa] #DONE
+  - [0x10499D0, c, ch/clucker] #DONE
+  - [0x104A4B0, c, ch/scarabbeetle] #DONE
+  - [0x104B990, c, code_D2180] #DONE
+  - [0x104BD10, c, ch/firefx]  #DONE
+  - [0x104C2C0, c, ch/drips]   #DONE
+  - [0x104C620, c, ch/icecube] #DONE
+  - [0x104D860, c, ch/ghost]   #DONE
+  - [0x104E900, c, ch/flotsam]
+  - [0x104F530, c, ch/skeleton] #DONE
+  - [0x104F7F0, c, ch/seamangrublin] #DONE
+  - [0x104F9A0, c, ch/mummum] #DONE
+  - [0x104FE20, c, ch/chumpfish] #DONE
+  - [0x1050860, c, ch/termite] #DONE
+  - [0x1051530, c, ch/gravestone] #DONE
+  - [0x1052200, c, ch/bat]
+  - [0x10535C0, c, ch/whipcrack] #DONE
+  - [0x1053BC0, c, ch/betavent] #DONE
+  - [0x1053F80, c, code_DA760] #DONE
+  - [0x10542C0, c, code_DAAA0] #DONE
+  - [0x1054830, c, code_DB010] #DONE
+  - [0x1055CD0, c, code_DC4B0]
+  - [0x1055E20, .data, data_DC600] #unreferenced
+  - [0x1055E50, .data, code_1550]
+  - [0x1055E70, .data, ba/anim]
+  - [0x1055EA0, .data, snackerctl]
+  - [0x1055EC0, .data, ba/marker]
+  - [0x1055F20, .data, code_7060]
+  - [0x1055F60, .data, code_90E0]
+  - [0x1056010, .data, ba/model]
+  - [0x1056020, .data, code_B850]
+  - [0x1056030, .data, eggshatter]
+  - [0x1056080, .data, ba/falldamage]
+  - [0x10560B0, .data, bsmethods]
+  - [0x1056CD0, .data, ba/physics]
+  - [0x1056CE0, .data, code_117D0]
+  - [0x1056DF0, .data, basfx]
+  - [0x1056E10, .data, code_12F30]
+  - [0x1056EB0, .data, code_14420]
+  - [0x10571F0, .data, bs/ant]
+  - [0x1057220, .data, bs/bbuster]
+  - [0x1057240, .data, bs/beeFly]
+  - [0x1057270, .data, bs/beeMain]
+  - [0x10572A0, .data, bs/bFlap]
+  - [0x10572B0, .data, bs/bFlip]
+  - [0x10572D0, .data, bs/bLongLeg]
+  - [0x10572F0, .data, bs/bPeck]
+  - [0x1057300, .data, bs/bShock]
+  - [0x1057310, .data, bs/bTrot]
+  - [0x1057360, .data, bs/bWhirl]
+  - [0x1057380, .data, bs/carry]
+  - [0x1057390, .data, bs/croc]
+  - [0x10573C0, .data, bs/drone]
+  - [0x1057440, .data, bs/dronexform]
+  - [0x1057560, .data, bs/jump]
+  - [0x1057580, .data, bs/pumpkin]
+  - [0x10575B0, .data, bs/stand]
+  - [0x10575D0, .data, bs/swim]
+  - [0x1057600, .data, bs/walk]
+  - [0x1057650, .data, bs/walrus]
+  - [0x1057690, .data, code_33F90]
+  - [0x1058020, .data, code_34310]
+  - [0x1058070, .data, code_34790]
+  - [0x10580C0, .data, code_35520]
+  - [0x1058560, .data, nc/dynamicCamera]
+  - [0x10585F0, .data, code_37E50]
+  - [0x1058620, .data, nc/ba/die]
+  - [0x1058630, .data, nc/dynamicCamA]
+  - [0x1058650, .data, spawnqueue]
+  - [0x1058660, .data, ch/gameSelect]
+  - [0x10587D0, .data, fx/shoesparkle]
+  - [0x1058850, .data, ch/explosionripple]
+  - [0x1058880, .data, ch/bubble]
+  - [0x10588B0, .data, ch/bigbutt]
+  - [0x1058990, .data, code_400F0]
+  - [0x1058B30, .data, ch/jiggy]
+  - [0x1058B70, .data, ch/jigsawdance]
+  - [0x1058BD0, .data, code_41460]
+  - [0x1058CD0, .data, code_41F30]
+  - [0x1058D00, .data, code_41FB0]
+  - [0x10594F0, .data, ch/musicnote]
+  - [0x1059520, .data, code_42CB0]
+  - [0x1059570, .data, code_43250]
+  - [0x1059740, .data, ch/trainers]
+  - [0x1059790, .data, code_43800]
+  - [0x10597C0, .data, code_43A40]
+  - [0x10598A0, .data, mapspecificflags]
+  - [0x10598B0, .data, ch/crab]
+  - [0x10599D0, .data, code_45310]
+  - [0x1059A00, .data, ch/code_468E0]
+  - [0x1059A50, .data, ch/jinjo]
+  - [0x1059B60, .data, ch/beehive]
+  - [0x1059BB0, .data, ch/beeswarm]
+  - [0x1059BE0, .data, ch/soundsource]
+  - [0x1059C60, .data, ch/shrapnel]
+  - [0x1059CD0, .data, ch/gloop]
+  - [0x1059D30, .data, ch/mumbo]
+  - [0x1059DD0, .data, mumbosign]
+  - [0x1059E90, .data, code_4BE10]
+  - [0x1059F20, .data, code_4C020]
+  - [0x105A2A0, .data, ch/wadingboots]
+  - [0x105A2F0, .data, ch/badShad]
+  - [0x105A320, .data, code_50490]
+  - [0x105A3C0, .data, ch/climbBase]
+  - [0x105A3F0, .data, levelcollectible]
+  - [0x105A500, .data, ch/piranhaWaterParticles]
+  - [0x105A530, .data, code_51950]
+  - [0x105A5A0, .data, ch/collectible]
+  - [0x105A610, .data, ch/mole]
+  - [0x105A6A0, .data, ch/molehill]
+  - [0x105A710, .data, code_53A10]
+  - [0x105A740, .data, code_53C10]
+  - [0x105A7D0, .data, code_54D50]
+  - [0x105A880, .data, code_55180]
+  - [0x105A8E0, .data, gc/gameoversign]
+  - [0x105A910, .data, gc/theendsign]
+  - [0x105A940, .data, gc/banjokazooiesign]
+  - [0x105A970, .data, ch/overlaycopyright]
+  - [0x105A9A0, .data, ch/overlaypressstart]
+  - [0x105A9F0, .data, ch/overlaynocontroller]
+  - [0x105AA40, .data, ch/bottlesbonus]
+  - [0x105ABA0, .data, ch/mumboshandwithpicture]
+  - [0x105AC00, .data, code_581D0]
+  - [0x105AC50, .data, ch/bottlesbonuscursor]
+  - [0x105ACE0, .data, code_59780]
+  - [0x105AE40, .data, ch/mumbotoken]
+  - [0x105AE70, .data, ch/snacker]
+  - [0x105AEF0, .data, ch/snowman]
+  - [0x105AFB0, .data, ch/snowball]
+  - [0x105B060, .data, ch/snowmanhat]
+  - [0x105B090, .data, code_5C870]
+  - [0x105B0D0, .data, code_5DBC0]
+  - [0x105B0F0, .data, code_66D90]
+  - [0x105B100, .data, code_66FB0]
+  - [0x105B180, .data, gc/bound]
+  - [0x105B1D0, .data, dustemitter]
+  - [0x105B1E0, .data, particle]
+  - [0x105B270, .data, code_6A4B0]
+  - [0x105B340, .data, code_6AEF0]
+  - [0x105B350, .data, code_6B030]
+  - [0x105B3D0, .data, fx/ripple]
+  - [0x105B470, .data, fx/sparkle]
+  - [0x105B620, .data, code_6CD20]
+  - [0x105B670, .data, code_6D030]
+  - [0x105B680, .data, code_6D270]
+  - [0x105B690, .data, code_6D490]
+  - [0x105B8A0, .data, print]
+  - [0x105BB20, .data, code_72060]
+  - [0x105BB80, .data, code_73640]
+  - [0x105BFC0, .data, code_74090]
+  - [0x105C070, .data, code_74290]
+  - [0x105C0A0, .data, code_74420]
+  - [0x105C0D0, .data, code_74910]
+  - [0x105C100, .data, code_74ED0]
+  - [0x105C130, .data, code_75480]
+  - [0x105C160, .data, code_75930]
+  - [0x105C190, .data, code_75E90]
+  - [0x105C1C0, .data, fx/common2score]
+  - [0x105C8B0, .data, fx/honeycarrierscore]
+  - [0x105C910, .data, fx/jinjoscore]
+  - [0x105CB00, .data, fx/lifescore]
+  - [0x105CB50, .data, fx/common3score]
+  - [0x105D1B0, .data, fx/healthscore]
+  - [0x105D200, .data, fx/airscore]
+  - [0x105D250, .data, gccube]
+  - [0x105D480, .data, mapModel]
+  - [0x105E0A0, .data, propModelList]
+  - [0x105E0B0, .data, gc/section]
+  - [0x105E5E0, .data, gc/sky]
+  - [0x105E9F0, .data, gc/transition]
+  - [0x105ECF0, .data, code_851D0]
+  - [0x105ED70, .data, gc/dialog]
+  - [0x105ED80, .data, gc/pauseMenu]
+  - [0x105EFD0, .data, code_8DC20]
+  - [0x105F060, .data, gc/zoombox]
+  - [0x10602E0, .data, code_91E10]
+  - [0x1060310, .data, minigame]
+  - [0x1060340, .data, gc/parade]
+  - [0x1060760, .data, code_94A20]
+  - [0x1060770, .data, code_956B0]
+  - [0x1060790, .data, code_98CB0]
+  - [0x10607A0, .data, code_9B180]
+  - [0x1060820, .data, code_9B650]
+  - [0x1060C60, .data, code_9B990]
+  - [0x1060DC0, .data, code_9D640]
+  - [0x1060F00, .data, code_9E370]
+  - [0x1060F70, .data, code_A4D00]
+  - [0x1061150, .data, code_A5BC0]
+  - [0x10611D0, .data, code_ABC00]
+  - [0x1062310, .data, gclights]
+  - [0x1062320, .data, code_AD110]
+  - [0x1062BF0, .data, gsworld]
+  - [0x1062C00, .data, code_AEDA0]
+  - [0x1062CE0, .data, modelRender]
+  - [0x1063380, .data, animationfile]
+  - [0x10633B0, .data, code_B3A80]
+  - [0x10633C0, .data, code_B5040]
+  - [0x1063460, .data, code_B62B0]
+  - [0x10647C0, .data, time]
+  - [0x10647D0, .data, commonParticle]
+  - [0x1064800, .data, code_B7F40]
+  - [0x1064810, .data, code_B9770]
+  - [0x1064860, .data, code_BD100]
+  - [0x1064870, .data, code_BE2C0]
+  - [0x1064880, .data, data_EAF40] #unreferenced
+  - [0x1064890, .data, demo]
+  - [0x10648A0, .data, code_C4320]
+  - [0x1064960, .data, code_C4F40]
+  - [0x10649D0, .data, code_C5440]
+  - [0x1064A40, .data, code_C8760]
+  - [0x1064A50, .data, lensflare]
+  - [0x1064F60, .data, code_C9F00]
+  - [0x1065010, .data, code_CBD10]
+  - [0x1065040, .data, code_CC1E0]
+  - [0x1065060, .data, code_CD6E0]
+  - [0x1065090, .data, code_CECD0]
+  - [0x10650A0, .data, code_CF090]
+  - [0x10650D0, .data, progressDialog]
+  - [0x1065190, .data, code_CF5F0]
+  - [0x10651B0, .data, ch/clankerwhipcrack]
+  - [0x10651E0, .data, ch/grillechompa]
+  - [0x1065210, .data, ch/clucker]
+  - [0x1065240, .data, ch/scarabbeetle]
+  - [0x10652E0, .data, code_D2180]
+  - [0x1065430, .data, ch/firefx]
+  - [0x1065460, .data, ch/drips]
+  - [0x10654F0, .data, ch/icecube]
+  - [0x1065580, .data, ch/ghost]
+  - [0x1065620, .data, ch/flotsam]
+  - [0x10656C0, .data, ch/skeleton]
+  - [0x1065740, .data, ch/seamangrublin]
+  - [0x10657C0, .data, ch/mummum]
+  - [0x1065840, .data, ch/chumpfish]
+  - [0x10658B0, .data, ch/termite]
+  - [0x1065920, .data, ch/gravestone]
+  - [0x1065A30, .data, ch/bat]
+  - [0x1065AA0, .data, ch/whipcrack]
+  - [0x1065AD0, .data, ch/betavent]
+  - [0x1065B50, .data, code_DA760]
+  - [0x1065B80, .data, code_DAAA0]
+  - [0x1065C80, .data, code_DB010]
+  - [0x1066760, .data, code_DC4B0]
+  - [0x1066790, .rodata, anctrl]
+  - [0x10667C0, .rodata, anim/sprite]
+  - [0x10667D0, .rodata, anseq]
+  - [0x10667F0, .rodata, ba/anim]
+  - [0x1066860, .rodata, snackerctl]
+  - [0x1066870, .rodata, playerutils]
+  - [0x1066910, .rodata, ba/marker]
+  - [0x1066D40, .rodata, code_6B30]
+  - [0x1066E30, .rodata, code_7060]
+  - [0x1066F60, .rodata, code_9450]
+  - [0x1066F90, .rodata, babuzz]
+  - [0x1066FA0, .rodata, code_9BD0]
+  - [0x1066FE0, .rodata, ba/model]
+  - [0x1067090, .rodata, ba/drone]
+  - [0x10670A0, .rodata, code_B850]
+  - [0x10670C0, .rodata, baeyes]
+  - [0x10670E0, .rodata, ba/falldamage]
+  - [0x1067100, .rodata, code_C4B0]
+  - [0x1067140, .rodata, code_D9B0]
+  - [0x1067150, .rodata, abilityprogress]
+  - [0x1067180, .rodata, code_EF50]
+  - [0x1067320, .rodata, ba/physics]
+  - [0x1067380, .rodata, ba/iFrame]
+  - [0x1067390, .rodata, pitch]
+  - [0x10673C0, .rodata, code_11040]
+  - [0x10673D0, .rodata, climb]
+  - [0x10673E0, .rodata, playermodel]
+  - [0x10675A0, .rodata, balookat]
+  - [0x10675B0, .rodata, roll]
+  - [0x10675D0, .rodata, yaw]
+  - [0x1067630, .rodata, code_12360]
+  - [0x1067660, .rodata, basfx]
+  - [0x1067690, .rodata, code_12F30]
+  - [0x10676A0, .rodata, bastick]
+  - [0x10676B0, .rodata, code_14420]
+  - [0x1067740, .rodata, hazards]
+  - [0x1067BA0, .rodata, modelappendages]
+  - [0x1067C40, .rodata, bs/ant]
+  - [0x1067C70, .rodata, bs/bBarge]
+  - [0x1067CB0, .rodata, bs/bbuster]
+  - [0x1067CF0, .rodata, bs/beeFly]
+  - [0x1067D20, .rodata, bs/beeMain]
+  - [0x1067D90, .rodata, bs/bEggAss]
+  - [0x1067DB0, .rodata, bs/bEggHead]
+  - [0x1067DD0, .rodata, bs/bFlap]
+  - [0x1067E40, .rodata, bs/bFlip]
+  - [0x1067E90, .rodata, bs/bFly]
+  - [0x1067EF0, .rodata, bs/bLongLeg]
+  - [0x1067F80, .rodata, bs/bPeck]
+  - [0x1067FB0, .rodata, bs/bShock]
+  - [0x1067FD0, .rodata, bs/bSwim]
+  - [0x1068040, .rodata, bs/bTrot]
+  - [0x10680B0, .rodata, bs/bWhirl]
+  - [0x10680E0, .rodata, bs/carry]
+  - [0x1068100, .rodata, bs/claw]
+  - [0x1068140, .rodata, bs/climb]
+  - [0x1068150, .rodata, bs/croc]
+  - [0x10681B0, .rodata, bs/crouch]
+  - [0x10681E0, .rodata, bs/die]
+  - [0x10681F0, .rodata, bs/droneenter]
+  - [0x1068200, .rodata, bs/dronegoto]
+  - [0x1068210, .rodata, bs/dronelook]
+  - [0x1068220, .rodata, bs/dronevanish]
+  - [0x1068230, .rodata, bs/dronexform]
+  - [0x10682E0, .rodata, bs/jig]
+  - [0x1068300, .rodata, bs/jump]
+  - [0x1068350, .rodata, bs/ow]
+  - [0x1068360, .rodata, bs/pumpkin]
+  - [0x10683E0, .rodata, bs/rebound]
+  - [0x10683F0, .rodata, bs/rest]
+  - [0x1068400, .rodata, bs/slide]
+  - [0x1068410, .rodata, bs/stand]
+  - [0x1068440, .rodata, bs/swim]
+  - [0x1068490, .rodata, bs/surf]
+  - [0x10684A0, .rodata, bs/talk]
+  - [0x10684B0, .rodata, bs/timeout]
+  - [0x10684C0, .rodata, bs/throw]
+  - [0x10684D0, .rodata, bs/turn]
+  - [0x10684F0, .rodata, bs/twirl]
+  - [0x1068510, .rodata, bs/walk]
+  - [0x10685A0, .rodata, bs/walrus]
+  - [0x1068600, .rodata, bs/washy]
+  - [0x1068660, .rodata, nc/cameranodelist]
+  - [0x10686B0, .rodata, code_33F90]
+  - [0x10686D0, .rodata, code_34310]
+  - [0x10686E0, .rodata, code_34790]
+  - [0x1068710, .rodata, nc/dynamicCamera]
+  - [0x1068860, .rodata, code_37E50]
+  - [0x1068880, .rodata, nc/dynamicCam10]
+  - [0x1068890, .rodata, nc/ba/die]
+  - [0x10688A0, .rodata, nc/dynamicCam5]
+  - [0x10688B0, .rodata, nc/ba/fly]
+  - [0x10688C0, .rodata, nc/dynamicCamC]
+  - [0x10688D0, .rodata, code_F8EAF0]
+  - [0x10688F0, .rodata, nc/dynamicCam13]
+  - [0x1068900, .rodata, nc/dynamicCam9]
+  - [0x1068920, .rodata, nc/dynamicCam12]
+  - [0x1068950, .rodata, nc/dynamicCam3]
+  - [0x1068960, .rodata, nc/dynamicCamA]
+  - [0x1068970, .rodata, spawnqueue]
+  - [0x10689C0, .rodata, ch/gameSelect]
+  - [0x1068D00, .rodata, ch/bubble]
+  - [0x1068D10, .rodata, ch/bigbutt]
+  - [0x1068DF0, .rodata, code_400F0]
+  - [0x1068E50, .rodata, ch/jiggy]
+  - [0x1068ED0, .rodata, ch/jigsawdance]
+  - [0x1068F40, .rodata, code_41460]
+  - [0x1068F70, .rodata, code_41FB0]
+  - [0x1068FB0, .rodata, ch/musicnote]
+  - [0x1068FC0, .rodata, code_42CB0]
+  - [0x1068FD0, .rodata, ch/trainers]
+  - [0x1068FE0, .rodata, code_43800]
+  - [0x1068FF0, .rodata, ch/crab]
+  - [0x1069040, .rodata, code_45310]
+  - [0x10690C0, .rodata, ch/jinjo]
+  - [0x1069130, .rodata, ch/beehive]
+  - [0x1069140, .rodata, ch/beeswarm]
+  - [0x10691A0, .rodata, ch/shrapnel]
+  - [0x10691C0, .rodata, ch/gloop]
+  - [0x10691D0, .rodata, ch/mumbo]
+  - [0x1069280, .rodata, code_4C020]
+  - [0x10698A0, .rodata, ch/badShad]
+  - [0x10698B0, .rodata, code_50490]
+  - [0x10698C0, .rodata, levelcollectible]
+  - [0x1069900, .rodata, ch/piranhaWaterParticles]
+  - [0x1069910, .rodata, code_51950]
+  - [0x1069920, .rodata, ch/mole]
+  - [0x10699C0, .rodata, code_53C10]
+  - [0x1069A30, .rodata, code_54D50]
+  - [0x1069A50, .rodata, code_55180]
+  - [0x1069A60, .rodata, gc/gameoversign]
+  - [0x1069A70, .rodata, ch/overlaypressstart]
+  - [0x1069A80, .rodata, ch/overlaynocontroller]
+  - [0x1069A90, .rodata, ch/bottlesbonus]
+  - [0x1069B00, .rodata, ch/mumboshandwithpicture]
+  - [0x1069B20, .rodata, code_581D0]
+  - [0x1069B30, .rodata, ch/bottlesbonuscursor]
+  - [0x1069B90, .rodata, code_599E0]
+  - [0x1069BA0, .rodata, ch/mumbotoken]
+  - [0x1069BB0, .rodata, ch/snacker]
+  - [0x1069C00, .rodata, ch/snowman]
+  - [0x1069C30, .rodata, ch/snowball]
+  - [0x1069C60, .rodata, code_5C240]
+  - [0x1069C70, .rodata, code_5C870]
+  - [0x1069CE0, .rodata, code_5FD90]
+  - [0x1069CF0, .rodata, code_66FB0]
+  - [0x1069D00, .rodata, dustemitter]
+  - [0x1069D10, .rodata, particle]
+  - [0x1069D30, .rodata, code_6A4B0]
+  - [0x1069D40, .rodata, code_6B030]
+  - [0x1069D50, .rodata, fx/sparkle]
+  - [0x1069D70, .rodata, code_6CEC0]
+  - [0x1069D80, .rodata, code_6D030]
+  - [0x1069D90, .rodata, code_6D270]
+  - [0x1069DA0, .rodata, print]
+  - [0x1069E20, .rodata, code_70F20]
+  - [0x1069E80, .rodata, code_71820]
+  - [0x1069EA0, .rodata, code_72060]
+  - [0x1069EC0, .rodata, code_73640]
+  - [0x1069EF0, .rodata, code_74420]
+  - [0x1069F00, .rodata, fx/common2score]
+  - [0x1069F10, .rodata, fx/honeycarrierscore]
+  - [0x1069F60, .rodata, fx/jinjoscore]
+  - [0x1069FC0, .rodata, fx/common3score]
+  - [0x1069FE0, .rodata, fx/healthscore]
+  - [0x1069FF0, .rodata, fx/airscore]
+  - [0x106A010, .rodata, gccube]
+  - [0x106A0D0, .rodata, mapModel]
+  - [0x106A290, .rodata, propModelList]
+  - [0x106A2A0, .rodata, gc/section]
+  - [0x106AFA0, .rodata, gc/sky]
+  - [0x106AFB0, .rodata, gc/transition]
+  - [0x106B010, .rodata, code_85800]
+  - [0x106B030, .rodata, gc/dialog]
+  - [0x106B0A0, .rodata, gc/pauseMenu]
+  - [0x106B640, .rodata, gc/zoombox] 
+  - [0x106B710, .rodata, code_91E10]
+  - [0x106B750, .rodata, minigame]
+  - [0x106B770, .rodata, gc/parade]
+  - [0x106BB20, .rodata, code_94A20]
+  - [0x106BB30, .rodata, code_956B0]
+  - [0x106BB40, .rodata, code_9A9D0]
+  - [0x106BB70, .rodata, code_9B180]
+  - [0x106BB80, .rodata, code_9C170]
+  - [0x106BBE0, .rodata, code_9E370] 
+  - [0x106BC60, .rodata, code_A4D00]
+  - [0x106BC90, .rodata, code_A5BC0]
+  - [0x106BCB0, .rodata, code_AD110]
+  - [0x106BCD0, .rodata, skeletalanim]
+  - [0x106BCE0, .rodata, code_AEDA0]
+  - [0x106BD30, .rodata, modelRender]
+  - [0x106BD40, .rodata, animationfile]
+  - [0x106BD50, .rodata, string]
+  - [0x106BD70, .rodata, code_B6C60]
+  - [0x106BD80, .rodata, time]
+  - [0x106BDB0, .rodata, code_B9090]
+  - [0x106BDE0, .rodata, code_B9770]
+  - [0x106BE70, .rodata, code_BD100]
+  - [0x106BE90, .rodata, code_BDCC0]
+  - [0x106BEB0, .rodata, code_BE2C0]
+  - [0x106BEF0, .rodata, code_BEF20]
+  - [0x106BEF0, .rodata, code_C0E60]
+  - [0x106BF40, .rodata, rand]
+  - [0x106BF60, .rodata, code_C3A40]
+  - [0x106BF70, .rodata, code_C4320]
+  - [0x106BF90, .rodata, code_C5AF0]
+  - [0x106BFB0, .rodata, code_C5CC0]
+  - [0x106BFC0, .rodata, code_C5F00]
+  - [0x106BFF0, .rodata, code_C62B0]
+  - [0x106C020, .rodata, code_C76D0]
+  - [0x106C060, .rodata, code_C7CC0]
+  - [0x106C0A0, .rodata, code_C8230]
+  - [0x106C0B0, .rodata, code_C8360]
+  - [0x106C0C0, .rodata, code_C8490]
+  - [0x106C0E0, .rodata, code_C8760]
+  - [0x106C0F0, .rodata, code_C89C0]
+  - [0x106C130, .rodata, lensflare]
+  - [0x106C140, .rodata, code_C9F00]
+  - [0x106C170, .rodata, code_CB050]
+  - [0x106C1E0, .rodata, code_CB610]
+  - [0x106C200, .rodata, code_CBD10]
+  - [0x106C220, .rodata, code_CC1E0]
+  - [0x106C240, .rodata, code_CD0A0]
+  - [0x106C260, .rodata, code_CD3F0]
+  - [0x106C270, .rodata, code_CD6E0]
+  - [0x106C2B0, .rodata, code_CECD0]
+  - [0x106C2D0, .rodata, code_CF090]
+  - [0x0106C2E0, .rodata, ch/clankerwhipcrack]
+  - [0x0106C300, .rodata, ch/grillechompa]
+  - [0x0106C350, .rodata, ch/clucker]
+  - [0x0106C3F0, .rodata, ch/scarabbeetle]
+  - [0x0106C470, .rodata, code_D2180]
+  - [0x0106C480, .rodata, ch/firefx]
+  - [0x0106C4C0, .rodata, ch/drips]
+  - [0x0106C4E0, .rodata, ch/icecube]
+  - [0x0106C590, .rodata, ch/ghost]
+  - [0x0106C600, .rodata, ch/flotsam]
+  - [0x0106C640, .rodata, ch/skeleton]
+  - [0x0106C650, .rodata, ch/mummum]
+  - [0x0106C660, .rodata, ch/chumpfish]
+  - [0x0106C6A0, .rodata, ch/termite]
+  - [0x0106C710, .rodata, ch/gravestone]
+  - [0x0106C7B0, .rodata, ch/bat]
+  - [0x0106C850, .rodata, ch/whipcrack]
+  - [0x0106C870, .rodata, ch/betavent]
+  - [0x0106C880, .rodata, code_DA760]
+  - [0x0106C8A0, .rodata, code_DB010]
+  - [0x0106C980, .bss, checksums]
+  - [0x0106C980, .bss, anim/sprite]
+  - [0x0106C980, .bss, animcache]
+  - [0x0106C980, .bss, code_1550]
+  - [0x0106C980, .bss, anseq]
+  - [0x0106C980, .bss, ba/anim]
+  - [0x0106C980, .bss, snackerctl]
+  - [0x0106C980, .bss, playerutils]
+  - [0x0106C980, .bss, ba/marker]
+  - [0x0106C980, .bss, code_6B30]
+  - [0x0106C980, .bss, code_7060]
+  - [0x0106C980, .bss, ba/flap]
+  - [0x0106C980, .bss, code_90E0]
+  - [0x0106C980, .bss, code_9290]
+  - [0x0106C980, .bss, code_9450]
+  - [0x0106C980, .bss, babuzz]
+  - [0x0106C980, .bss, code_9BD0]
+  - [0x0106C980, .bss, code_A600]
+  - [0x0106C980, .bss, statetimer]
+  - [0x0106C980, .bss, ba/model]
+  - [0x0106C980, .bss, ba/drone]
+  - [0x0106C980, .bss, eggshatter]
+  - [0x0106C980, .bss, baeyes]
+  - [0x0106C980, .bss, ba/falldamage]
+  - [0x0106C980, .bss, baflag]
+  - [0x0106C980, .bss, code_C4B0]
+  - [0x0106C980, .bss, ba/carry]
+  - [0x0106C980, .bss, code_D9B0]
+  - [0x0106C980, .bss, bainput]
+  - [0x0106C980, .bss, bakey]
+  - [0x0106C980, .bss, abilityprogress]
+  - [0x0106C980, .bss, bsmethods]
+  - [0x0106C980, .bss, babounds]
+  - [0x0106C980, .bss, code_EF50]
+  - [0x0106C980, .bss, ba/physics]
+  - [0x0106C980, .bss, ba/iFrame]
+  - [0x0106C980, .bss, pitch]
+  - [0x0106C980, .bss, code_11040]
+  - [0x0106C980, .bss, climb]
+  - [0x0106C980, .bss, playerposition]
+  - [0x0106C980, .bss, playermodel]
+  - [0x0106C980, .bss, code_117D0]
+  - [0x0106C980, .bss, balookat]
+  - [0x0106C980, .bss, roll]
+  - [0x0106C980, .bss, yaw]
+  - [0x0106C980, .bss, code_12360]
+  - [0x0106C980, .bss, basfx]
+  - [0x0106C980, .bss, code_12F30]
+  - [0x0106C980, .bss, bsList]
+  - [0x0106C980, .bss, code_13780]
+  - [0x0106C980, .bss, bsStoredState]
+  - [0x0106C980, .bss, code_13A00]
+  - [0x0106C980, .bss, bastick]
+  - [0x0106C980, .bss, code_14420]
+  - [0x0106C980, .bss, code_15F20]
+  - [0x0106C980, .bss, hazards]
+  - [0x0106C980, .bss, modelappendages]
+  - [0x0106C980, .bss, batimer]
+  - [0x0106C980, .bss, bs/ant]
+  - [0x0106C980, .bss, bs/bBarge]
+  - [0x0106C980, .bss, bs/bbuster]
+  - [0x0106C980, .bss, bs/beeFly]
+  - [0x0106C980, .bss, bs/beeMain]
+  - [0x0106C980, .bss, bs/bEggAss]
+  - [0x0106C980, .bss, bs/bEggHead]
+  - [0x0106C980, .bss, bs/bFlap]
+  - [0x0106C980, .bss, bs/bFlip]
+  - [0x0106C980, .bss, bs/bFly]
+  - [0x0106C980, .bss, bs/bLongLeg]
+  - [0x0106C980, .bss, bs/bPeck]
+  - [0x0106C980, .bss, bs/bShock]
+  - [0x0106C980, .bss, bs/bSwim]
+  - [0x0106C980, .bss, bs/bTrot]
+  - [0x0106C980, .bss, bs/bWhirl]
+  - [0x0106C980, .bss, bs/claw]
+  - [0x0106C980, .bss, bs/climb]
+  - [0x0106C980, .bss, bs/croc]
+  - [0x0106C980, .bss, bs/crouch]
+  - [0x0106C980, .bss, bs/die]
+  - [0x0106C980, .bss, bs/droneenter]
+  - [0x0106C980, .bss, bs/dronegoto]
+  - [0x0106C980, .bss, bs/dronevanish]
+  - [0x0106C980, .bss, bs/dronexform]
+  - [0x0106C980, .bss, bs/jig]
+  - [0x0106C980, .bss, bs/jump]
+  - [0x0106C980, .bss, bs/ow]
+  - [0x0106C980, .bss, bs/pumpkin]
+  - [0x0106C980, .bss, bs/rebound]
+  - [0x0106C980, .bss, bs/sled]
+  - [0x0106C980, .bss, bs/slide]
+  - [0x0106C980, .bss, bs/splat]
+  - [0x0106C980, .bss, bs/stand]
+  - [0x0106C980, .bss, bs/swim]
+  - [0x0106C980, .bss, bs/surf]
+  - [0x0106C980, .bss, bs/talk]
+  - [0x0106C980, .bss, bs/throw]
+  - [0x0106C980, .bss, bs/turn]
+  - [0x0106C980, .bss, bs/twirl]
+  - [0x0106C980, .bss, bs/walk]
+  - [0x0106C980, .bss, bs/walrus]
+  - [0x0106C980, .bss, bs/washy]
+  - [0x0106C980, .bss, nc/cameranodelist]
+  - [0x0106C980, .bss, code_33C30]
+  - [0x0106C980, .bss, nc/staticCamera]
+  - [0x0106C980, .bss, code_34310]
+  - [0x0106C980, .bss, code_34790]
+  - [0x0106C980, .bss, code_35520]
+  - [0x0106C980, .bss, nc/dynamicCamera]
+  - [0x0106C980, .bss, code_379B0]
+  - [0x0106C980, .bss, nc/randomCamera]
+  - [0x0106C980, .bss, code_37E50]
+  - [0x0106C980, .bss, nc/dynamicCam10]
+  - [0x0106C980, .bss, nc/dynamicCam5]
+  - [0x0106C980, .bss, nc/dynamicCam11]
+  - [0x0106C980, .bss, nc/dynamicCam8]
+  - [0x0106C980, .bss, nc/ba/fly]
+  - [0x0106C980, .bss, nc/dynamicCamC]
+  - [0x0106C980, .bss, code_F8EAF0]
+  - [0x0106C980, .bss, nc/dynamicCamB]
+  - [0x0106C980, .bss, nc/dynamicCam13]
+  - [0x0106C980, .bss, nc/dynamicCam9]
+  - [0x0106C980, .bss, nc/dynamicCam12]
+  - [0x0106C980, .bss, nc/dynamicCam3]
+  - [0x0106C980, .bss, code_3B2C0]
+  - [0x0106C980, .bss, nc/dynamicCamF]
+  - [0x0106C980, .bss, nc/ba/1p]
+  - [0x0106C980, .bss, ch/gameSelect]
+  - [0x0106C980, .bss, code_41460]
+  - [0x0106C980, .bss, code_41FB0]
+  - [0x0106C980, .bss, code_42CB0]
+  - [0x0106C980, .bss, mapspecificflags]
+  - [0x0106C980, .bss, ch/beeswarm]
+  - [0x0106C980, .bss, ch/mumbo]
+  - [0x0106C980, .bss, code_4C020]
+  - [0x0106C980, .bss, ch/badShad]
+  - [0x0106C980, .bss, ch/climbBase]
+  - [0x0106C980, .bss, gc/gameoversign]
+  - [0x0106C980, .bss, gc/theendsign]
+  - [0x0106C980, .bss, gc/banjokazooiesign]
+  - [0x0106C980, .bss, ch/overlaycopyright]
+  - [0x0106C980, .bss, ch/overlaypressstart]
+  - [0x0106C980, .bss, ch/overlaynocontroller]
+  - [0x0106C980, .bss, ch/bottlesbonus]
+  - [0x0106C980, .bss, ch/mumboshandwithpicture]
+  - [0x0106C980, .bss, code_581D0]
+  - [0x0106C980, .bss, ch/bottlesbonuscursor]
+  - [0x0106C980, .bss, ch/mumbotoken]
+  - [0x0106C980, .bss, ch/snacker]
+  - [0x0106C980, .bss, ch/snowball]
+  - [0x0106C980, .bss, mapsavestate]
+  - [0x0106C980, .bss, code_5C240]
+  - [0x0106C980, .bss, code_5C870]
+  - [0x0106C980, .bss, code_5DBC0]
+  - [0x0106C980, .bss, code_5FD90]
+  - [0x0106C980, .bss, code_637D0]
+  - [0x0106C980, .bss, code_654C0]
+  - [0x0106C980, .bss, code_66D90]
+  - [0x0106C980, .bss, gc/bound]
+  - [0x0106C980, .bss, dustemitter]
+  - [0x0106C980, .bss, particle]
+  - [0x0106C980, .bss, particleemittermanager]
+  - [0x0106C980, .bss, code_6AEF0]
+  - [0x0106C980, .bss, code_6B030]
+  - [0x0106C980, .bss, fx/ripple]
+  - [0x0106C980, .bss, code_6CD20]
+  - [0x0106C980, .bss, code_6CEC0]
+  - [0x0106C980, .bss, code_6D030]
+  - [0x0106C980, .bss, code_6D270]
+  - [0x0106C980, .bss, print]
+  - [0x0106C980, .bss, code_70C30]
+  - [0x0106C980, .bss, code_72060]
+  - [0x0106C980, .bss, code_72B10]
+  - [0x0106C980, .bss, code_73640]
+  - [0x0106C980, .bss, code_74420]
+  - [0x0106C980, .bss, code_74910]
+  - [0x0106C980, .bss, code_74ED0]
+  - [0x0106C980, .bss, code_75480]
+  - [0x0106C980, .bss, code_75930]
+  - [0x0106C980, .bss, code_75E90]
+  - [0x0106C980, .bss, fx/common1score]
+  - [0x0106C980, .bss, fx/honeycarrierscore]
+  - [0x0106C980, .bss, fx/jinjoscore]
+  - [0x0106C980, .bss, fx/lifescore]
+  - [0x0106C980, .bss, fx/healthscore]
+  - [0x0106C980, .bss, fx/airscore]
+  - [0x0106C980, .bss, gccube]
+  - [0x0106C980, .bss, mapModel]
+  - [0x0106C980, .bss, propModelList]
+  - [0x0106C980, .bss, gc/section]
+  - [0x0106C980, .bss, gc/sky]
+  - [0x0106C980, .bss, gc/transition]
+  - [0x0106C980, .bss, code_851D0]
+  - [0x0106C980, .bss, code_857B0]
+  - [0x0106C980, .bss, code_85800]
+  - [0x0106C980, .bss, gc/dialog]
+  - [0x0106C980, .bss, gc/pauseMenu]
+  - [0x0106C980, .bss, code_8DC20]
+  - [0x0106C980, .bss, gc/zoombox]
+  - [0x0106C980, .bss, code_91E10]
+  - [0x0106C980, .bss, gc/parade]
+  - [0x0106C980, .bss, code_94620]
+  - [0x0106C980, .bss, code_94780]
+  - [0x0106C980, .bss, code_956B0]
+  - [0x0106C980, .bss, code_98CB0]
+  - [0x0106C980, .bss, quizquestionaskedbitfield]
+  - [0x0106C980, .bss, code_999A0]
+  - [0x0106C980, .bss, jiggyscore]
+  - [0x0106C980, .bss, honeycombscore]
+  - [0x0106C980, .bss, mumboscore]
+  - [0x0106C980, .bss, code_9A740]
+  - [0x0106C980, .bss, code_9A9D0]
+  - [0x0106C980, .bss, levelspecificflags]
+  - [0x0106C980, .bss, code_9B180]
+  - [0x0106C980, .bss, code_9B650]
+  - [0x0106C980, .bss, code_9B990]
+  - [0x0106C980, .bss, code_9C170]
+  - [0x0106C980, .bss, timedfuncqueue]
+  - [0x0106C980, .bss, code_9E370]
+  - [0x0106C980, .bss, code_A4D00]
+  - [0x0106C980, .bss, code_A5BC0]
+  - [0x0106C980, .bss, code_ABC00]
+  - [0x0106C980, .bss, gclights]
+  - [0x0106C980, .bss, code_AD110]
+  - [0x0106C980, .bss, gsworld]
+  - [0x0106C980, .bss, code_AE290]
+  - [0x0106C980, .bss, code_AEDA0]
+  - [0x0106C980, .bss, modelRender]
+  - [0x0106C980, .bss, code_B3A80]
+  - [0x0106C980, .bss, code_B5040]
+  - [0x0106C980, .bss, code_B5E00]
+  - [0x0106C980, .bss, code_B62B0]
+  - [0x0106C980, .bss, code_B6C60]
+  - [0x0106C980, .bss, time]
+  - [0x0106C980, .bss, commonParticle]
+  - [0x0106C980, .bss, code_B8020]
+  - [0x0106C980, .bss, code_B8860]
+  - [0x0106C980, .bss, code_B9770]
+  - [0x0106C980, .bss, code_BD100]
+  - [0x0106C980, .bss, code_BDCC0]
+  - [0x0106C980, .bss, code_BEF20]
+  - [0x0106C980, .bss, code_C0E60]
+  - [0x0106C980, .bss, animtexturecache]
+  - [0x0106C980, .bss, demo]
+  - [0x0106C980, .bss, rand]
+  - [0x0106C980, .bss, code_C4320]
+  - [0x0106C980, .bss, code_C4F40]
+  - [0x0106C980, .bss, code_C5440]
+  - [0x0106C980, .bss, code_C89C0]
+  - [0x0106C980, .bss, lensflare]
+  - [0x0106C980, .bss, code_C9E70]
+  - [0x0106C980, .bss, code_C9F00]
+  - [0x0106C980, .bss, commonParticleTypeMap ]
+  - [0x0106C980, .bss, code_CBBF0 ]
+  - [0x0106C980, .bss, code_CD0A0 ]
+  - [0x0106C980, .bss, code_CD6E0 ]
+- name: CC
+  dir: CC
+  type: code
+  start: 0x0106C980
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x0106C980, c, ch/clankerscrew]
+  - [0x0106C980, c, ch/clankerkey] #Done
+  - [0x0106C980, c, ch/clankertoothext] #Done
+  - [0x0106C980, c, ch/tooth] #Done
+  - [0x0106C980, c, code_13C0] #DONE
+  - [0x0106C980, c, ccspawnqueue] #Done
+  - [0x0106C980, c, ma/clankerrings] #Done
+  - [0x0106C980, c, ma/clanker] #DONE
+  - [0x0106C980, c, ch/sawblade] #Done
+  - [0x0106C980, c, ch/ccgrates] #Done
+  - [0x01070030, .data, ch/clankerscrew]
+  - [0x01070030, .data, ch/clankerkey]
+  - [0x01070030, .data, ch/clankertoothext]
+  - [0x01070030, .data, ch/tooth]
+  - [0x01070030, .data, crc]
+  - [0x01070030, .data, ma/clankerrings]
+  - [0x01070030, .data, ma/clanker]
+  - [0x01070030, .data, ch/sawblade]
+  - [0x01070030, .data, ch/ccgrates]
+  - [0x01070440, .rodata, ch/clankerscrew]
+  - [0x01070440, .rodata, ch/clankerkey]
+  - [0x01070440, .rodata, ch/tooth]
+  - [0x01070440, .rodata, ma/clankerrings]
+  - [0x01070440, .rodata, ma/clanker]
+  - [0x01070500, .bss, checksums]
+  - [0x01070500, .bss, ch/clankertoothext]
+  - [0x01070500, .bss, ma/clankerrings]
+  - [0x01070500, .bss, ma/clanker]
+- name: GV
+  dir: GV
+  type: code
+  start: 0x01070500
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x01070500, c, ch/toots]       #DONE
+  - [0x01070500, c, ch/ancientone]   #DONE
+  - [0x01070500, c, ch/gobi1]   #DONE
+  - [0x01070500, c, ch/gobi2] #DONE
+  - [0x01070500, c, ch/gobi3] #DONE
+  - [0x01070500, c, ch/gobirope] #DONE
+  - [0x01070500, c, ch/gobirock] #DONE
+  - [0x01070500, c, ch/trunker] #DONE
+  - [0x01070500, c, magiccarpetshadow] #DONE
+  - [0x01070500, c, ch/sarcophagus] #DONE
+  - [0x01070500, c, code_3630] #DONE
+  - [0x01070500, c, ch/eggpot] #DONE
+  - [0x01070500, c, crc] #DONE
+  - [0x01070500, c, code_3BB0] #DONE
+  - [0x01070500, c, magiccarpet2] #DONE
+  - [0x01070500, c, code_43B0] #DONE
+  - [0x01070500, c, ch/slappa] #DONE
+  - [0x01070500, c, ch/grabba] #DONE
+  - [0x01070500, c, code_61E0] #DONE
+  - [0x01070500, c, code_6370] #DONE
+  - [0x01070500, c, sandybutteggtoll] #DONE
+  - [0x01070500, c, code_7060] #DONE
+  - [0x01070500, c, ch/histup] #DONE
+  - [0x01070500, c, code_7D50] #DONE
+  - [0x01070500, c, code_7DB0] #DONE
+  - [0x01070500, c, code_7FC0] #DONE
+  - [0x01070500, c, gvspawnqueue] #DONE
+  - [0x01070500, c, ch/mazectrl] #DONE
+  - [0x01070500, c, ch/buriedpyramid] #DONE
+  - [0x01070500, c, code_9B70] #DONE
+  - [0x01070500, c, code_9C10] #DONE
+  - [0x01070500, c, matchinggame] #DONE
+  - [0x01070500, c, waterctrl] #DONE
+  - [0x01070500, .data, ch/toots]
+  - [0x01070500, .data, ch/ancientone]
+  - [0x01070500, .data, ch/gobi1]
+  - [0x01070500, .data, ch/gobi2]
+  - [0x01070500, .data, ch/gobi3]
+  - [0x01070500, .data, ch/gobirope]
+  - [0x01070500, .data, ch/gobirock]
+  - [0x01070500, .data, ch/trunker]
+  - [0x01070500, .data, magiccarpetshadow]
+  - [0x01070500, .data, ch/sarcophagus]
+  - [0x01070500, .data, code_3630]
+  - [0x01070500, .data, ch/eggpot]
+  - [0x01070500, .data, crc]
+  - [0x01070500, .data, code_3BB0]
+  - [0x01070500, .data, magiccarpet2]
+  - [0x01070500, .data, code_43B0]
+  - [0x01070500, .data, ch/slappa]
+  - [0x01070500, .data, ch/grabba]
+  - [0x01070500, .data, code_61E0]
+  - [0x01070500, .data, code_6370]
+  - [0x01070500, .data, sandybutteggtoll]
+  - [0x01070500, .data, code_7060]
+  - [0x01070500, .data, ch/histup]
+  - [0x01070500, .data, code_7DB0]
+  - [0x01070500, .data, code_7FC0]
+  - [0x01070500, .data, gvspawnqueue]
+  - [0x01070500, .data, ch/mazectrl]
+  - [0x01070500, .data, ch/buriedpyramid]
+  - [0x01070500, .data, matchinggame]
+  - [0x01070500, .rodata, ch/ancientone]
+  - [0x01070500, .rodata, ch/gobi1]
+  - [0x01070500, .rodata, ch/gobi2]
+  - [0x01070500, .rodata, ch/gobi3]
+  - [0x01070500, .rodata, ch/gobirock]
+  - [0x01070500, .rodata, ch/sarcophagus]
+  - [0x01070500, .rodata, code_3BB0]
+  - [0x01070500, .rodata, magiccarpet2]
+  - [0x01070500, .rodata, code_43B0]
+  - [0x01070500, .rodata, ch/slappa]
+  - [0x01070500, .rodata, ch/grabba]
+  - [0x01070500, .rodata, code_6370]
+  - [0x01070500, .rodata, code_7060]
+  - [0x01070500, .rodata, ch/histup]
+  - [0x01070500, .rodata, gvspawnqueue]
+  - [0x01070500, .rodata, ch/mazectrl]
+  - [0x01070500, .rodata, ch/buriedpyramid]
+  - [0x01070500, .rodata, matchinggame]
+  - [0x01070500, .rodata, waterctrl]
+  - [0x01070500, .bss, checksums]
+  - [0x01070500, .bss, ch/toots]
+  - [0x01070500, .bss, ch/gobi1]
+  - [0x01070500, .bss, ch/gobi2]
+  - [0x01070500, .bss, ch/gobirock]
+  - [0x01070500, .bss, ch/slappa]
+  - [0x01070500, .bss, ch/grabba]
+  - [0x01070500, .bss, code_61E0]
+  - [0x01070500, .bss, sandybutteggtoll]
+  - [0x01070500, .bss, code_7D50]
+  - [0x01070500, .bss, gvspawnqueue]
+  - [0x01070500, .bss, code_9C10]
+  - [0x01070500, .bss, matchinggame]
+  - [0x01070500, .bss, waterctrl]
+- name: MMM
+  dir: MMM
+  type: code
+  start: 0x0107bb30
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x0107bb30, c, ch/loggo]  #DONE
+  - [0x0107bb30, c, ch/napper] #DONE
+  - [0x0107bb30, c, ch/cemetarypot]  #DONE
+  - [0x0107bb30, c, ch/motzhand] #DONE
+  - [0x0107bb30, c, ch/portraitchompa]  #DONE
+  - [0x0107bb30, c, mmmspawnqueue] #DONE
+  - [0x0107bb30, c, ch/portrait] #DONE
+  - [0x0107bb30, c, code_3120] #DONE
+  - [0x0107bb30, c, code_3420] #DONE
+  - [0x0107bb30, c, crc] #DONE
+  - [0x0107bb30, c, code_3D50] #DONE
+  - [0x0107bb30, c, ch/tumblar] #DONE
+  - [0x0107bb30, c, code_5000] #DONE
+  - [0x0107bb30, .data, ch/loggo]
+  - [0x0107bb30, .data, ch/napper]
+  - [0x0107bb30, .data, ch/cemetarypot]
+  - [0x0107bb30, .data, ch/motzhand]
+  - [0x0107bb30, .data, ch/portraitchompa]
+  - [0x0107bb30, .data, mmmspawnqueue]
+  - [0x0107bb30, .data, ch/portrait]
+  - [0x0107bb30, .data, code_3420]
+  - [0x0107bb30, .data, code_3D50]
+  - [0x0107bb30, .data, crc]
+  - [0x0107bb30, .data, code_5000]
+  - [0x0107bb30, .rodata, ch/loggo]
+  - [0x0107bb30, .rodata, ch/napper]
+  - [0x0107bb30, .rodata, ch/motzhand]
+  - [0x0107bb30, .rodata, ch/portraitchompa]
+  - [0x0107bb30, .rodata, mmmspawnqueue]
+  - [0x0107bb30, .rodata, code_3120]
+  - [0x0107bb30, .rodata, code_3420]
+  - [0x0107bb30, .rodata, code_3D50]
+  - [0x0107bb30, .rodata, ch/tumblar]
+  - [0x0107bb30, .rodata, code_5000]
+  - [0x0107bb30, .bss, checksums]
+  - [0x0107bb30, .bss, mmmspawnqueue]
+  - [0x0107bb30, .bss, code_3120]
+  - [0x0107bb30, .bss, code_3420]
+  - [0x0107bb30, .bss, code_3D50]
+- name: TTC
+  dir: TTC
+  type: code
+  start: 0x01081c00
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x01081c00, c, ch/clam]       #DONE
+  - [0x01081c00, c, ch/blubber] #DONE
+  - [0x01081c00, c, ch/nipper] #DONE
+  - [0x01081c00, c, code_26D0] #DONE
+  - [0x01081c00, c, ch/leaky] #DONE
+  - [0x01081c00, c, code_3040] #DONE
+  - [0x01081c00, c, ch/lockup] #DONE
+  - [0x01081c00, c, ch/treasurehunt] #DONE
+  - [0x01081c00, c, ma/castle] #DONE
+  - [0x01081c00, c, ch/treasure] #DONE
+  - [0x01081c00, .data, ch/clam]
+  - [0x01081c00, .data, ch/blubber]
+  - [0x01081c00, .data, ch/nipper]
+  - [0x01081c00, .data, code_26D0]
+  - [0x01081c00, .data, ch/leaky]
+  - [0x01081c00, .data, code_3040]
+  - [0x01081c00, .data, ch/lockup]
+  - [0x01081c00, .data, ch/treasurehunt]
+  - [0x01081c00, .data, ma/castle]
+  - [0x01081c00, .data, ch/treasure]
+  - [0x01081c00, .rodata, ch/clam]
+  - [0x01081c00, .rodata, ch/blubber]
+  - [0x01081c00, .rodata, ch/nipper]
+  - [0x01081c00, .rodata, code_26D0]
+  - [0x01081c00, .rodata, ch/leaky]
+  - [0x01081c00, .rodata, ch/lockup]
+  - [0x01081c00, .rodata, ch/treasurehunt]
+  - [0x01081c00, .rodata, ma/castle]
+  - [0x01081c00, .rodata, ch/treasure]
+  - [0x01081c00, .bss, checksums]
+  - [0x01081c00, .bss, code_3040]
+  - [0x01081c00, .bss, ch/treasurehunt]
+  - [0x01081c00, .bss, ma/castle]
+- name: MM
+  dir: MM
+  type: code
+  start: 0x01088f00
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x01088f00, c, ch/orangepad]
+  - [0x01088f00, c, ch/hut]
+  - [0x01088f00, c, ch/chimpystump]
+  - [0x01088f00, c, ch/conga]
+  - [0x01088f00, c, crc]
+  - [0x01088f00, c, ch/orange]
+  - [0x01088f00, c, ch/lmonkey] #chimpy
+  - [0x01088f00, c, mmspawnqueue]
+  - [0x01088f00, c, ch/grublin]
+  - [0x01088f00, c, ch/jujuhitbox]
+  - [0x01088f00, c, ch/juju]
+  - [0x01088f00, .data, ch/orangepad]
+  - [0x01088f00, .data, ch/hut]
+  - [0x01088f00, .data, ch/chimpystump]
+  - [0x01088f00, .data, ch/conga]
+  - [0x01088f00, .data, crc]
+  - [0x01088f00, .data, ch/orange]
+  - [0x01088f00, .data, ch/lmonkey]
+  - [0x01088f00, .data, ch/grublin]
+  - [0x01088f00, .data, ch/jujuhitbox]
+  - [0x01088f00, .data, ch/juju]
+  - [0x01088f00, .rodata, ch/orangepad]
+  - [0x01088f00, .rodata, ch/hut]
+  - [0x01088f00, .rodata, ch/conga]
+  - [0x01088f00, .rodata, ch/orange]
+  - [0x01088f00, .rodata, ch/lmonkey]
+  - [0x01088f00, .rodata, ch/grublin]
+  - [0x01088f00, .rodata, ch/jujuhitbox]
+  - [0x01088f00, .rodata, ch/juju]
+  - [0x01088f00, .bss, checksums]
+  - [0x01088f00, .bss, ch/hut]
+  - [0x01088f00, .bss, ch/juju]
+- name: BGS
+  dir: BGS
+  type: code
+  start: 0x0108c790
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  # # after: core2-data
+  subsegments:
+  - [0x0108c790, c, ch/flibbit] #DONE
+  - [0x0108c790, c, ch/pinkegg] #DONE
+  - [0x0108c790, c, ch/croctus] #DONE
+  - [0x0108c790, c, ch/tiptup] #DONE
+  - [0x0108c790, c, ch/choirturtle] #DONE
+  - [0x0108c790, c, mrvileminigame]
+  - [0x0108c790, c, ch/yumblie] #DONE
+  - [0x0108c790, c, ch/mrvile] #DONE
+  - [0x0108c790, c, ch/frogminigame] #DONE
+  - [0x0108c790, c, ch/yellowflibbit] #DONE
+  - [0x0108c790, c, ch/mudhut] #DONE
+  - [0x0108c790, c, ch/swampswitch] #DONE
+  - [0x0108c790, c, bgsspawnqueue] #DONE
+  - [0x0108c790, c, ch/tanktup]
+  - [0x0108c790, c, ch/tanktuplegs] #DONE
+  - [0x0108c790, c, ch/bigalligator] #DONE
+  - [0x0108c790, c, ch/leafboat] #DONE
+  - [0x0108c790, .data, ch/flibbit]
+  - [0x0108c790, .data, ch/pinkegg]
+  - [0x0108c790, .data, ch/croctus]
+  - [0x0108c790, .data, ch/tiptup]
+  - [0x0108c790, .data, ch/choirturtle]
+  - [0x0108c790, .data, mrvileminigame]
+  - [0x0108c790, .data, ch/yumblie]
+  - [0x0108c790, .data, ch/mrvile]
+  - [0x0108c790, .data, ch/frogminigame]
+  - [0x0108c790, .data, ch/yellowflibbit]
+  - [0x0108c790, .data, crc]
+  - [0x0108c790, .data, ch/mudhut]
+  - [0x0108c790, .data, ch/swampswitch]
+  - [0x0108c790, .data, ch/tanktup]
+  - [0x0108c790, .data, ch/tanktuplegs]
+  - [0x0108c790, .data, ch/bigalligator]
+  - [0x0108c790, .data, ch/leafboat]
+  - [0x0108c790, .rodata, ch/flibbit]
+  - [0x0108c790, .rodata, ch/croctus]
+  - [0x0108c790, .rodata, ch/tiptup]
+  - [0x0108c790, .rodata, ch/choirturtle]
+  - [0x0108c790, .rodata, mrvileminigame]
+  - [0x0108c790, .rodata, ch/yumblie]
+  - [0x0108c790, .rodata, ch/mrvile]
+  - [0x0108c790, .rodata, ch/frogminigame]
+  - [0x0108c790, .rodata, ch/yellowflibbit]
+  - [0x0108c790, .rodata, ch/mudhut]
+  - [0x0108c790, .rodata, ch/swampswitch]
+  - [0x0108c790, .rodata, ch/tanktup]
+  - [0x0108c790, .rodata, ch/tanktuplegs]
+  - [0x0108c790, .rodata, ch/leafboat]
+  - [0x0108c790, .bss, checksums]
+  - [0x0108c790, .bss, ch/frogminigame]
+- name: RBB
+  dir: RBB
+  type: code
+  start: 0x10975D0
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x10975D0, c, ch/eggtoll1]
+  - [0x1097C10, c, rbbspawnqueue]
+  - [0x1098270, c, code_CA0]
+  - [0x1098B40, c, code_1570]
+  - [0x1099590, c, ch/grimlet]
+  - [0x1099DE0, c, ch/cog]
+  - [0x109A070, c, ch/axle]
+  - [0x109A490, c, ch/enginefan]
+  - [0x109AAB0, c, ch/enginefanswitch]
+  - [0x109ACA0, c, ch/propellor]
+  - [0x109B2B0, c, ch/propellorswitch]
+  - [0x109B6F0, c, ch/engineparts]
+  - [0x109BDD0, c, ch/whistleswitch]
+  - [0x109C270, c, ch/whistle]
+  - [0x109C660, c, ch/whistlectrl]
+  - [0x109C8F0, c, ch/anchorswitch]
+  - [0x109CA90, c, ch/dolphin]
+  - [0x109D0B0, c, ch/anchor]
+  - [0x109D210, c, ch/anchorctrl]
+  - [0x109D510, c, ch/rarewareflag]
+  - [0x109D580, c, ch/bossboombox]
+  - [0x109F050, c, ch/bossboomboxctrl]
+  - [0x109F110, c, ch/bellbuoy]
+  - [0x109F5C0, c, ch/rowboat]
+  - [0x109FB10, c, ch/boombox]
+  - [0x10A0C60, c, code_9670]
+  - [0x10A0E30, c, code_9840]
+  - [0x10A0FE0, c, propellorctrl]
+  - [0x10A1250, .data, ch/eggtoll1]
+  - [0x10A12C0, .data, rbbspawnqueue]
+  - [0x10A1400, .data, code_CA0]
+  - [0x10A1470, .data, code_1570]
+  - [0x10A1580, .data, ch/grimlet]
+  - [0x10A15B0, .data, ch/cog]
+  - [0x10A1630, .data, ch/axle]
+  - [0x10A1730, .data, ch/enginefan]
+  - [0x10A18B0, .data, ch/enginefanswitch]
+  - [0x10A18E0, .data, ch/propellor]
+  - [0x10A1920, .data, ch/propellorswitch]
+  - [0x10A1960, .data, ch/engineparts]
+  - [0x10A1A70, .data, ch/whistleswitch]
+  - [0x10A1B50, .data, ch/whistle]
+  - [0x10A1C50, .data, ch/whistlectrl]
+  - [0x10A1C80, .data, ch/anchorswitch]
+  - [0x10A1CB0, .data, ch/dolphin]
+  - [0x10A1CE0, .data, ch/anchor]
+  - [0x10A1D10, .data, ch/anchorctrl]
+  - [0x10A1D40, .data, ch/rarewareflag]
+  - [0x10A1D70, .data, ch/bossboombox]
+  - [0x10A1EF0, .data, ch/bossboomboxctrl]
+  - [0x10A1F20, .data, ch/bellbuoy]
+  - [0x10A1F50, .data, ch/rowboat]
+  - [0x10A1F80, .data, ch/boombox]
+  - [0x10A2000, .data, code_9670]
+  - [0x10A2030, .data, code_9840]
+  - [0x10A2080, .rodata, rbbspawnqueue]
+  - [0x10A2090, .rodata, code_CA0]
+  - [0x10A20B0, .rodata, code_1570]
+  - [0x10A2110, .rodata, ch/grimlet]
+  - [0x10A2170, .rodata, ch/axle]
+  - [0x10A2180, .rodata, ch/enginefanswitch]
+  - [0x10A2190, .rodata, ch/propellor]
+  - [0x10A21B0, .rodata, ch/propellorswitch]
+  - [0x10A21C0, .rodata, ch/whistle]
+  - [0x10A21D0, .rodata, ch/whistlectrl]
+  - [0x10A21F0, .rodata, ch/dolphin]
+  - [0x10A22C0, .rodata, ch/anchor]
+  - [0x10A22D0, .rodata, ch/anchorctrl]
+  - [0x10A22E0, .rodata, ch/bossboombox]
+  - [0x10A2370, .rodata, ch/bellbuoy]
+  - [0x10A23A0, .rodata, ch/rowboat]
+  - [0x10A23F0, .rodata, ch/boombox]
+  - [0x10A2460, .rodata, code_9670]
+  - [0x10A2470, .bss, checksums]
+  - [0x10A2470, .bss, ch/bossboombox]
+  - [0x10A2470, .bss, ch/boombox]
+  - [0x10A2470, .bss, ch/boombox]
+  - [0x10A2470, .bss, code_9670]
+  - [0x10A2470, .bss, propellorctrl]
+- name: FP
+  dir: FP
+  type: code
+  start: 0x010a2470
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010a2470, c, ch/scarfsled]       #DONE
+  - [0x010a2470, c, ch/racesled]   #DONE
+  - [0x010a2470, c, ch/snowmanbutton]   #DONE
+  - [0x010a2470, c, ch/xmastree]   #DONE
+  - [0x010a2470, c, ch/boggy1] #DONE
+  - [0x010a2470, c, ch/boggyraceflag1] #DONE
+  - [0x010a2470, c, ch/boggyraceflag2] #DONE
+  - [0x010a2470, c, ch/boggy2] #DONE
+  - [0x010a2470, c, ch/bearcub] #DONE
+  - [0x010a2470, c, ma/snowy] #DONE
+  - [0x010a2470, c, ma/snowbutton] #DONE
+  - [0x010a2470, c, ma/slalom] #DONE
+  - [0x010a2470, c, ch/twinkly] 
+  - [0x010a2470, c, ch/twinklybox] #DONE
+  - [0x010a2470, c, ch/twinklymuncher] #DONE
+  - [0x010a2470, c, ch/xmastreeswitch] #DONE
+  - [0x010a2470, c, ch/xmastreestar] #DONE
+  - [0x010a2470, c, ch/present] #DONE
+  - [0x010a2470, c, ch/wozza] #DONE
+  - [0x010a2470, c, ch/wozzasjig] #DONE
+  - [0x010a2470, c, ch/boggy3] #DONE
+  - [0x010a2470, c, code_A1C0] #DONE
+  - [0x010a2470, c, ch/cavewozza] #DONE
+  - [0x010a2470, c, ch/xmastreeice] #DONE
+  - [0x010a2470, c, ch/xmastreeeggtoll] #DONE
+  - [0x010a2470, c, fpspawnqueue] #DONE
+  - [0x010a2470, c, code_B4D0] #DONE
+  - [0x010a2470, .data, ch/scarfsled]
+  - [0x010a2470, .data, ch/racesled]
+  - [0x010a2470, .data, ch/snowmanbutton]
+  - [0x010a2470, .data, ch/xmastree]
+  - [0x010a2470, .data, ch/boggy1]
+  - [0x010a2470, .data, ch/boggyraceflag1]
+  - [0x010a2470, .data, ch/boggyraceflag2]
+  - [0x010a2470, .data, ch/boggy2]
+  - [0x010a2470, .data, ch/bearcub]
+  - [0x010a2470, .data, ma/snowy]
+  - [0x010a2470, .data, ma/snowbutton]
+  - [0x010a2470, .data, ma/slalom]
+  - [0x010a2470, .data, ch/twinkly]
+  - [0x010a2470, .data, ch/twinklybox]
+  - [0x010a2470, .data, ch/twinklymuncher]
+  - [0x010a2470, .data, ch/xmastreeswitch]
+  - [0x010a2470, .data, ch/xmastreestar]
+  - [0x010a2470, .data, ch/present]
+  - [0x010a2470, .data, ch/wozza]
+  - [0x010a2470, .data, ch/wozzasjig]
+  - [0x010a2470, .data, ch/boggy3]
+  - [0x010a2470, .data, code_A1C0]
+  - [0x010a2470, .data, ch/cavewozza]
+  - [0x010a2470, .data, ch/xmastreeice]
+  - [0x010a2470, .data, ch/xmastreeeggtoll]
+  - [0x010a2470, .data, fpspawnqueue]
+  - [0x010a2470, .rodata, ch/scarfsled]
+  - [0x010a2470, .rodata, ch/xmastree]
+  - [0x010a2470, .rodata, ch/boggy1]
+  - [0x010a2470, .rodata, ch/boggyraceflag1]
+  - [0x010a2470, .rodata, ch/boggyraceflag2]
+  - [0x010a2470, .rodata, ch/boggy2]
+  - [0x010a2470, .rodata, ch/bearcub]
+  - [0x010a2470, .rodata, ma/slalom]
+  - [0x010a2470, .rodata, ch/twinkly]
+  - [0x010a2470, .rodata, ch/twinklybox]
+  - [0x010a2470, .rodata, ch/twinklymuncher]
+  - [0x010a2470, .rodata, ch/xmastreestar]
+  - [0x010a2470, .rodata, ch/wozza]
+  - [0x010a2470, .rodata, ch/wozzasjig]
+  - [0x010a2470, .rodata, ch/xmastreeice]
+  - [0x010a2470, .rodata, ch/xmastreeeggtoll]
+  - [0x010a2470, .bss, checksums]
+  - [0x010a2470, .bss, ch/boggy2]
+  - [0x010a2470, .bss, ma/snowy]
+  - [0x010a2470, .bss, ma/snowbutton]
+  - [0x010a2470, .bss, ma/slalom]
+  - [0x010a2470, .bss, ch/xmastreestar]
+  - [0x010a2470, .bss, code_B4D0]
+- name: SM
+  dir: SM
+  type: code
+  start: 0x010AEF90
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x10AEF90, c, code_0]
+  - [0x10AF080, c, smspawnqueue]
+  - [0x10AF540, c, code_5B0]
+  - [0x10AFB80, c, code_BF0]
+  - [0x10AFCF0, c, ch/attacktutorial]
+  - [0x10B04B0, c, ch/vegetables]
+  - [0x10B1890, c, code_2900]
+  - [0x10B1920, c, ch/smbottles]
+  - [0x10B2F50, c, code_3FC0]
+  - [0x10B3000, c, ch/jumptutorial]
+  - [0x10B3460, c, code_44D0]
+  - [0x10B3650, c, code_46C0]
+  - [0x10B38A0, .data, code_0]
+  - [0x10B38C0, .data, smspawnqueue]
+  - [0x10B38D0, .data, code_5B0]
+  - [0x10B39D0, .data, code_BF0]
+  - [0x10B3A00, .data, ch/attacktutorial]
+  - [0x10B3A30, .data, ch/vegetables]
+  - [0x10B3D40, .data, ch/smbottles]
+  - [0x10B3DD0, .data, code_3FC0]
+  - [0x10B3E90, .data, ch/jumptutorial]
+  - [0x10B3EC0, .data, code_44D0]
+  - [0x10B3EF0, .data, code_46C0]
+  - [0x10B3F10, .rodata, code_5B0]
+  - [0x10B3F30, .rodata, ch/attacktutorial]
+  - [0x10B3FA0, .rodata, ch/vegetables]
+  - [0x10B4000, .rodata, ch/smbottles]
+  - [0x10B4110, .rodata, code_44D0]
+  - [0x10B4120, .rodata, code_46C0]
+  - [0x10B4170, .bss, checksums]
+  - [0x10B4170, .bss, code_46C0]
+- name: cutscenes
+  dir: cutscenes
+  type: code
+  start: 0x010B4170
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010B4170, c, code_0]
+  - [0x010B4170, c, cutscenesspawnqueue] #DONE
+  - [0x010B4170, c, code_6730] #DONE
+  - [0x010B4170, c, code_69F0] #DONE
+  - [0x010B4170, c, code_6C90] #DONE
+  - [0x010BB0D0, .data, code_0]
+  - [0x010BB0D0, .data, cutscenesspawnqueue]
+  - [0x010BB0D0, .data, code_6730]
+  - [0x010BB0D0, .data, code_69F0]
+  - [0x010BB0D0, .data, code_6C90]
+  - [0x010BC6B0, .rodata, code_0]
+  - [0x010BC6B0, .rodata, code_6730]
+  - [0x010BC6B0, .rodata, code_69F0]
+  - [0x010BC6B0, .rodata, code_6C90]
+  - [0x010BC760, .bss, checksums]
+- name: lair
+  dir: lair
+  type: code
+  start: 0x010BC760
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010BC760, c, lairspawnqueue]
+  - [0x010C0A00, c, ch/cauldron]
+  - [0x010C1DA0, c, ch/brentilda]
+  - [0x010C2630, c, code_5ED0]
+  - [0x010C4E50, c, jigsawpicture]
+  - [0x010C63A0, c, ch/cheato]
+  - [0x010C68D0, c, ch/refillpillow]
+  - [0x010C6B90, c, code_A430]
+  - [0x010C6C00, c, ch/gruntling]
+  - [0x010C6F70, c, code_A810]
+  - [0x010C74D0, c, code_AD70]
+  - [0x010C8330, c, ch/furnacefunprizes]
+  - [0x010C8920, c, ch/lairgruntilda]
+  - [0x010C8E20, c, code_C6C0]
+  - [0x010C9020, .data, lairspawnqueue]
+  - [0x010C9890, .data, ch/cauldron]
+  - [0x010C9A80, .data, ch/brentilda]
+  - [0x010C9AD0, .data, code_5ED0]
+  - [0x010CAB20, .data, jigsawpicture]
+  - [0x010CABD0, .data, ch/cheato]
+  - [0x010CAC50, .data, ch/refillpillow]
+  - [0x010CACF0, .data, code_A430]
+  - [0x010CAD20, .data, ch/gruntling]
+  - [0x010CADF0, .data, code_A810]
+  - [0x010CAE20, .data, code_AD70]
+  - [0x010CAF50, .data, ch/furnacefunprizes]
+  - [0x010CB030, .data, ch/lairgruntilda]
+  - [0x010CB090, .data, code_C6C0]
+  - [0x010CB0C0, .rodata, lairspawnqueue]
+  - [0x010CB370, .rodata, ch/cauldron]
+  - [0x010CB400, .rodata, ch/brentilda]
+  - [0x010CB430, .rodata, code_5ED0]
+  - [0x010CB540, .rodata, jigsawpicture]
+  - [0x010CB5B0, .rodata, ch/cheato]
+  - [0x010CB5E0, .rodata, ch/gruntling]
+  - [0x010CB620, .rodata, code_A810]
+  - [0x010CB640, .rodata, code_AD70]
+  - [0x010CB660, .rodata, ch/furnacefunprizes]
+  - [0x010CB6A0, .rodata, ch/lairgruntilda]
+  - [0x010CB6B0, .rodata, code_C6C0]
+  - [0x010CB6C0, .bss, checksums]
+  - [0x010CB6C0, .bss, lairspawnqueue]
+  - [0x010CB6C0, .bss, code_A810]
+- name: fight
+  dir: fight
+  type: code
+  start: 0x010CB6C0
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010CB6C0, c, fight]
+  - [0x010CB840, c, chfinalboss]
+  - [0x010D15A0, c, chbossjinjo]
+  - [0x010D25E0, c, chbossjinjobase]
+  - [0x010D2CD0, c, chstonejinjo]
+  - [0x010D3330, c, chjinjonatorbase]
+  - [0x010D3AE0, c, chspellbarrier]
+  - [0x010D3F50, c, chspellfireball]
+  - [0x010D4F90, c, chgreenblast]
+  - [0x010D5480, c, chjinjonator]
+  - [0x010D6610, c, chbossshadow]
+  - [0x010D66D0, .data, chfinalboss]
+  - [0x010D6B60, .data, chbossjinjo]
+  - [0x010D6CE0, .data, chbossjinjobase]
+  - [0x010D6D40, .data, chstonejinjo]
+  - [0x010D6D90, .data, chjinjonatorbase]
+  - [0x010D6E20, .data, chspellbarrier]
+  - [0x010D6E50, .data, chspellfireball]
+  - [0x010D7110, .data, chgreenblast]
+  - [0x010D7300, .data, chjinjonator]
+  - [0x010D73E0, .data, chbossshadow]
+  - [0x010D7410, .rodata, chfinalboss]
+  - [0x010D77D0, .rodata, chbossjinjo]
+  - [0x010D7880, .rodata, chbossjinjobase]
+  - [0x010D7890, .rodata, chstonejinjo]
+  - [0x010D78D0, .rodata, chjinjonatorbase]
+  - [0x010D7900, .rodata, chspellbarrier]
+  - [0x010D7910, .rodata, chspellfireball]
+  - [0x010D7960, .rodata, chgreenblast]
+  - [0x010D7970, .rodata, chjinjonator]
+  - [0x010D7A80, .rodata, chbossshadow]
+  - [0x010D7A90, .bss, checksums]
+  - [0x010D7A90, .bss, fight]
+  - [0x010D7A90, .bss, chfinalboss]
+  - [0x010D7A90, .bss, chspellfireball]
+  - [0x010D7A90, .bss, chjinjonator]
+- name: CCW
+  dir: CCW
+  type: code
+  start: 0x010D7A90
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010D7A90, c, ch/zubbadoor]
+  - [0x010D7BF0, c, ch/zubbahoneylump]
+  - [0x010D83E0, c, code_950]
+  - [0x010D8F40, c, code_14B0]
+  - [0x010D95B0, c, ch/beanstalk] #DONE
+  - [0x010D95B0, c, ch/deadbeanstalk] #DONE
+  - [0x010D95B0, c, ch/ccwgobi] #DONE
+  - [0x010D95B0, c, ch/seasonswitchdoors] #DONE
+  - [0x010D95B0, c, ch/eyrieegg] #DONE
+  - [0x010D95B0, c, code_3310] #DONE
+  - [0x010D95B0, c, ch/caterpillar] #DONE
+  - [0x010D95B0, c, ch/adulteyrie] #DONE
+  - [0x010D95B0, c, ch/cutsceneadulteyrie] #DONE
+  - [0x010D95B0, c, ch/springnabnut] #DONE
+  - [0x010D95B0, c, ch/bellyfullnabnut] #DONE
+  - [0x010D95B0, c, ch/outsideautumnnabnut] #DONE
+  - [0x010D95B0, c, code_5BF0] #DONE
+  - [0x010D95B0, c, ch/acorn] #DONE
+  - [0x010D95B0, c, ch/swimminggnawty] #DONE
+  - [0x010D95B0, c, ch/summeroutsidegnawty] #DONE
+  - [0x010D95B0, c, ch/indoorsgnawty] #DONE
+  - [0x010D95B0, c, ch/gnawtyboulder] #DONE
+  - [0x010D95B0, c, ch/snore] #DONE
+  - [0x010D95B0, c, ccwspawnqueue] #DONE
+  - [0x010D95B0, c, ch/deadsnarebear] #DONE
+  - [0x010D95B0, c, ch/snarebear] #DONE
+  - [0x010D95B0, c, ch/grublinhood] #DONE
+  - [0x010D95B0, c, ch/vacationtexttrigger] #DONE
+  - [0x010E01F0, .data, ch/zubbadoor]
+  - [0x010E0240, .data, ch/zubbahoneylump]
+  - [0x010E0270, .data, code_950]
+  - [0x010E02A0, .data, code_14B0]
+  - [0x010E02E0, .data, ch/beanstalk]
+  - [0x010E0340, .data, ch/deadbeanstalk]
+  - [0x010E0370, .data, ch/ccwgobi]
+  - [0x010E03B0, .data, ch/seasonswitchdoors]
+  - [0x010E0510, .data, ch/eyrieegg]
+  - [0x010E0510, .data, code_3310]
+  - [0x010E0510, .data, ch/caterpillar]
+  - [0x010E0510, .data, ch/adulteyrie]
+  - [0x010E0510, .data, ch/cutsceneadulteyrie]
+  - [0x010E0510, .data, ch/springnabnut]
+  - [0x010E0510, .data, ch/bellyfullnabnut]
+  - [0x010E0510, .data, ch/outsideautumnnabnut]
+  - [0x010E0510, .data, code_5BF0]
+  - [0x010E0510, .data, ch/acorn]
+  - [0x010E0510, .data, ch/swimminggnawty]
+  - [0x010E0510, .data, ch/summeroutsidegnawty]
+  - [0x010E0510, .data, ch/indoorsgnawty]
+  - [0x010E0510, .data, ch/gnawtyboulder]
+  - [0x010E0510, .data, ch/snore]
+  - [0x010E0510, .data, ccwspawnqueue]
+  - [0x010E0510, .data, ch/deadsnarebear]
+  - [0x010E0510, .data, ch/snarebear]
+  - [0x010E0510, .data, ch/grublinhood]
+  - [0x010E0510, .data, ch/vacationtexttrigger]
+  - [0x010E10D0, .rodata, ch/zubbahoneylump]
+  - [0x010E10D0, .rodata, code_950]
+  - [0x010E10D0, .rodata, ch/beanstalk]
+  - [0x010E10D0, .rodata, ch/ccwgobi]
+  - [0x010E10D0, .rodata, ch/seasonswitchdoors]
+  - [0x010E10D0, .rodata, code_3310]
+  - [0x010E10D0, .rodata, ch/caterpillar]
+  - [0x010E10D0, .rodata, ch/adulteyrie]
+  - [0x010E10D0, .rodata, ch/cutsceneadulteyrie]
+  - [0x010E10D0, .rodata, ch/springnabnut]
+  - [0x010E10D0, .rodata, ch/bellyfullnabnut]
+  - [0x010E10D0, .rodata, ch/outsideautumnnabnut]
+  - [0x010E10D0, .rodata, code_5BF0]
+  - [0x010E10D0, .rodata, ch/acorn]
+  - [0x010E10D0, .rodata, ch/swimminggnawty]
+  - [0x010E10D0, .rodata, ch/summeroutsidegnawty]
+  - [0x010E10D0, .rodata, ccwspawnqueue]
+  - [0x010E10D0, .rodata, ch/snarebear]
+  - [0x010E10D0, .rodata, ch/grublinhood]
+  - [0x010E1470, .bss, checksums]
+  - [0x010E1470, .bss, code_3310]
+- name: emptyLvl
+  dir: emptyLvl
+  type: code
+  start: 0x010E1470
+  vram: 0x80386DD0
+  # follows_vram: core2
+  exclusive_ram_id: overlay
+  subsegments:
+  - [0x010E1470, c, code_0]
+  - [0x010E1480, .data, code_0]
+  - [0x010E1490, .bss, checksums]
+  - [0x010E1490, .bss, code_0]
+- [0x010E1490] # end of ROM
