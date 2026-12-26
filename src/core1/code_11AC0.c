@@ -329,15 +329,6 @@ void musicSlot_loadTrack(u8 index, enum comusic_e track_id) {
         musicTrack_load(sMusicSlots[index].track_id);
         n_alCSeqNew(&sMusicSlots[index].cseq, (u8 *) sMIDIAssets[sMusicSlots[index].track_id]);
         sMusicSlots[index].cseqp.chanMask = musicSlot_func_80250474(index);
-#ifdef TARGET_PS2
-        {
-            extern void ps2_prof_note_music_load(u32 slot, s32 track, s32 vol, u32 chanMask, u32 valid, u32 div);
-            ps2_prof_note_music_load((u32)index, (s32)track_id, (s32)sMusicSlots[index].volume,
-                                     (u32)sMusicSlots[index].cseqp.chanMask,
-                                     (u32)sMusicSlots[index].cseq.validTracks,
-                                     (u32)(sMusicSlots[index].cseq.base ? sMusicSlots[index].cseq.base->division : 0));
-        }
-#endif
         alCSPSetSeq(&sMusicSlots[index].cseqp, &sMusicSlots[index].cseq);
         alCSPPlay(&sMusicSlots[index].cseqp);
         alCSPSetVol(&sMusicSlots[index].cseqp, sMusicSlots[index].volume);
@@ -660,38 +651,6 @@ void musicSlot_stepToTempo(s32 index, s32 target_tempo, f32 transition_speed) {
         musicSlot_setTempoChange(index, target_tempo, transition_speed);
     }
 }
-
-#ifdef TARGET_PS2
-void ps2_music_diag_get(s32 *out_track, s32 *out_state, s32 *out_slot_vol, s32 *out_seq_vol,
-                        u32 *out_chanMask, u32 *out_valid, u32 *out_ticks, u32 *out_unkA_lo,
-                        s32 *out_nextDelta, s32 *out_uspt, s32 *out_evtType, s32 *out_qAlloc, s32 *out_qFree) {
-    N_ALCSPlayer *p = (N_ALCSPlayer *)&sMusicSlots[0].cseqp;
-    ALLink *n;
-    s32 qa = 0, qf = 0;
-    *out_track = (s32)sMusicSlots[0].track_id;
-    *out_state = (s32)p->state;
-    *out_slot_vol = (s32)sMusicSlots[0].volume;
-    *out_seq_vol = (s32)p->vol;
-    *out_chanMask = (u32)p->chanMask;
-    *out_valid = (u32)sMusicSlots[0].cseq.validTracks;
-    *out_ticks = (u32)sMusicSlots[0].cseq.lastTicks;
-    *out_nextDelta = (s32)p->nextDelta;
-    *out_uspt = (s32)p->uspt;
-    *out_evtType = (s32)p->nextEvent.type;
-    for (n = p->evtq.allocList.next; n && qa < 300; n = n->next) qa++;
-    for (n = p->evtq.freeList.next; n && qf < 300; n = n->next) qf++;
-    *out_qAlloc = qa;
-    *out_qFree = qf;
-    if (p->chanState) {
-        *out_unkA_lo = ((u32)p->chanState[0].unkA)
-                     | ((u32)p->chanState[1].unkA << 8)
-                     | ((u32)p->chanState[2].unkA << 16)
-                     | ((u32)p->chanState[3].unkA << 24);
-    } else {
-        *out_unkA_lo = 0;
-    }
-}
-#endif
 
 // n_audio ??
 void func_80250650(void) {

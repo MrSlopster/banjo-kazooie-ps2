@@ -131,22 +131,6 @@ void ps2_prof_note_ai_send(int queued, int waited, unsigned int cycles) {
     }
 }
 
-static volatile uint32_t s_music_seq = 0;
-static uint32_t s_music_printed_seq = 0;
-static volatile uint32_t s_music_slot, s_music_chanMask, s_music_valid, s_music_div;
-static volatile int32_t  s_music_track, s_music_vol;
-
-void ps2_prof_note_music_load(uint32_t slot, int32_t track, int32_t vol,
-                              uint32_t chanMask, uint32_t valid, uint32_t div) {
-    s_music_slot = slot;
-    s_music_track = track;
-    s_music_vol = vol;
-    s_music_chanMask = chanMask;
-    s_music_valid = valid;
-    s_music_div = div;
-    s_music_seq++;
-}
-
 void ps2_prof_frame(unsigned int tris, unsigned int draws) {
     if (!s_prof_inited) ps2_prof_init();
     charge();
@@ -162,40 +146,7 @@ void ps2_prof_frame(unsigned int tris, unsigned int draws) {
     s_win_draws += draws;
     s_win_frames++;
 
-    if (s_music_seq != s_music_printed_seq) {
-        s_music_printed_seq = s_music_seq;
-        printf("[music] load slot=%u track=%d vol=%d chanMask=0x%04x valid=0x%04x div=%u\n",
-               (unsigned)s_music_slot, (int)s_music_track, (int)s_music_vol,
-               (unsigned)s_music_chanMask, (unsigned)s_music_valid, (unsigned)s_music_div);
-    }
-
     if (s_win_frames < PROF_WINDOW) return;
-
-    {
-        extern void ps2_music_diag_get(int32_t *, int32_t *, int32_t *, int32_t *,
-                                       uint32_t *, uint32_t *, uint32_t *, uint32_t *,
-                                       int32_t *, int32_t *, int32_t *, int32_t *, int32_t *);
-        extern void ps2_sif_lock(void);
-        extern void ps2_sif_unlock(void);
-        int32_t m_tr, m_st, m_sv, m_qv, m_nd, m_us, m_et, m_qa, m_qf;
-        uint32_t m_cm, m_vt, m_tk, m_ua;
-        ps2_music_diag_get(&m_tr, &m_st, &m_sv, &m_qv, &m_cm, &m_vt, &m_tk, &m_ua,
-                           &m_nd, &m_us, &m_et, &m_qa, &m_qf);
-        printf("[music] state track=%d st=%d vol=%d/%d mask=0x%04x valid=0x%04x ticks=%u unkA=0x%08x nd=%d uspt=%d ev=%d q=%d/%d\n",
-               (int)m_tr, (int)m_st, (int)m_sv, (int)m_qv,
-               (unsigned)m_cm, (unsigned)m_vt, (unsigned)m_tk, (unsigned)m_ua,
-               (int)m_nd, (int)m_us, (int)m_et, (int)m_qa, (int)m_qf);
-        ps2_sif_lock();
-        FILE *mf = fopen("host:music.log", "w");
-        if (mf) {
-            fprintf(mf, "[music] state track=%d st=%d vol=%d/%d mask=0x%04x valid=0x%04x ticks=%u unkA=0x%08x nd=%d uspt=%d ev=%d q=%d/%d\n",
-                    (int)m_tr, (int)m_st, (int)m_sv, (int)m_qv,
-                    (unsigned)m_cm, (unsigned)m_vt, (unsigned)m_tk, (unsigned)m_ua,
-                    (int)m_nd, (int)m_us, (int)m_et, (int)m_qa, (int)m_qf);
-            fclose(mf);
-        }
-        ps2_sif_unlock();
-    }
 
     uint32_t win_cyc = (uint32_t)(now - s_win_start);
     if (win_cyc == 0) win_cyc = 1;

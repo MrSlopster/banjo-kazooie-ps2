@@ -554,7 +554,10 @@ int ps2_model_convert(void *buf, u32 size) {
 
     if (b == NULL || size < PS2_MODEL_HDR_SIZE) return 0;
     magic = ps2_rd_be32(b);
-    if (magic != 0x0B && magic != 0x44) return 0;
+    /* Every BKModelBin in the ROM (all 823 models) has magic 0x0B.
+     * 0x44 is ALCMidiHdr.trackOffset[0] in compact MIDI files — accepting 0x44
+     * here caused MIDI tracks (e.g. Mumbo's Mountain) to be shredded as models! */
+    if (magic != 0x0B) return 0;
 
     off[0] = (s32) ps2_rd_be32(b + 4);              /* geo */
     off[1] = (s32) (s16) ps2_rd_be16(b + 8);        /* tex */
@@ -751,16 +754,14 @@ void ps2_seq_convert(void *ptr) {
     int i;
 
     if (p == NULL) return;
-    /* Idempotent per-word BE->LE conversion: valid LE track offsets are
-     * always < 1 MiB and division is < 65536, whereas raw BE non-zero
-     * values have non-zero upper bytes. Safe even across reused buffers or
-     * partial conversions. */
-    for (i = 0; i < 16; i++) {
-        if (*(u32 *) (p + i * 4) >= 0x00100000u) {
+    /* Idempotent whole-header BE->LE conversion keyed on division (offset 64):
+     * valid LE division is always < 65536 (0x180 in all 173 BK MIDIs), whereas
+     * raw BE division is >= 0x00010000. Swapping all 16 trackOffset[] words
+     * together also handles BE offsets in 0x0100..0x0F00 (e.g. 157B.midi.bin). */
+    if (*(u32 *) (p + 64) >= 0x00010000u) {
+        for (i = 0; i < 16; i++) {
             bswap32_at(p + i * 4);
         }
-    }
-    if (*(u32 *) (p + 64) >= 0x00010000u) {
         bswap32_at(p + 64);
     }
 }

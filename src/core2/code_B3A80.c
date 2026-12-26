@@ -409,7 +409,8 @@ void *assetcache_get(enum asset_e assetId) {
 #endif
         osWritebackDCache(uncompressed_file, assetCacheCurrentSize);
 #ifdef TARGET_PS2
-        {   /* [port] PS2 pixels plan Task 9: model bins are big-endian on the
+        if ((s32) assetId >= 0x02D1 && (s32) assetId <= 0x1515) {
+            /* [port] PS2 pixels plan Task 9: model bins are big-endian on the
              * cart; the LE EE reads their offsets/counts/vertices directly, so
              * convert ONCE here — this runs only when a fresh decompress fills
              * a NEW cache slot (a cache hit returns early above). */
