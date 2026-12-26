@@ -15,7 +15,9 @@
  */
 
 #define chunkSize(s) ((u32)(s)->next - (u32)(s) - sizeof(HeapHeader))
-#if VERSION == VERSION_USA_1_0
+#ifdef TARGET_PS2
+#define HEAP_SIZE 0x400020 /* 4 MiB game heap (vs 2.06 MiB N64) to prevent OOM/fragmentation */
+#elif VERSION == VERSION_USA_1_0
 #define HEAP_SIZE 0x210520
 #elif VERSION == VERSION_PAL
 #define HEAP_SIZE 0x211120

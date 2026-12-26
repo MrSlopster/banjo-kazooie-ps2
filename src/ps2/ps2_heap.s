@@ -11,7 +11,7 @@
     .global gHeapBase
     .hidden gHeapBase
 gHeapBase:
-    .space 0x210500
+    .space 0x400000
     .global D_8023DA00
     .hidden D_8023DA00
 D_8023DA00:
