@@ -751,16 +751,15 @@ void ps2_seq_convert(void *ptr) {
     int i;
 
     if (p == NULL) return;
-    /* Idempotent per-word BE->LE conversion: valid LE track offsets are
-     * always < 1 MiB and division is < 65536, whereas raw BE non-zero
-     * values have non-zero upper bytes. Safe even across reused buffers or
-     * partial conversions. */
-    for (i = 0; i < 16; i++) {
-        if (*(u32 *) (p + i * 4) >= 0x00100000u) {
+    /* Idempotent whole-header BE->LE conversion keyed on division (offset 64):
+     * valid LE division is always < 65536 (typically 48..480), whereas raw BE
+     * division always has non-zero upper bytes (>= 0x00010000). Converting all
+     * 16 trackOffset[] words together avoids skipping BE offsets like 0x0100..
+     * 0x0F00 whose LE byte-order happens to be < 1 MiB. */
+    if (*(u32 *) (p + 64) >= 0x00010000u) {
+        for (i = 0; i < 16; i++) {
             bswap32_at(p + i * 4);
         }
-    }
-    if (*(u32 *) (p + 64) >= 0x00010000u) {
         bswap32_at(p + 64);
     }
 }

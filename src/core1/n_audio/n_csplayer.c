@@ -436,12 +436,21 @@ static void __n_CSPHandleMIDIMsg(N_ALCSPlayer *seqp, ALEvent *event)
             // vs = seqp->vAllocHead;
             seqp->chanMask &= ~(1 << byte2);
             
+#ifdef TARGET_PS2
+            /* [port] PS2: fix uninitialized `vs` in decomp loop (hit on CC 0x7E channel mute, e.g. MM) */
+            for (vstate2 = seqp->vAllocHead; vstate2 != 0; vstate2 = vstate2->next)
+    		{
+    		    if (vstate2->channel == byte2)
+    			    __n_seqpReleaseVoice((ALSeqPlayer*)seqp, &vstate2->voice, vstate2->sound->envelope->releaseTime);
+    		}
+#else
             //vs NOT being initialied seems weird            
             for (vstate2 = seqp->vAllocHead; vs != 0; vs = vs->next)
     		{
     		    if (vstate2->channel == byte2)
     			    __n_seqpReleaseVoice((ALSeqPlayer*)seqp, &vstate2->voice, vstate2->sound->envelope->releaseTime);
     		}
+#endif
             return;
         } else if(byte1 == 0x7F){
             seqp->chanMask |= 1 << byte2;
