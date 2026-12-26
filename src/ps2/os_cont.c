@@ -153,33 +153,44 @@ void osContGetReadData(void *pad_arr) {
         return;
     }
 
+    struct padButtonStatus bs;
+    if (padRead(0, 0, &bs) == 0 || bs.ok != 0) {
+        return;
+    }
+
     if (s_pad_analog_req == 0) {
         /* Switch DualShock2 to analog mode (unlocked so user can still toggle). */
         padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_UNLOCK);
         s_pad_analog_req = 1;
-    } else if (s_pad_analog_req == 1 && state == PAD_STATE_STABLE) {
-        /* Enable DualShock2 button pressure reporting so light L2/R2 presses register. */
+    } else if (s_pad_analog_req <= 10 && state == PAD_STATE_STABLE &&
+               (bs.mode >> 4) == PAD_TYPE_DUALSHOCK && (bs.mode & 0x0F) != 9) {
+        /* Once analog mode is actually active, enter DualShock2 pressure mode
+         * (mode 0x79) so light L2/R2 holds never drop out during Talon Trot / Stilt Stride. */
         if (padInfoPressMode(0, 0) == 1) {
             padEnterPressMode(0, 0);
         }
-        s_pad_analog_req = 2;
-    }
-
-    struct padButtonStatus bs;
-    if (padRead(0, 0, &bs) == 0 || bs.ok != 0) {
-        return;
+        s_pad_analog_req++;
     }
 
     uint16_t ps2_btn = (uint16_t) (~bs.btns);
     uint16_t n64_btn = 0;
     /* DualShock 2 extended pressure mode reports mode 0x79 (type 7, 9 halfwords). */
     int has_press = ((bs.mode & 0x0F) == 9);
+    static int s_l2_held = 0;
+    static int s_r2_held = 0;
+    if (has_press) {
+        if (s_l2_held ? (bs.l2_p >= 2) : (bs.l2_p >= 8)) s_l2_held = 1; else s_l2_held = 0;
+        if (s_r2_held ? (bs.r2_p >= 2) : (bs.r2_p >= 8)) s_r2_held = 1; else s_r2_held = 0;
+    } else {
+        s_l2_held = 0;
+        s_r2_held = 0;
+    }
 
     if (ps2_btn & PAD_CROSS)    n64_btn |= N64_A_BUTTON;
     if (ps2_btn & PAD_SQUARE)   n64_btn |= N64_B_BUTTON;
-    if ((ps2_btn & (PAD_L1 | PAD_L2)) || (has_press && bs.l2_p >= 24)) n64_btn |= N64_Z_TRIG;
+    if ((ps2_btn & (PAD_L1 | PAD_L2)) || s_l2_held) n64_btn |= N64_Z_TRIG;
     if (ps2_btn & PAD_START)    n64_btn |= N64_START_BUTTON;
-    if ((ps2_btn & (PAD_R1 | PAD_R2)) || (has_press && bs.r2_p >= 24)) n64_btn |= N64_R_TRIG;
+    if ((ps2_btn & (PAD_R1 | PAD_R2)) || s_r2_held) n64_btn |= N64_R_TRIG;
     if (ps2_btn & PAD_SELECT)   n64_btn |= N64_L_TRIG;
     if (ps2_btn & PAD_UP)       n64_btn |= N64_U_JPAD;
     if (ps2_btn & PAD_DOWN)     n64_btn |= N64_D_JPAD;
