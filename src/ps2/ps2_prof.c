@@ -131,6 +131,22 @@ void ps2_prof_note_ai_send(int queued, int waited, unsigned int cycles) {
     }
 }
 
+static volatile uint32_t s_music_seq = 0;
+static uint32_t s_music_printed_seq = 0;
+static volatile uint32_t s_music_slot, s_music_chanMask, s_music_valid, s_music_div;
+static volatile int32_t  s_music_track, s_music_vol;
+
+void ps2_prof_note_music_load(uint32_t slot, int32_t track, int32_t vol,
+                              uint32_t chanMask, uint32_t valid, uint32_t div) {
+    s_music_slot = slot;
+    s_music_track = track;
+    s_music_vol = vol;
+    s_music_chanMask = chanMask;
+    s_music_valid = valid;
+    s_music_div = div;
+    s_music_seq++;
+}
+
 void ps2_prof_frame(unsigned int tris, unsigned int draws) {
     if (!s_prof_inited) ps2_prof_init();
     charge();
@@ -145,6 +161,13 @@ void ps2_prof_frame(unsigned int tris, unsigned int draws) {
     s_win_tris += tris;
     s_win_draws += draws;
     s_win_frames++;
+
+    if (s_music_seq != s_music_printed_seq) {
+        s_music_printed_seq = s_music_seq;
+        printf("[music] load slot=%u track=%d vol=%d chanMask=0x%04x valid=0x%04x div=%u\n",
+               (unsigned)s_music_slot, (int)s_music_track, (int)s_music_vol,
+               (unsigned)s_music_chanMask, (unsigned)s_music_valid, (unsigned)s_music_div);
+    }
 
     if (s_win_frames < PROF_WINDOW) return;
 

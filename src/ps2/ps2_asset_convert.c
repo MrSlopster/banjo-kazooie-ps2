@@ -766,8 +766,6 @@ void ps2_seq_convert(void *ptr) {
             bswap32_at(p + 64);
         }
     } else if (div >= 0x00010000u) {
-        extern int printf(const char *, ...);
-        printf("[seq] mismatch ptr=%p off0=0x%08x div=0x%08x\n", ptr, (unsigned)off0, (unsigned)div);
         bswap32_at(p + 64);
     }
 }

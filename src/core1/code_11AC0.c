@@ -327,12 +327,11 @@ void musicSlot_loadTrack(u8 index, enum comusic_e track_id) {
         sMusicSlots[index].cseqp.chanMask = musicSlot_func_80250474(index);
 #ifdef TARGET_PS2
         {
-            extern int printf(const char *, ...);
-            printf("[music] load slot=%u track=%d vol=%d chanMask=0x%04x valid=0x%04x div=%u\n",
-                   (unsigned)index, (int)track_id, (int)sMusicSlots[index].volume,
-                   (unsigned)sMusicSlots[index].cseqp.chanMask,
-                   (unsigned)sMusicSlots[index].cseq.validTracks,
-                   (unsigned)(sMusicSlots[index].cseq.base ? sMusicSlots[index].cseq.base->division : 0));
+            extern void ps2_prof_note_music_load(u32 slot, s32 track, s32 vol, u32 chanMask, u32 valid, u32 div);
+            ps2_prof_note_music_load((u32)index, (s32)track_id, (s32)sMusicSlots[index].volume,
+                                     (u32)sMusicSlots[index].cseqp.chanMask,
+                                     (u32)sMusicSlots[index].cseq.validTracks,
+                                     (u32)(sMusicSlots[index].cseq.base ? sMusicSlots[index].cseq.base->division : 0));
         }
 #endif
         alCSPSetSeq(&sMusicSlots[index].cseqp, &sMusicSlots[index].cseq);
