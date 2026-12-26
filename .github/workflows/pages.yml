@@ -1,0 +1,120 @@
+name: Build & Deploy PS2 Web Builder
+
+on:
+  push:
+    branches: ["ps2", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ps2dev/ps2dev:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Build ROM-less PS2 stub ELF
+        run: |
+          set -e
+          export PS2DEV=/usr/local/ps2dev
+          export PS2SDK=$PS2DEV/ps2sdk
+          export GSKIT=$PS2DEV/gsKit
+          export PATH="$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
+
+          # Install custom crt0.o (clears _fbss.._end_bss only so .bkrom survives boot)
+          LIB="$PS2DEV/ee/mips64r5900el-ps2-elf/lib"
+          mips64r5900el-ps2-elf-gcc -D_EE -G0 -O2 -c \
+            -I"$PS2SDK/ee/include" -I"$PS2SDK/common/include" \
+            ps2/crt0.c -o "$LIB/crt0.o"
+
+          make VERSION=us.v10 TARGET_PS2=1 -j"$(nproc)" ps2stub
+
+          # Strip debug symbols while keeping section headers (.bkrom) intact
+          mips64r5900el-ps2-elf-strip --strip-debug build/us.v10_ps2/banjo-stub.elf
+
+      - name: Verify stub contains zero copyrighted ROM data & package site
+        run: |
+          set -e
+          python3 - <<'PY'
+          import gzip, json, os, struct, subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          stub_path = Path("build/us.v10_ps2/banjo-stub.elf")
+          elf = stub_path.read_bytes()
+
+          # Verify .bkrom section is strictly sentinel + zeros (0xF19250 bytes)
+          e_shoff = struct.unpack_from("<I", elf, 32)[0]
+          e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", elf, 46)
+          str_sh = e_shoff + e_shstrndx * e_shentsize
+          shstr_off, shstr_sz = struct.unpack_from("<II", elf, str_sh + 16)
+          shstr = elf[shstr_off : shstr_off + shstr_sz]
+
+          found = None
+          for i in range(e_shnum):
+              ent = e_shoff + i * e_shentsize
+              sh_name, _, _, _, sh_off, sh_sz = struct.unpack_from("<6I", elf, ent)
+              end = shstr.find(b"\x00", sh_name)
+              name = shstr[sh_name : end if end != -1 else len(shstr)].decode("ascii", "replace")
+              if name == ".bkrom":
+                  found = (sh_off, sh_sz)
+                  break
+
+          assert found is not None, ".bkrom section missing!"
+          off, sz = found
+          assert sz == 0xF19250, f"Unexpected .bkrom size: 0x{sz:X}"
+          body = elf[off : off + sz]
+          assert body[:16] == b"BKPS2ROM_STUBv01", "Missing .bkrom sentinel!"
+          assert body[16:] == b"\x00" * (sz - 16), ".bkrom tail is not zero-filled!"
+
+          site = Path("_site")
+          site.mkdir(exist_ok=True)
+          for p in Path("web").iterdir():
+              if p.is_file():
+                  (site / p.name).write_bytes(p.read_bytes())
+
+          gz_path = site / "banjo-stub.elf.gz"
+          with gzip.open(gz_path, "wb", compresslevel=9) as f:
+              f.write(elf)
+
+          commit = os.environ.get("GITHUB_SHA", "local")
+          info = {
+              "commit": commit,
+              "short_commit": commit[:8],
+              "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+              "elf_bytes": len(elf),
+              "stub_gz_bytes": gz_path.stat().st_size,
+              "rom_trim_size": sz,
+              "expected_sha1": "1fe1632098865f639e22c11b9a81ee8f29c75d7a",
+          }
+          (site / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
+          print("Packaged _site:", info)
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

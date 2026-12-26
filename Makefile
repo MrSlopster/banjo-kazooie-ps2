@@ -537,8 +537,21 @@ ifeq ($(TARGET_PS2),1)
 	@mkdir -p $(dir $@)
 	dvp-as $< -o $@
 
+  # ROM-less stub ELF for the Web/CLI Builder (contains zero copyrighted ROM data;
+  # .bkrom holds a 16-byte sentinel + zeros of identical size 0xF19250).
+  PS2_STUB_ELF := $(PS2_BUILD_DIR)/banjo-stub.elf
+  $(PS2_BUILD_DIR)/bk_rom_stub.s:
+	@mkdir -p $(dir $@)
+	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.ascii "BKPS2ROM_STUBv01"\n\t.space ($(PS2_ROM_TRIM_SIZE) - 16), 0\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+  $(PS2_BUILD_DIR)/bk_rom_stub.s.o: $(PS2_BUILD_DIR)/bk_rom_stub.s
+	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+
   .DEFAULT_GOAL := ps2elf
   ps2elf: $(PS2_ELF)
   $(PS2_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
 	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
+
+  ps2stub: $(PS2_STUB_ELF)
+  $(PS2_STUB_ELF): $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom_stub.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o
+	$(PS2_LD) $(PS2_LDFLAGS) $(PS2_OBJS) $(PS2_BUILD_DIR)/bk_rom_stub.s.o $(PS2_BUILD_DIR)/ps2_heap.s.o $(PS2_BUILD_DIR)/ps2_irx.s.o $(PS2_BUILD_DIR)/vu1_draw.vsm.o $(PS2_LIBS) -o $@
 endif
