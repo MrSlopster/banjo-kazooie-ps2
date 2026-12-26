@@ -1151,6 +1151,7 @@ extern u32 vu1_draw_col_fog[];
 #define VIF_FLUSHE       0x10000000u
 #define VIF_FLUSH        0x11000000u
 #define VIF_MSCAL(a)     (0x14000000u | ((u32)(a) & 0xFFFFu))
+#define VIF_MSCALF(a)    (0x15000000u | ((u32)(a) & 0xFFFFu))
 #define VIF_MPG(n, a)    (0x4A000000u | (((u32)(n) & 0xFFu) << 16) | ((u32)(a) & 0xFFFFu))
 #define VIF_DIRECT(n)    (0x50000000u | ((u32)(n) & 0xFFFFu))
 #define VIF_UNPACK_V4_32(n, a, flg) \
@@ -1345,7 +1346,7 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
 
     if (nregs > 0) {
         const u64 gif_ad = GIF_TAG_AD(nregs);
-        *(*pp)++ = VIF_FLUSHE;
+        *(*pp)++ = VIF_FLUSH;
         *(*pp)++ = VIF_NOP;
         *(*pp)++ = VIF_NOP;
         *(*pp)++ = VIF_DIRECT(1 + nregs); /* 1 GIFTAG + nregs A+D qwords */
@@ -1495,7 +1496,7 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         }
 
         *p++ = VIF_ITOP(nverts);
-        *p++ = VIF_MSCAL((fog_ofs >= 0) ? s_vu1_entry_tex_fog : s_vu1_entry_tex);
+        *p++ = VIF_MSCALF((fog_ofs >= 0) ? s_vu1_entry_tex_fog : s_vu1_entry_tex);
         while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
@@ -1588,7 +1589,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         }
 
         *p++ = VIF_ITOP(nverts);
-        *p++ = VIF_MSCAL((fog_ofs >= 0) ? s_vu1_entry_col_fog : s_vu1_entry_col);
+        *p++ = VIF_MSCALF((fog_ofs >= 0) ? s_vu1_entry_col_fog : s_vu1_entry_col);
         while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
 
         u32 qwc = (u32)(p - base) / 4;
