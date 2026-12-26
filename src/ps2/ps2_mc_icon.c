@@ -71,12 +71,11 @@ static ps2_IcnFile s_icn_buf __attribute__((aligned(64)));
 static mcIcon      s_icon_sys __attribute__((aligned(64)));
 
 /* Convert N64 big-endian RGBA5551 to PS2 little-endian A1B5G5R5.
- * Transparent pixels (alpha == 0) are filled with a deep Banjo navy card backdrop. */
+ * Transparent pixels (alpha == 0) become 0x0000 (A=0) for OSDSYS alpha cutout. */
 static inline uint16_t n64_be_rgba5551_to_ps2_abgr1555(const uint8_t *be_px) {
     uint16_t v = ((uint16_t)be_px[0] << 8) | (uint16_t)be_px[1];
     if ((v & 1u) == 0u) {
-        /* Deep navy backdrop: R=4, G=8, B=18, A=1 */
-        return (uint16_t)(0x8000u | (18u << 10) | (8u << 5) | 4u);
+        return 0x0000u;
     }
     uint16_t r = (v >> 11) & 0x1Fu;
     uint16_t g = (v >>  6) & 0x1Fu;
