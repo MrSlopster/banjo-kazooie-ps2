@@ -76,6 +76,26 @@ static char s_pad_buf[256] __attribute__((aligned(64)));
 static int  s_pad_inited = 0;
 static int  s_pad_ready = 0;
 static int  s_pad_analog_req = 0;
+static int  s_pad_act_ready = 0;
+static volatile int s_rumble_small = 0;
+static volatile int s_rumble_large = 0;
+static int  s_rumble_cur_small = -1;
+static int  s_rumble_cur_large = -1;
+
+void ps2_motor_set_intensity(float intensity) {
+    if (intensity <= 0.01f) {
+        s_rumble_small = 0;
+        s_rumble_large = 0;
+        return;
+    }
+    if (intensity > 1.0f) intensity = 1.0f;
+    /* DualShock 2 large motor (0..255) needs ~64 minimum to reliably spin up;
+     * small motor (0/1) adds high-frequency punch on stronger impacts. */
+    int lg = 64 + (int)(intensity * 191.0f);
+    if (lg > 255) lg = 255;
+    s_rumble_large = lg;
+    s_rumble_small = (intensity >= 0.55f) ? 1 : 0;
+}
 
 static void ps2_pad_init_once(void) {
     if (s_pad_inited) return;
@@ -150,6 +170,12 @@ void osContGetReadData(void *pad_arr) {
 
     int state = padGetState(0, 0);
     if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1) {
+        if (state == PAD_STATE_DISCONN) {
+            s_pad_analog_req = 0;
+            s_pad_act_ready = 0;
+            s_rumble_cur_small = -1;
+            s_rumble_cur_large = -1;
+        }
         return;
     }
 
@@ -170,6 +196,30 @@ void osContGetReadData(void *pad_arr) {
             padEnterPressMode(0, 0);
         }
         s_pad_analog_req++;
+    } else if (!s_pad_act_ready && state == PAD_STATE_STABLE &&
+               (bs.mode >> 4) == PAD_TYPE_DUALSHOCK) {
+        /* Enable DualShock 1/2 vibration actuators once mode/pressure setup settles */
+        if (padInfoAct(0, 0, -1, 0) > 0) {
+            static char act_align[6] = { 0, 1, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF };
+            if (padSetActAlign(0, 0, act_align) != 0) {
+                s_pad_act_ready = 1;
+                s_rumble_cur_small = -1;
+                s_rumble_cur_large = -1;
+            }
+        } else {
+            s_pad_act_ready = -1; /* controller has no actuators */
+        }
+    }
+
+    if (s_pad_act_ready == 1 && state == PAD_STATE_STABLE) {
+        int sm = s_rumble_small;
+        int lg = s_rumble_large;
+        if (sm != s_rumble_cur_small || lg != s_rumble_cur_large) {
+            char act_direct[6] = { (char)sm, (char)lg, 0, 0, 0, 0 };
+            padSetActDirect(0, 0, act_direct);
+            s_rumble_cur_small = sm;
+            s_rumble_cur_large = lg;
+        }
     }
 
     uint16_t ps2_btn = (uint16_t) (~bs.btns);
@@ -520,17 +570,28 @@ int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buff
     return 0;
 }
 
-/* ---- Controller pak / rumble (os_pfs.h/os_motor.h): stubs ---- */
+/* ---- Controller pak / DualShock 2 rumble (os_pfs.h / os_motor.h) ---- */
 int osPfsInit(void *mq, void *pfs, int channel) {
-    (void) mq; (void) pfs; (void) channel;
-    return 1; /* PFS_ERR_NOPACK — no controller pak present (retail normal) */
+    (void) mq; (void) pfs;
+    /* Return PFS_ERR_DEVICE (11) on channel 0 so baMotor_init() probes osMotorInit()
+     * (just like an N64 Rumble Pak inserted instead of a Controller Pak). */
+    return (channel == 0) ? 11 : 1;
 }
 
 int osMotorInit(void *mq, void *pfs, int channel) {
-    (void) mq; (void) pfs; (void) channel;
-    return 1; /* PFS_ERR_NOPACK — bamotor.c treats this as "not present" */
+    (void) mq; (void) pfs;
+    return (channel == 0) ? 0 : 1;
 }
 
-int osMotorStart(void *pfs) { (void) pfs; return 0; }
-int osMotorStop(void *pfs) { (void) pfs; return 0; }
+int osMotorStart(void *pfs) {
+    (void) pfs;
+    ps2_motor_set_intensity(1.0f);
+    return 0;
+}
+
+int osMotorStop(void *pfs) {
+    (void) pfs;
+    ps2_motor_set_intensity(0.0f);
+    return 0;
+}
 #endif

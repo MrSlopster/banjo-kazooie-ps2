@@ -74,6 +74,13 @@ void baMotor_entry(void *arg) {
 
         if (D_80282424 != D_80282420) {
             temp_f2 = D_80282428 + ((D_8028242C - D_80282428) * D_80282424 / D_80282420);
+#ifdef TARGET_PS2
+            {
+                extern void ps2_motor_set_intensity(f32 intensity);
+                ps2_motor_set_intensity(temp_f2);
+            }
+            continue;
+#endif
             var_v0 = (s32) (((1.0 - temp_f2) * 8.0) + 1);
             if (var_v0 < 2) {
                 rumble_state = var_v0;
@@ -81,6 +88,13 @@ void baMotor_entry(void *arg) {
                 rumble_state = (frame_count % var_v0) == 0;
             }
         } else {
+#ifdef TARGET_PS2
+            {
+                extern void ps2_motor_set_intensity(f32 intensity);
+                ps2_motor_set_intensity(0.0f);
+            }
+            continue;
+#endif
             rumble_state = 0;
         }
 
