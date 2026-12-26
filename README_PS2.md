@@ -45,9 +45,3 @@ podman run --rm -v ps2sdk-vol:/ps2sdk -v "$PWD:/src" -w /src bk-ps2dev \
 - **uLaunchELF / PS2Link / USB / MX4SIO**: Launch `banjo.elf` directly.
 - **OPL / Neutrino / PCSX2**: Place `banjo-kazooie-ps2.iso` in `DVD/` (GameID `BANJ_000.01`).
 - **Memory Card & sd2psXtd (MMCE)**: Saves to standard PS2 memory cards (`mc0:`/`mc1:`) and automatically detects **sd2psXtd** / MMCE cards, switching to dedicated GameID `BANJ-00001` VMC storage.
-
-## Enabling GitHub Pages (Repo Maintainer)
-
-1. Push the `ps2` branch to `git@github.com:MrSlopster/banjo-kazooie-ps2.git`.
-2. In GitHub repo **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions**.
-3. The `.github/workflows/pages.yml` workflow will automatically build `banjo-stub.elf.gz` and publish the Web Builder.
