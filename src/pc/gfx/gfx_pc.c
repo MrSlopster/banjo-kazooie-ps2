@@ -2578,10 +2578,19 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
 #else
     rdp.loaded_texture[rdp.texture_to_load.tile_number].addr = rdp.texture_to_load.addr;
 #endif
+#ifdef TARGET_PS2
+    if (rdp.texture_to_load.tile_number == 0) {
+        rdp.texture_tile.uls = uls;
+        rdp.texture_tile.ult = ult;
+        rdp.texture_tile.lrs = lrs;
+        rdp.texture_tile.lrt = lrt;
+    }
+#else
     rdp.texture_tile.uls = uls;
     rdp.texture_tile.ult = ult;
     rdp.texture_tile.lrs = lrs;
     rdp.texture_tile.lrt = lrt;
+#endif
 
     rdp.textures_changed[rdp.texture_to_load.tile_number] = true;
 }

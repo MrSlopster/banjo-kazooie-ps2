@@ -689,6 +689,7 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
 
             case 'd': //L802F5A8C
                 print_sGradient2ModeEnabled ^= 1;
+#ifndef TARGET_PS2
                 if(print_sGradient2ModeEnabled){
                     gDPPipeSync((*gfx)++);
                     gDPSetCycleType((*gfx)++, G_CYC_2CYCLE);
@@ -703,6 +704,7 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
                     gDPSetTextureLOD((*gfx)++, G_TL_LOD);
                     gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
                 }
+#endif
                 break;
 
             case 0xfd: //L802F5BEC
@@ -755,6 +757,7 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
             gDPLoadTextureTile((*gfx)++, sp210, G_IM_FMT_CI, G_IM_SIZ_8b, letter_sprite->w, letter_sprite->h, 0, 0, letter_sprite->x-1, letter_sprite->y-1, NULL, G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
             gDPSetTextureLUT((*gfx)++, G_TT_RGBA16);
         }//L802F6570
+#ifndef TARGET_PS2
         if (print_sGradient2ModeEnabled != 0) {
             s32 temp_t1;
             s32 phi_a0;
@@ -772,6 +775,7 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
             // gDPLoadMultiTile((*gfx)++, &D_80380B20,)
             
         }//L802F677C
+#endif
         if (print_sGradientModeEnabled != 0) {
             f32 temp_f24;
             f32 spD0;
