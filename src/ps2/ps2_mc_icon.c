@@ -191,9 +191,9 @@ static void build_icon_sys(mcIcon *sys) {
         0x00, 0x00
     };
     static const iconIVECTOR bg[4] = {
-        { 0x20, 0x48, 0x90, 0x00 }, /* top-left: royal blue */
+        { 0x20, 0x48, 0x80, 0x00 }, /* top-left: royal blue (0..0x80 range) */
         { 0x10, 0x28, 0x60, 0x00 }, /* top-right */
-        { 0x90, 0x68, 0x10, 0x00 }, /* bottom-left: jiggy gold */
+        { 0x80, 0x64, 0x10, 0x00 }, /* bottom-left: jiggy gold */
         { 0x40, 0x28, 0x08, 0x00 }, /* bottom-right */
     };
     static const iconFVECTOR light_dir[3] = {

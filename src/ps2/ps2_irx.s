@@ -49,3 +49,17 @@ ps2_padman_irx_end:
 ps2_mmceman_irx:
     .incbin "ps2/irx/mmceman.irx"
 ps2_mmceman_irx_end:
+
+    .align 4
+    .global ps2_mcman_irx
+    .global ps2_mcman_irx_end
+ps2_mcman_irx:
+    .incbin "mcman.irx"
+ps2_mcman_irx_end:
+
+    .align 4
+    .global ps2_mcserv_irx
+    .global ps2_mcserv_irx_end
+ps2_mcserv_irx:
+    .incbin "mcserv.irx"
+ps2_mcserv_irx_end:

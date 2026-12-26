@@ -30,6 +30,10 @@ extern unsigned char ps2_filexio_irx[];
 extern unsigned char ps2_filexio_irx_end[];
 extern unsigned char ps2_mmceman_irx[];
 extern unsigned char ps2_mmceman_irx_end[];
+extern unsigned char ps2_mcman_irx[];
+extern unsigned char ps2_mcman_irx_end[];
+extern unsigned char ps2_mcserv_irx[];
+extern unsigned char ps2_mcserv_irx_end[];
 
 /* fileXio RPC prototypes (avoid <fileXio_rpc.h> -> <sys/stat.h> -> BK <time.h>) */
 extern int fileXioInit(void);
@@ -414,58 +418,64 @@ void ps2_mc_boot_init(void) {
         }
     }
 
-    /* 2. Detect sd2psXtd / MMCE, switch VMC via GameID, and read save BEFORE
-     * PADMAN opens port 0 so mmceman's SIO2MAN hook is already in place. */
+    /* 2. Detect sd2psXtd / MMCE and send SET_GAMEID so it mounts the dedicated
+     * BANJ-00001 PS2 Memory Card VMC on mc0:/mc1: BEFORE libmc/padman init. */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
-    if (s_mmce_port >= 0) {
+
+    /* 3. Initialize libmc (ps2sdk mcman/mcserv matching our sio2man.irx) so saves
+     * and the Bottles icon live inside the actual PS2 Memory Card / VMC (visible
+     * in the PS2 Browser OSDSYS!). */
+    {
+        int mret = 0;
+        if (SifExecModuleBuffer(ps2_mcman_irx, (u32)(ps2_mcman_irx_end - ps2_mcman_irx), 0, NULL, &mret) < 0) {
+            SifLoadModule("rom0:MCMAN", 0, NULL);
+        }
+        if (SifExecModuleBuffer(ps2_mcserv_irx, (u32)(ps2_mcserv_irx_end - ps2_mcserv_irx), 0, NULL, &mret) < 0) {
+            SifLoadModule("rom0:MCSERV", 0, NULL);
+        }
+    }
+    if (mcInit(MC_TYPE_MC) >= 0) {
+        s_mc_ready = 1;
+        s_mc_port = ps2_mc_find_card();
+    } else {
+        printf("[mc] mcInit failed\n");
+    }
+
+    int loaded = 0;
+    if (s_mc_port >= 0) {
+        int fd = -1;
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_RDONLY) >= 0) {
+            ps2_mc_sync(&fd);
+        }
+        if (fd >= 0) {
+            int nread = 0, clret = 0;
+            if (mcRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+                ps2_mc_sync(&nread);
+            }
+            mcClose(fd);
+            ps2_mc_sync(&clret);
+            if (nread > 0) loaded = 1;
+            printf("[mc] loaded %d bytes from mc%d:%s\n", nread, s_mc_port, PS2_MC_SAVE_PATH);
+        } else {
+            printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
+        }
+    } else {
+        printf("[mc] no formatted PS2 Memory Card found in slot 0/1\n");
+    }
+
+    /* Auto-migrate any earlier save from mmce0:/BANJO/banjo.eep into RAM */
+    if (!loaded && s_mmce_port >= 0) {
         char path[32];
         snprintf(path, sizeof(path), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_PATH);
         int fd = fileXioOpen(path, PS2_MC_O_RDONLY);
         if (fd >= 0) {
             int nread = fileXioRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
             fileXioClose(fd);
-            printf("[mmce] loaded %d bytes from %s\n", nread, path);
-        } else {
-            printf("[mmce] ready on mmce%d: (no existing %s yet)\n", s_mmce_port, PS2_MC_SAVE_PATH);
+            printf("[mmce] migrated %d bytes from %s (will save to mc%d:)\n", nread, path, s_mc_port);
         }
-        /* 3. Now initialize PADMAN cleanly on top of mmceman-hooked SIO2MAN */
-        ps2_pad_init_once();
-        return;
     }
 
-    /* No MMCE found: initialize libmc for standard Sony Memory Cards */
-    SifLoadModule("rom0:MCMAN", 0, NULL);
-    SifLoadModule("rom0:MCSERV", 0, NULL);
-    if (mcInit(MC_TYPE_MC) >= 0) {
-        s_mc_ready = 1;
-    } else {
-        printf("[mc] mcInit failed (RAM-only EEPROM)\n");
-        ps2_pad_init_once();
-        return;
-    }
-
-    s_mc_port = ps2_mc_find_card();
-    if (s_mc_port < 0) {
-        printf("[mc] no formatted PS2 Memory Card found in slot 0/1 (RAM-only)\n");
-        ps2_pad_init_once();
-        return;
-    }
-
-    int fd = -1;
-    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_RDONLY) >= 0) {
-        ps2_mc_sync(&fd);
-    }
-    if (fd >= 0) {
-        int nread = 0, clret = 0;
-        if (mcRead(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
-            ps2_mc_sync(&nread);
-        }
-        mcClose(fd);
-        ps2_mc_sync(&clret);
-        printf("[mc] loaded %d bytes from mc%d:%s\n", nread, s_mc_port, PS2_MC_SAVE_PATH);
-    } else {
-        printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
-    }
+    /* 4. Initialize PADMAN cleanly on top of sio2man + mmceman + mcman */
     ps2_pad_init_once();
 }
 
@@ -526,6 +536,50 @@ static void ps2_mc_write_icon_mc(int port) {
 }
 
 static void ps2_mc_save(void) {
+    /* Always prefer libmc (mc0:/mc1: — standard Sony MC or sd2psXtd's mounted
+     * BANJ-00001 PS2 VMC) so the save & Bottles icon appear in the PS2 Browser! */
+    if (s_mc_ready) {
+        printf("[mc] save start (port=%d)\n", s_mc_port);
+        ps2_sif_lock();
+        if (s_mc_port < 0) {
+            s_mc_port = ps2_mc_find_card();
+        }
+        if (s_mc_port >= 0) {
+            int ret = 0;
+            if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+                ps2_mc_sync(&ret);
+            }
+            int fd = -1;
+            if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+                ps2_mc_sync(&fd);
+            }
+            if (fd < 0 && s_mc_ready) {
+                s_mc_port = ps2_mc_find_card();
+                if (s_mc_port >= 0) {
+                    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) ps2_mc_sync(&ret);
+                    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+                        ps2_mc_sync(&fd);
+                    }
+                }
+            }
+            if (fd >= 0) {
+                int nwritten = 0, clret = 0;
+                SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
+                if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+                    ps2_mc_sync(&nwritten);
+                }
+                mcClose(fd);
+                ps2_mc_sync(&clret);
+                ps2_mc_write_icon_mc(s_mc_port);
+                ps2_sif_unlock();
+                printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
+                return;
+            }
+        }
+        ps2_sif_unlock();
+    }
+
+    /* Fallback: direct MMCE SD filesystem if no formatted PS2 MC/VMC was available */
     if (s_mmce_port >= 0) {
         char dir[24], path[32];
         snprintf(dir, sizeof(dir), "mmce%d:%s", s_mmce_port, PS2_MC_SAVE_DIR);
@@ -543,70 +597,7 @@ static void ps2_mc_save(void) {
         }
         ps2_mc_write_icon_mmce(s_mmce_port);
         ps2_sif_unlock();
-        return;
     }
-
-    if (!s_mc_ready) return;
-    printf("[mc] save start (port=%d)\n", s_mc_port);
-    ps2_sif_lock();
-    if (s_mc_port < 0) {
-        /* Re-probe in case a Memory Card was inserted after boot */
-        s_mc_port = ps2_mc_find_card();
-        if (s_mc_port < 0) {
-            printf("[mc] save skip: no card\n");
-            ps2_sif_unlock();
-            return;
-        }
-    }
-
-    int ret = 0;
-    printf("[mc] mkdir %s\n", PS2_MC_SAVE_DIR);
-    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
-        ps2_mc_sync(&ret); /* 0 = created, -4 = already exists */
-    }
-    printf("[mc] mkdir ret=%d, opening %s\n", ret, PS2_MC_SAVE_PATH);
-
-    int fd = -1;
-    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
-        ps2_mc_sync(&fd);
-    }
-    if (fd < 0 && s_mc_ready) {
-        printf("[mc] open failed (%d), retrying find_card\n", fd);
-        /* Card might have been swapped/removed; reset port and retry once */
-        s_mc_port = ps2_mc_find_card();
-        if (s_mc_port < 0) {
-            printf("[mc] save failed: no Memory Card\n");
-            ps2_sif_unlock();
-            return;
-        }
-        if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
-            ps2_mc_sync(&ret);
-        }
-        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
-            ps2_mc_sync(&fd);
-        }
-        if (fd < 0) {
-            printf("[mc] mcOpen(%s) failed (%d)\n", PS2_MC_SAVE_PATH, fd);
-            ps2_sif_unlock();
-            return;
-        }
-    }
-    if (fd < 0) {
-        ps2_sif_unlock();
-        return;
-    }
-
-    int nwritten = 0, clret = 0;
-    printf("[mc] writing %d bytes (fd=%d)\n", PS2_EEPROM_SAVE_SIZE, fd);
-    SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
-    if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
-        ps2_mc_sync(&nwritten);
-    }
-    mcClose(fd);
-    ps2_mc_sync(&clret);
-    ps2_mc_write_icon_mc(s_mc_port);
-    ps2_sif_unlock();
-    printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
 }
 
 int osEepromProbe(void *mq) {
