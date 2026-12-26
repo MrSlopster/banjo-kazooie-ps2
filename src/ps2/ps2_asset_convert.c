@@ -748,24 +748,19 @@ void ps2_convert_other_nodes(void *arr, s32 cnt) {
  * ================================================================== */
 void ps2_seq_convert(void *ptr) {
     u8 *p = (u8 *) ptr;
-    u32 off0, div;
     int i;
 
     if (p == NULL) return;
-    off0 = *(u32 *) p;
-    div = *(u32 *) (p + 64);
-    /* Every BK compact MIDI header starts with trackOffset[0] == 0x44 (BE:
-     * 0x44000000, LE: 0x00000044) and division == 0x180 (BE: 0x80010000,
-     * LE: 0x00000180). Keying on off0 >= 0x00010000 prevents double-swapping
-     * an already-LE header even if division was modified or unexpected. */
-    if (off0 == 0x44000000u || (off0 != 0x44u && off0 >= 0x00100000u)) {
-        for (i = 0; i < 16; i++) {
+    /* Idempotent per-word BE->LE conversion: valid LE track offsets are
+     * always < 1 MiB and division is < 65536, whereas raw BE non-zero
+     * values have non-zero upper bytes. Safe even across reused buffers or
+     * partial conversions. */
+    for (i = 0; i < 16; i++) {
+        if (*(u32 *) (p + i * 4) >= 0x00100000u) {
             bswap32_at(p + i * 4);
         }
-        if (div >= 0x00010000u) {
-            bswap32_at(p + 64);
-        }
-    } else if (div >= 0x00010000u) {
+    }
+    if (*(u32 *) (p + 64) >= 0x00010000u) {
         bswap32_at(p + 64);
     }
 }
