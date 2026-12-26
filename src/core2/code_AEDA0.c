@@ -324,7 +324,11 @@ void spriteRender_drawWithSegment(Gfx **gfx, Vtx **vtx, BKSprite *sprite, u32 fr
                 var_a3->v.ob[2] = 0;
                 var_a3->v.tc[0] = 0x20*(2*var_t2->w * ix  - 1);
                 var_a3->v.tc[1] = 0x20*(2*temp_ra * (iy^0) - 1);
+#ifdef TARGET_PS2
+                *(u32*)&var_a3->v.cn = 0x807F0000u;
+#else
                 *(u32*)&var_a3->v.cn = 0x7F80;
+#endif
                 var_a3++;
             }
         }
@@ -409,7 +413,11 @@ void func_80337B68(Gfx **gfx, Vtx **vtx, BKSpriteMask *texture_list, s32 texture
                 (*vtx)->v.ob[2] = 0;
                 (*vtx)->v.tc[0] = ((txtr_ptr->w - 1) * var_v1) << 6;
                 (*vtx)->v.tc[1] = ((0x1A)*var_t2) << 6;
+#ifdef TARGET_PS2
+                *(u32*)((*vtx)->v.cn) = 0x807F0000u;
+#else
                 *(u32*)((*vtx)->v.cn) = 0x7F80;
+#endif
                 (*vtx)++;
             }
         }

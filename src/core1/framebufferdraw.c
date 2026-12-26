@@ -510,6 +510,10 @@ void framebufferdraw_drawTexture_CI4(s32 x, s32 y, void *tmem, s32 w, s32 h, boo
 }
 
 void framebufferdraw_drawSprite(s32 x, s32 y, BKSprite *sprite, s32 frame, bool alpha_enabled) {
+#ifdef TARGET_PS2
+    extern void ps2_sprite_convert_ptr(void *buf);
+    ps2_sprite_convert_ptr(sprite);
+#endif
     s16 type = sprite->type;
 
     if (type & SPRITE_TYPE_I4) {

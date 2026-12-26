@@ -153,6 +153,53 @@ void ps2_sprite_convert_id(s32 asset_id, void *buf) {
     ps2_sprite_convert_ptr(buf);
 }
 
+/* [port] Stateless BE->LE conversion for BKSpriteMask:
+ *   struct sprite_mask_list_s { s16 texture_type; s16 count; s32 offset[]; };
+ *   followed by BKSpriteTextureBlock { s16 x, y, w, h; u8 data[]; } chunks.
+ * Uses BE count in 1..255 (once swapped to LE, BE read is >= 256) so it is
+ * idempotent and safe across reused heap buffers. */
+void ps2_spritemask_convert_ptr(void *buf) {
+    if (buf == NULL) return;
+    u8 *b = (u8 *) buf;
+    if (((u32) b & 3u) != 0) return;
+
+    s16 *hdr = (s16 *) b;
+    s16 be_type = ps2_swap16(hdr[0]);
+    s16 be_cnt  = ps2_swap16(hdr[1]);
+    if (be_cnt <= 0 || be_cnt > 255) return;
+    if (be_type <= 0 || be_type > 0x0400) return;
+
+    s32 *offsets = (s32 *) (b + 4);
+    for (s32 i = 0; i < be_cnt; i++) {
+        s32 off = ps2_swap32(offsets[i]);
+        if (off != -1 && (off < 0 || off > 0x400000)) return;
+    }
+
+    hdr[0] = be_type;
+    hdr[1] = be_cnt;
+    u8 *base = (u8 *) &offsets[be_cnt];
+    for (s32 i = 0; i < be_cnt; i++) {
+        offsets[i] = ps2_swap32(offsets[i]);
+    }
+    for (s32 i = 0; i < be_cnt; i++) {
+        s32 off = offsets[i];
+        if (off == -1) continue;
+        /* Skip duplicate offset entries so shared chunks are not double-swapped */
+        int dup = 0;
+        for (s32 j = 0; j < i; j++) {
+            if (offsets[j] == off) { dup = 1; break; }
+        }
+        if (dup) continue;
+        u8 *chunk = base + off;
+        if (((u32) chunk & 1u) != 0) continue;
+        s16 *cp = (s16 *) chunk;
+        cp[0] = ps2_swap16(cp[0]); /* x */
+        cp[1] = ps2_swap16(cp[1]); /* y */
+        cp[2] = ps2_swap16(cp[2]); /* w */
+        cp[3] = ps2_swap16(cp[3]); /* h */
+    }
+}
+
 /* ==================================================================
  * Model bins (BKModelBin) — see include/core2/model.h
  *

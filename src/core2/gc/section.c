@@ -167,6 +167,9 @@ LevelEntrance sGcSectionLevelEntrances[] = {
     {LEVEL_D_CUTSCENE,              MAP_7B_CS_INTRO_GL_DINGPOT_1,    0x0},
     {LEVEL_6_LAIR,                  MAP_69_GL_MM_LOBBY,              0x0},
     {LEVEL_C_BOSS,                  MAP_90_GL_BATTLEMENTS,           0x0}
+#ifdef TARGET_PS2
+    ,{0,                            0,                               0x0}
+#endif
 };
 
 /* .bss */

@@ -157,12 +157,22 @@ MapMusicInfo sCore2_9B650MapMusicList[0x84] = {
 
 /* {map, pseudo map, Stop 'n' Swop egg}: once the egg has been collected, the map
  * uses the pseudo map's entry in sCore2_9B650MapMusicList instead of its own */
+#ifdef TARGET_PS2
+s16 sCore2_9B650SnsMusicOverrides[10] =
+{
+    MAP_61_CCW_WINTER_NABNUTS_HOUSE, -1, SNS_ITEM_EGG_YELLOW,
+    MAP_3F_RBB_CAPTAINS_CABIN, -2, SNS_ITEM_EGG_RED,
+    MAP_2C_MMM_BATHROOM, -3, SNS_ITEM_EGG_GREEN,
+    0
+};
+#else
 s16 sCore2_9B650SnsMusicOverrides[9] =
 {
     MAP_61_CCW_WINTER_NABNUTS_HOUSE, -1, SNS_ITEM_EGG_YELLOW,
     MAP_3F_RBB_CAPTAINS_CABIN, -2, SNS_ITEM_EGG_RED,
     MAP_2C_MMM_BATHROOM, -3, SNS_ITEM_EGG_GREEN
 };
+#endif
 
 /* .bss */
 /* music of the current map, filled in by func_8032278C */

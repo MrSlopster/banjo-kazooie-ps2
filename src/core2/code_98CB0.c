@@ -27,7 +27,11 @@ struct {
     u8 unk8[0x19];
 } gVolatileFlags;
 
+#ifdef TARGET_PS2
+u8 glVolatileFlagsCopy[0x24]; //copy of gVolatileFlags (gVolatileFlagsSize == 0x24)
+#else
 u8 glVolatileFlagsCopy[0x21]; //copy of gVolatileFlags
+#endif
 
 
 /* .code */

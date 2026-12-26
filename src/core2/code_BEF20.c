@@ -154,7 +154,11 @@ s32 item_adjustByDiff(enum item_e item, s32 diff, s32 no_hud){
 s32 item_adjustByDiffWithHud(enum item_e item, s32 diff){
     // Modifies the count of an item by the diff
     // Displays the HUD during the adjustment
+#ifdef TARGET_PS2
+    return item_adjustByDiff(item, diff, 0);
+#else
     item_adjustByDiff(item, diff, 0);
+#endif
 }
 
 // func_803463F4

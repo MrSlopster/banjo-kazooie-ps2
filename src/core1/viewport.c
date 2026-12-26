@@ -32,7 +32,11 @@ void viewport_moveAlongZAxis(f32 offset) {
 }
 
 f32 viewport_getDistance(f32 arg0[3]) {
+#ifdef TARGET_PS2
+    return ml_vec3f_distance(arg0, sViewportPosition);
+#else
     ml_vec3f_distance(arg0, sViewportPosition);
+#endif
 }
 
 void viewport_getLookVector(f32 arg0[3]) {

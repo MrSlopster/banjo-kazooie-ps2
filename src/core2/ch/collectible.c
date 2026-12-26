@@ -100,7 +100,11 @@ s32 chCollectible_collectEgg(ActorProp *arg0){
         if(arg0->isActorProp)
             actPtr = marker_getActor(arg0->marker);
     }
+#ifdef TARGET_PS2
+    return chCollectible_collectItem(actPtr, FILEPROG_5_BLUE_EGG_TEXT, ASSET_D9E_DIALOG_BLUE_EGG_MEET, COMUSIC_C_EGG_COLLECTED, 0xD, 2.0f);
+#else
     chCollectible_collectItem(actPtr, FILEPROG_5_BLUE_EGG_TEXT, ASSET_D9E_DIALOG_BLUE_EGG_MEET, COMUSIC_C_EGG_COLLECTED, 0xD, 2.0f);
+#endif
 }
 
 void chCollectible_collectRedFeather(ActorProp *arg0){

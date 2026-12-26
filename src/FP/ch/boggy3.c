@@ -31,7 +31,11 @@ Actor *func_80390290(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx){
     }
     modelRender_setAppendageVisibility(1, 0);
     modelRender_setAppendageVisibility(3, sp18);
+#ifdef TARGET_PS2
+    return actor_draw(marker, gfx, mtx, vtx);
+#else
     actor_draw(marker, gfx, mtx, vtx);
+#endif
 }
 
 

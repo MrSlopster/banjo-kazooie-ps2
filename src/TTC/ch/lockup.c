@@ -43,7 +43,11 @@ static Actor *chLockup_draw(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx
     Actor *actor = marker_getActor(marker);
     modelRender_setAppendageVisibility(3, actor->unk38_31);
     modelRender_setAppendageVisibility(4, actor->unk38_31);
+#ifdef TARGET_PS2
+    return actor_draw(marker, gfx, mtx, vtx);
+#else
     actor_draw(marker, gfx, mtx, vtx);
+#endif
 }
 
 static void close(Actor *this) {

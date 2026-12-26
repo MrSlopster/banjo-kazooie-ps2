@@ -1093,7 +1093,11 @@ Actor *actor_spawnWithYaw_f32(enum actor_e id, f32 pos[3], s32 rot){
         pos_float[i] = pos[i];
     }
 
+#ifdef TARGET_PS2
+    return __actor_spawnWithYaw_s32(id, &pos_float, rot);
+#else
     __actor_spawnWithYaw_s32(id, &pos_float, rot);
+#endif
 }
 
 Actor * spawn_child_actor(enum actor_e id, Actor ** parent){

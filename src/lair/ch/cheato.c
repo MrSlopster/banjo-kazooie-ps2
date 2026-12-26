@@ -35,7 +35,11 @@ ActorInfo D_803948B8 = {
 Actor *func_80390030(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx){
     modelRender_setAppendageVisibility(3, 1);
     modelRender_setAppendageVisibility(4, 1);
+#ifdef TARGET_PS2
+    return actor_draw(marker, gfx, mtx, vtx);
+#else
     actor_draw(marker, gfx, mtx, vtx);
+#endif
 }
 
 s32 func_80390084(void) {

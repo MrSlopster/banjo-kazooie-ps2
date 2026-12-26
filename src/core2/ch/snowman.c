@@ -50,7 +50,11 @@ Actor *chSnowman_draw(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx){
     local = (ActorLocal_chSirSlush *)&actor->local;
     modelRender_setAppendageVisibility(1, local->unk9);
     modelRender_setAppendageVisibility(2, local->unkA);
+#ifdef TARGET_PS2
+    return actor_draw(marker, gfx, mtx, vtx);
+#else
     actor_draw(marker, gfx, mtx, vtx);
+#endif
 }
 
 void __chSnowman_spawnSnowball(ActorMarker *marker){
