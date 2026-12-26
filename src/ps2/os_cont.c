@@ -326,7 +326,7 @@ static int ps2_mc_sync(int *out_ret) {
         }
         uint32_t now;
         __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
-        if ((uint32_t)(now - start) > 294912000u) {
+        if ((uint32_t)(now - start) > 294912000u * 4u) {
             printf("[mc] mcSync timeout — disabling MC writes\n");
             s_mc_ready = 0;
             if (out_ret) *out_ret = -99;
@@ -422,23 +422,25 @@ void ps2_mc_boot_init(void) {
      * BANJ-00001 PS2 Memory Card VMC on mc0:/mc1: BEFORE libmc/padman init. */
     s_mmce_port = ps2_mmce_probe_and_set_gameid();
 
-    /* 3. Initialize libmc (ps2sdk mcman/mcserv matching our sio2man.irx) so saves
-     * and the Bottles icon live inside the actual PS2 Memory Card / VMC (visible
-     * in the PS2 Browser OSDSYS!). */
+    /* 3. Initialize libmc (ps2sdk mcman/mcserv = MC_TYPE_XMC matching our
+     * sio2man.irx; fall back to rom0:MCMAN/MCSERV = MC_TYPE_MC if needed). */
     {
         int mret = 0;
+        int mc_type = MC_TYPE_XMC;
         if (SifExecModuleBuffer(ps2_mcman_irx, (u32)(ps2_mcman_irx_end - ps2_mcman_irx), 0, NULL, &mret) < 0) {
             SifLoadModule("rom0:MCMAN", 0, NULL);
+            mc_type = MC_TYPE_MC;
         }
         if (SifExecModuleBuffer(ps2_mcserv_irx, (u32)(ps2_mcserv_irx_end - ps2_mcserv_irx), 0, NULL, &mret) < 0) {
             SifLoadModule("rom0:MCSERV", 0, NULL);
+            mc_type = MC_TYPE_MC;
         }
-    }
-    if (mcInit(MC_TYPE_MC) >= 0) {
-        s_mc_ready = 1;
-        s_mc_port = ps2_mc_find_card();
-    } else {
-        printf("[mc] mcInit failed\n");
+        if (mcInit(mc_type) >= 0) {
+            s_mc_ready = 1;
+            s_mc_port = ps2_mc_find_card();
+        } else {
+            printf("[mc] mcInit(%d) failed\n", mc_type);
+        }
     }
 
     int loaded = 0;
@@ -479,11 +481,9 @@ void ps2_mc_boot_init(void) {
     ps2_pad_init_once();
 }
 
-static void ps2_mc_write_icon_mmce(int port) {
-    if (s_mc_icon_written) return;
-    const void *sys_buf = NULL, *icn_buf = NULL;
-    int sys_sz = 0, icn_sz = 0;
-    if (!ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz)) return;
+static void ps2_mc_write_icon_mmce(int port, const void *sys_buf, int sys_sz,
+                                   const void *icn_buf, int icn_sz) {
+    if (s_mc_icon_written || !sys_buf || !icn_buf) return;
 
     char path[40];
     snprintf(path, sizeof(path), "mmce%d:%s/icon.sys", port, PS2_MC_SAVE_DIR);
@@ -504,11 +504,9 @@ static void ps2_mc_write_icon_mmce(int port) {
     }
 }
 
-static void ps2_mc_write_icon_mc(int port) {
-    if (s_mc_icon_written || !s_mc_ready) return;
-    const void *sys_buf = NULL, *icn_buf = NULL;
-    int sys_sz = 0, icn_sz = 0;
-    if (!ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz)) return;
+static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
+                                 const void *icn_buf, int icn_sz) {
+    if (s_mc_icon_written || !s_mc_ready || !sys_buf || !icn_buf) return;
 
     int fd = -1, nw = 0, clret = 0;
     if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
@@ -526,16 +524,35 @@ static void ps2_mc_write_icon_mc(int port) {
         ps2_mc_sync(&fd);
     }
     if (fd >= 0) {
+        /* Write in 4 KiB chunks so we never exceed mcserv's IOP RPC buffer */
+        const u8 *src = (const u8 *)icn_buf;
+        int rem = icn_sz;
         SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
-        if (mcWrite(fd, (void *)icn_buf, icn_sz) >= 0) ps2_mc_sync(&nw);
+        while (rem > 0 && s_mc_ready) {
+            int chunk = (rem > 4096) ? 4096 : rem;
+            if (mcWrite(fd, (void *)src, chunk) < 0 || !ps2_mc_sync(&nw) || nw <= 0) {
+                break;
+            }
+            src += chunk;
+            rem -= chunk;
+        }
         mcClose(fd);
         ps2_mc_sync(&clret);
-        s_mc_icon_written = 1;
-        printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+        if (rem == 0) {
+            s_mc_icon_written = 1;
+            printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+        }
     }
 }
 
 static void ps2_mc_save(void) {
+    /* Build Bottles icon BEFORE taking ps2_sif_lock() so assetcache_get runs unlocked */
+    const void *sys_buf = NULL, *icn_buf = NULL;
+    int sys_sz = 0, icn_sz = 0;
+    if (!s_mc_icon_written) {
+        ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz);
+    }
+
     /* Always prefer libmc (mc0:/mc1: — standard Sony MC or sd2psXtd's mounted
      * BANJ-00001 PS2 VMC) so the save & Bottles icon appear in the PS2 Browser! */
     if (s_mc_ready) {
@@ -570,7 +587,7 @@ static void ps2_mc_save(void) {
                 }
                 mcClose(fd);
                 ps2_mc_sync(&clret);
-                ps2_mc_write_icon_mc(s_mc_port);
+                ps2_mc_write_icon_mc(s_mc_port, sys_buf, sys_sz, icn_buf, icn_sz);
                 ps2_sif_unlock();
                 printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
                 return;
@@ -595,7 +612,7 @@ static void ps2_mc_save(void) {
         } else {
             printf("[mmce] fileXioOpen(%s) failed (%d)\n", path, fd);
         }
-        ps2_mc_write_icon_mmce(s_mmce_port);
+        ps2_mc_write_icon_mmce(s_mmce_port, sys_buf, sys_sz, icn_buf, icn_sz);
         ps2_sif_unlock();
     }
 }
