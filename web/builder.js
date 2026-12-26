@@ -32,6 +32,7 @@
   let currentSha1Ok = false;
   let cachedStubElf = null;
   let busy = false;
+  let selectionGen = 0;
 
   function log(msg) {
     const ts = new Date().toLocaleTimeString();
@@ -107,6 +108,7 @@
 
   async function handleRomFile(file) {
     if (!file) return;
+    const gen = ++selectionGen;
     busy = true;
     currentRomZ64 = null;
     currentSha1Ok = false;
@@ -116,6 +118,7 @@
       setProgress(15, `Reading ${file.name}…`);
       log(`Selected file: ${file.name} (${file.size.toLocaleString()} bytes)`);
       const buf = await file.arrayBuffer();
+      if (gen !== selectionGen) return;
 
       setProgress(40, "Detecting N64 ROM byte order…");
       const { bytes, format } = normalizeRom(buf);
@@ -125,6 +128,7 @@
 
       setProgress(70, "Computing SHA-1 checksum…");
       const sha1 = await sha1Hex(bytes);
+      if (gen !== selectionGen) return;
       const ok = sha1 === EXPECTED_SHA1;
 
       currentRomZ64 = bytes;
@@ -144,6 +148,7 @@
       log(`SHA-1: ${sha1} (${ok ? "VERIFIED US v1.0" : "MISMATCH"})`);
       setProgress(100, ok ? "ROM verified and ready to build!" : "ROM loaded (SHA-1 mismatch).");
     } catch (err) {
+      if (gen !== selectionGen) return;
       el.romStatus.classList.remove("hidden");
       el.stFile.textContent = file.name;
       el.stFmt.textContent = "Invalid";
@@ -154,8 +159,10 @@
       el.logDetails.open = true;
       setProgress(0, `Error: ${err.message}`);
     } finally {
-      busy = false;
-      updateButtons();
+      if (gen === selectionGen) {
+        busy = false;
+        updateButtons();
+      }
     }
   }
 

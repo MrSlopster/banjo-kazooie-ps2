@@ -473,7 +473,10 @@ static inline uint32_t ps2_tex_sig(const uint8_t *addr, uint32_t sz, const uint8
     return h;
 }
 static inline uint32_t ps2_tex_sig_tile(int tile, uint32_t sz, const uint8_t *pal) {
-    if (!rdp.loaded_texture[tile].repack_needed) {
+    /* Keep one signature domain for the entire loaded-texture lifetime:
+     * strided G_LOADTILE loads (load_key != 0) always hash the original DRAM
+     * rows even after a cache miss repacks into s_ps2_load_tile_buf. */
+    if (rdp.loaded_texture[tile].load_key == 0) {
         return ps2_tex_sig(rdp.loaded_texture[tile].addr, sz, pal);
     }
     const uint8_t *src = rdp.loaded_texture[tile].cache_addr;

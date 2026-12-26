@@ -7,6 +7,8 @@ and/or bootable PS2 ISO9660 image (BANJ_000.01).
 Zero external dependencies (Python 3 stdlib only).
 """
 
+from __future__ import annotations
+
 import argparse
 import gzip
 import hashlib

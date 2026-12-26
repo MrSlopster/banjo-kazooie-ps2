@@ -83,9 +83,10 @@ jobs:
 
           site = Path("_site")
           site.mkdir(exist_ok=True)
-          for p in Path("web").iterdir():
-              if p.is_file():
-                  (site / p.name).write_bytes(p.read_bytes())
+          for fname in ("index.html", "style.css", "builder.js"):
+              src = Path("web") / fname
+              assert src.is_file(), f"Missing web asset: {src}"
+              (site / fname).write_bytes(src.read_bytes())
 
           gz_path = site / "banjo-stub.elf.gz"
           with gzip.open(gz_path, "wb", compresslevel=9) as f:
