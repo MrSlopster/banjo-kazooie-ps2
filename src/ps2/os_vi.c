@@ -111,7 +111,8 @@ void osCreateViManager(int pri) {
 }
 
 void osViSetMode(void *modep) { (void) modep; /* NTSC gsKit mode already set */ }
-void osViBlack(unsigned char onoff) { (void) onoff; }
+extern void ps2_vi_set_black(int black);
+void osViBlack(unsigned char onoff) { ps2_vi_set_black(onoff); }
 void osViSetSpecialFeatures(unsigned int func) { (void) func; }
 
 /* pending/current buffer pointers (REVIEW.md B3: the game detects flips by

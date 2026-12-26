@@ -101,6 +101,9 @@ enum {
     CLIP_RIGHT  = 16,
     CLIP_LEFT   = 32,
     CLIP_ALL    = 63,
+#ifdef TARGET_PS2
+    CLIP_GUARD  = 64,
+#endif
 };
 
 typedef float vec4[4]    __attribute__((__aligned__(16)));
@@ -122,6 +125,7 @@ struct LoadedVertex {
     uint8_t clip_rej;
 #ifdef TARGET_PS2
     float inv_w;
+    float x_ndc, y_ndc;
 #endif
 } __attribute__((__aligned__(16)));
 
@@ -1474,8 +1478,16 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             union { uint32_t u; float f; } inv_u;
             inv_u.u = vu_inv_w_bits;
             d->inv_w = inv_u.f;
+            d->x_ndc = d->x * inv_u.f;
+            d->y_ndc = d->y * inv_u.f;
+            if (__builtin_fabsf(d->x_ndc) > 5.0f || __builtin_fabsf(d->y_ndc) > 5.0f) {
+                d->clip_rej |= CLIP_GUARD;
+            }
         } else {
             d->inv_w = 0.0f;
+            d->x_ndc = 0.0f;
+            d->y_ndc = 0.0f;
+            d->clip_rej |= CLIP_GUARD;
         }
 #endif
         
@@ -2046,6 +2058,12 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
     const uint8_t clip_or = v1->clip_rej | v2->clip_rej | v3->clip_rej;
 
     if (!clip_or) return false; // triangle fully in frustum
+#ifdef TARGET_PS2
+    /* PS2 GS 4096x4096 coordinate space provides a ~5x NDC guard band around
+     * the 640x448 viewport. Skip CPU polygon clipping when all 3 vertices are
+     * between near/far and within the guard band — GS scissor clips for free. */
+    if (!(clip_or & (CLIP_NEAR | CLIP_FAR | CLIP_GUARD))) return false;
+#endif
 
     struct LoadedVertex v_buf[2][12];
     v_buf[0][0] = *v1;
@@ -2136,7 +2154,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
 
     //if (rand()%2) return;
 
-    const uint8_t clip_and = v1->clip_rej & v2->clip_rej & v3->clip_rej;
+    const uint8_t clip_and = (v1->clip_rej & v2->clip_rej & v3->clip_rej) & CLIP_ALL;
 #ifdef TARGET_PS2
     g_dbg_tri_calls++;
 #endif
@@ -2150,11 +2168,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
 
     if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
 #ifdef TARGET_PS2
-        const float iw1 = v1->inv_w, iw2 = v2->inv_w, iw3 = v3->inv_w;
-        float dx1 = v1->x * iw1 - v2->x * iw2;
-        float dy1 = v1->y * iw1 - v2->y * iw2;
-        float dx2 = v3->x * iw3 - v2->x * iw2;
-        float dy2 = v3->y * iw3 - v2->y * iw2;
+        float dx1 = v1->x_ndc - v2->x_ndc;
+        float dy1 = v1->y_ndc - v2->y_ndc;
+        float dx2 = v3->x_ndc - v2->x_ndc;
+        float dy2 = v3->y_ndc - v2->y_ndc;
 #else
         float dx1 = v1->x / (v1->w) - v2->x / (v2->w);
         float dy1 = v1->y / (v1->w) - v2->y / (v2->w);
@@ -2735,6 +2752,10 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     ur->w = 1.0f;
 #ifdef TARGET_PS2
     ul->inv_w = ll->inv_w = lr->inv_w = ur->inv_w = 1.0f;
+    ul->x_ndc = ulxf; ul->y_ndc = ulyf;
+    ll->x_ndc = ulxf; ll->y_ndc = lryf;
+    lr->x_ndc = lrxf; lr->y_ndc = lryf;
+    ur->x_ndc = lrxf; ur->y_ndc = ulyf;
 #endif
     
     // The coordinates for texture rectangle shall bypass the viewport setting

@@ -440,12 +440,15 @@ static inline void draw_set_scissor(const int x0, const int y0, const int x1, co
     s_gskit_dirty = true;
 }
 
+static u64 s_vu1_scissor_reg = 0;
+static u64 s_vu1_fogcol_reg = 0;
+
 static void gfx_ps2_set_scissor(int x, int y, int width, int height) {
     r_clip.x0 = x;
     r_clip.y0 = gs_global->Height - y - height;
     r_clip.x1 = r_clip.x0 + width - 1;
     r_clip.y1 = r_clip.y0 + height - 1;
-    draw_set_scissor(r_clip.x0, r_clip.y0, r_clip.x1, r_clip.y1);
+    s_vu1_scissor_reg = GS_SETREG_SCISSOR_1(r_clip.x0, r_clip.x1, r_clip.y0, r_clip.y1);
 }
 
 static inline void draw_set_blendmode(const u64 blend) {
@@ -471,17 +474,7 @@ static void gfx_ps2_set_use_alpha(bool use_alpha) {
 }
 
 static void gfx_ps2_set_fog_color(const uint8_t r, const uint8_t g, const uint8_t b) {
-    u32 key = ((u32)r) | ((u32)g << 8) | ((u32)b << 16);
-    if (key == s_last_fog_rgb) return;
-    s_last_fog_rgb = key;
-    u64 *p_data = gsKit_heap_alloc(gs_global, 1, 16, GIF_AD);
-
-    *p_data++ = GIF_TAG_AD(1);
-    *p_data++ = GIF_AD;
-
-    *p_data++ = GS_SETREG_FOGCOL(r, g, b);
-    *p_data++ = GS_FOGCOL;
-    s_gskit_dirty = true;
+    s_vu1_fogcol_reg = GS_SETREG_FOGCOL(r, g, b);
 }
 
 static inline void viewport_transform(float *v) {
@@ -1236,6 +1229,8 @@ static int  s_vu1_last_ctx = -1;
 static u64  s_vu1_last_zbuf = 0;
 static u64  s_vu1_last_alpha = 0;
 static u64  s_vu1_last_test = 0;
+static u64  s_vu1_last_scissor = 0;
+static u64  s_vu1_last_fogcol = 0;
 static u64  s_vu1_last_clamp = 0;
 static u64  s_vu1_last_tex1 = 0;
 static u64  s_vu1_last_tex0 = 0;
@@ -1285,17 +1280,19 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
     const u64 zbuf_reg = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, z_mask || !z_test);
     const u64 alpha_reg = gs_global->PrimAlpha;
 
-    u64 reg_val[6];
-    u64 reg_adr[6];
+    u64 reg_val[8];
+    u64 reg_adr[8];
     u32 nregs = 0;
 
     if (!s_vu1_gs_valid || s_vu1_last_ctx != ctx) {
         s_vu1_gs_valid = true;
         s_vu1_tex_valid = false;
         s_vu1_last_ctx = ctx;
-        s_vu1_last_zbuf = zbuf_reg;   reg_val[nregs] = zbuf_reg;  reg_adr[nregs++] = GS_ZBUF_1  + ctx;
-        s_vu1_last_alpha = alpha_reg; reg_val[nregs] = alpha_reg; reg_adr[nregs++] = GS_ALPHA_1 + ctx;
-        s_vu1_last_test = test_reg;   reg_val[nregs] = test_reg;  reg_adr[nregs++] = GS_TEST_1  + ctx;
+        s_vu1_last_zbuf = zbuf_reg;             reg_val[nregs] = zbuf_reg;          reg_adr[nregs++] = GS_ZBUF_1    + ctx;
+        s_vu1_last_alpha = alpha_reg;           reg_val[nregs] = alpha_reg;         reg_adr[nregs++] = GS_ALPHA_1   + ctx;
+        s_vu1_last_test = test_reg;             reg_val[nregs] = test_reg;          reg_adr[nregs++] = GS_TEST_1    + ctx;
+        s_vu1_last_scissor = s_vu1_scissor_reg; reg_val[nregs] = s_vu1_scissor_reg; reg_adr[nregs++] = GS_SCISSOR_1 + ctx;
+        s_vu1_last_fogcol = s_vu1_fogcol_reg;   reg_val[nregs] = s_vu1_fogcol_reg;  reg_adr[nregs++] = GS_FOGCOL;
     } else {
         if (zbuf_reg != s_vu1_last_zbuf) {
             s_vu1_last_zbuf = zbuf_reg;   reg_val[nregs] = zbuf_reg;  reg_adr[nregs++] = GS_ZBUF_1  + ctx;
@@ -1305,6 +1302,12 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
         }
         if (test_reg != s_vu1_last_test) {
             s_vu1_last_test = test_reg;   reg_val[nregs] = test_reg;  reg_adr[nregs++] = GS_TEST_1  + ctx;
+        }
+        if (s_vu1_scissor_reg != s_vu1_last_scissor) {
+            s_vu1_last_scissor = s_vu1_scissor_reg; reg_val[nregs] = s_vu1_scissor_reg; reg_adr[nregs++] = GS_SCISSOR_1 + ctx;
+        }
+        if (s_vu1_fogcol_reg != s_vu1_last_fogcol) {
+            s_vu1_last_fogcol = s_vu1_fogcol_reg; reg_val[nregs] = s_vu1_fogcol_reg; reg_adr[nregs++] = GS_FOGCOL;
         }
     }
 
@@ -1830,6 +1833,13 @@ static void gfx_ps2_init(void) {
 
     gsKit_queue_exec(gs_global);
     gsKit_queue_reset(gs_global->Os_Queue);
+
+    r_clip.x0 = 0;
+    r_clip.y0 = 0;
+    r_clip.x1 = gs_global->Width - 1;
+    r_clip.y1 = gs_global->Height - 1;
+    s_vu1_scissor_reg = GS_SETREG_SCISSOR_1(r_clip.x0, r_clip.x1, r_clip.y0, r_clip.y1);
+    s_vu1_fogcol_reg = GS_SETREG_FOGCOL(0, 0, 0);
 
     // initialize VIF1 PATH2 VRAM ring above framebuffers + Z-buffer
     s_vram_base = ALIGN((u32)gs_global->CurrentPointer, 256u);

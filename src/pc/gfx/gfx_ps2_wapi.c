@@ -45,8 +45,14 @@ GSGLOBAL *gs_global;
 static int vsync_sema_id = -1;
 static volatile int s_vsync_ready = 0;
 static volatile int s_pending_dispfb = -1;
+static volatile int s_vi_black = 0;
+static volatile int s_vi_black_applied = 0;
 static int s_dispfb_w = 0;
 static int s_dispfb_psm = 0;
+
+void ps2_vi_set_black(int black) {
+    s_vi_black = black ? 1 : 0;
+}
 
 static const struct VidMode *vid_mode;
 
@@ -85,6 +91,14 @@ static int vsync_handler(int cause)
    if (s_pending_dispfb >= 0) {
        GS_SET_DISPFB2(s_pending_dispfb, s_dispfb_w, s_dispfb_psm, 0, 0);
        s_pending_dispfb = -1;
+   }
+   if (s_vi_black != s_vi_black_applied) {
+       s_vi_black_applied = s_vi_black;
+       if (s_vi_black) {
+           GS_SET_PMODE(0, 0, 1, 1, 0, 0);   /* EN1=0, EN2=0: blank CRTC to black */
+       } else {
+           GS_SET_PMODE(0, 1, 1, 1, 0, 255); /* EN2=1: normal display */
+       }
    }
    if (vsync_sema_id >= 0) {
        iSignalSema(vsync_sema_id);
