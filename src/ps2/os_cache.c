@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <kernel.h>
 
 /* EE cache is managed by the compiler/SDK for CPU-written data; PI DMA copies
  * run synchronously on the CPU (os_pi.c), so cache ops are no-ops here. */
@@ -29,8 +30,22 @@ unsigned int osVirtualToPhysical(const void *addr) {
     return (unsigned int) a;
 }
 
-/* Interrupt-mask shim: nothing to mask on the EE at this level. */
-int osSetIntMask(int mask) { (void) mask; return 0; }
+/* Interrupt-mask shim: audio code (alEvtqPostEvent, alEvtqNextEvent,
+ * sChanTempoStates, n_alSynAddPlayer) uses osSetIntMask(OS_IM_NONE) /
+ * osSetIntMask(old) as a short critical section between the game thread and
+ * the audio thread. On PS2 EE, DIntr()/EIntr() prevents preemptive thread
+ * switching across those linked-list mutations; nesting is preserved by
+ * returning OS_IM_ALL (0x003fff01) if interrupts were enabled, or OS_IM_NONE
+ * (1) if already disabled. */
+int osSetIntMask(int mask) {
+    if (mask == 1 /* OS_IM_NONE */) {
+        return DIntr() ? 0x003fff01 : 1;
+    } else {
+        int prev = DIntr() ? 0x003fff01 : 1;
+        EIntr();
+        return prev;
+    }
+}
 
 /* DP status: the renderer consumes display lists directly, so RDP state
  * registers do not exist. The decomp polls DPC_STATUS_FREEZE to pace task

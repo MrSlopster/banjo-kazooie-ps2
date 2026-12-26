@@ -657,6 +657,28 @@ void musicSlot_stepToTempo(s32 index, s32 target_tempo, f32 transition_speed) {
     }
 }
 
+#ifdef TARGET_PS2
+void ps2_music_diag_get(s32 *out_track, s32 *out_state, s32 *out_slot_vol, s32 *out_seq_vol,
+                        u32 *out_chanMask, u32 *out_valid, u32 *out_ticks, u32 *out_unkA_lo) {
+    N_ALCSPlayer *p = (N_ALCSPlayer *)&sMusicSlots[0].cseqp;
+    *out_track = (s32)sMusicSlots[0].track_id;
+    *out_state = (s32)p->state;
+    *out_slot_vol = (s32)sMusicSlots[0].volume;
+    *out_seq_vol = (s32)p->vol;
+    *out_chanMask = (u32)p->chanMask;
+    *out_valid = (u32)sMusicSlots[0].cseq.validTracks;
+    *out_ticks = (u32)sMusicSlots[0].cseq.lastTicks;
+    if (p->chanState) {
+        *out_unkA_lo = ((u32)p->chanState[0].unkA)
+                     | ((u32)p->chanState[1].unkA << 8)
+                     | ((u32)p->chanState[2].unkA << 16)
+                     | ((u32)p->chanState[3].unkA << 24);
+    } else {
+        *out_unkA_lo = 0;
+    }
+}
+#endif
+
 // n_audio ??
 void func_80250650(void) {
     N_ALCSPlayer *csplayer;
