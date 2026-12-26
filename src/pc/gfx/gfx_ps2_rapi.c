@@ -1154,10 +1154,15 @@ extern u32 vu1_draw_col_fog[];
 #define VIF_UNPACK_V4_8_USN(n, a, flg) \
     (0x6E000000u | (((u32)(n) & 0xFFu) << 16) | ((flg) ? (1u << 15) : 0u) | (1u << 14) | ((u32)(a) & 0x3FFu))
 
-#define VU1_MAX_TRIS_PER_KICK 50
-#define VU1_VIF_BUF_U32S      2560 /* 10 KiB per half-buffer (> 454 qwords) */
+#define VU1_MAX_TRIS_PER_KICK 48 /* <= 349 qwords (5.6 KiB) < 8 KiB SPR half */
 
-static u32 s_vif1_buf[2][VU1_VIF_BUF_U32S] __attribute__((aligned(64)));
+/* Double-buffered VIF1 packet assembly in 16 KiB EE Scratchpad RAM (SPR):
+ *   half 0: 0x70000000 .. 0x70001FFF (8 KiB)
+ *   half 1: 0x70002000 .. 0x70003FFF (8 KiB)
+ * Zero-wait-state EE writes + direct SPR->VIF1 DMA (D1_MADR bit 31 = 1),
+ * overlapping next packet build with the in-flight VIF1 kick. */
+#define VU1_SPR_BUF(idx) ((u32 *)(0x70000000u + ((u32)(idx) << 13)))
+
 static int s_vif1_idx = 0;
 static u32 s_vu1_entry_tex = 0;
 static u32 s_vu1_entry_col = 0;
@@ -1165,20 +1170,20 @@ static u32 s_vu1_entry_tex_fog = 0;
 static u32 s_vu1_entry_col_fog = 0;
 static int s_vu1_ready = 0;
 
-/* Access VIF1 double-buffers through EE UCAB (0x30000000, Uncached Accelerated)
- * to avoid D-Cache pollution and eliminate per-kick SyncDCache() overhead. */
-#define VU1_UCAB_PTR(buf) ((u32 *)((uintptr_t)(buf) | 0x30000000u))
-
 static inline void vu1_dma_wait(void) {
     while (*(volatile u32 *)0x10009000u & 0x100u) { }
 }
 
 static inline void vu1_dma_send(void *data, u32 qwc) {
+    uintptr_t a = (uintptr_t)data;
+    u32 madr = (a >= 0x70000000u && a < 0x70004000u)
+             ? (0x80000000u | (u32)(a & 0x3FF0u))
+             : (u32)(a & 0x0FFFFFFFu);
     __asm__ __volatile__("sync.l");
-    *(volatile u32 *)0x10009010u = (u32)((uintptr_t)data & 0x0FFFFFFFu); /* D1_MADR (physical) */
-    *(volatile u32 *)0x10009020u = qwc;                                  /* D1_QWC  */
+    *(volatile u32 *)0x10009010u = madr;  /* D1_MADR (SPR or physical RAM) */
+    *(volatile u32 *)0x10009020u = qwc;   /* D1_QWC  */
     __asm__ __volatile__("sync.l");
-    *(volatile u32 *)0x10009000u = 0x101u;                               /* D1_CHCR: DIR=1, Normal, STR=1 */
+    *(volatile u32 *)0x10009000u = 0x101u;/* D1_CHCR: DIR=1, Normal, STR=1 */
 }
 
 static void vu1_upload_microprogram(void) {
@@ -1189,11 +1194,9 @@ static void vu1_upload_microprogram(void) {
         return;
     }
 
-    /* Flush any stale cached lines once before switching s_vif1_buf to UCAB */
-    SyncDCache(s_vif1_buf, (void *)((u8 *)s_vif1_buf + sizeof(s_vif1_buf)));
     dmaKit_chan_init(DMA_CHANNEL_VIF1);
 
-    u32 *base = VU1_UCAB_PTR(s_vif1_buf[0]);
+    u32 *base = VU1_SPR_BUF(0);
     u32 *p = base;
     *p++ = VIF_FLUSHE;
     *p++ = VIF_BASE(0);
@@ -1326,7 +1329,7 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
         u32 nverts = (u32)(chunk_tris * 3);
 
-        u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
+        u32 *base = VU1_SPR_BUF(s_vif1_idx);
         s_vif1_idx ^= 1;
         u32 *p = base;
 
@@ -1468,7 +1471,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         if (chunk_tris > VU1_MAX_TRIS_PER_KICK) chunk_tris = VU1_MAX_TRIS_PER_KICK;
         u32 nverts = (u32)(chunk_tris * 3);
 
-        u32 *base = VU1_UCAB_PTR(s_vif1_buf[s_vif1_idx]);
+        u32 *base = VU1_SPR_BUF(s_vif1_idx);
         s_vif1_idx ^= 1;
         u32 *p = base;
 
@@ -1568,6 +1571,18 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
             case DRAW_TEX0_COL0_FOG:   vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 0, ztest,  6); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest, -1); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0, ztest, -1); ps2_prof_pop(); return;
+            case DRAW_TEX0_COL0_DECAL: {
+                vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, ztest, -1);
+                const bool old_blend = do_blend;
+                const u8 old_prim_alpha = gs_global->PrimAlphaEnable;
+                do_blend = true;
+                gs_global->PrimAlphaEnable = GS_SETTING_ON;
+                vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, 2, -1);
+                do_blend = old_blend;
+                gs_global->PrimAlphaEnable = old_prim_alpha;
+                ps2_prof_pop();
+                return;
+            }
             case DRAW_TEX0_ALPHA0:     vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 2, 0, 0, ztest, -1); ps2_prof_pop(); return;
             case DRAW_TEX0:            vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, ztest, -1); ps2_prof_pop(); return;
             case DRAW_TEX0_FOG:        vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 1, 0, 0, ztest,  6); ps2_prof_pop(); return;

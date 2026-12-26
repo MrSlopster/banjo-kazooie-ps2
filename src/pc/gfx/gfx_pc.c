@@ -202,9 +202,15 @@ static struct RDP {
         uint8_t siz;
         uint8_t tile_number;
         uint32_t line_size_bytes;
+#ifdef TARGET_PS2
+        uint32_t img_width;
+#endif
     } texture_to_load;
     struct {
         const uint8_t *addr;
+#ifdef TARGET_PS2
+        const uint8_t *cache_addr;
+#endif
         uint32_t size_bytes;
     } loaded_texture[2];
     struct {
@@ -537,7 +543,12 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
 #define PS2_SPR_TEX_MAX 16384u
 static uint8_t s_ps2_tex_import_buf[32768] __attribute__((aligned(16)));
 static inline uint8_t *ps2_tex_scratch(uint32_t bytes) {
-    return (bytes <= PS2_SPR_TEX_MAX) ? PS2_SPR_TEX_BUF : s_ps2_tex_import_buf;
+    if (bytes <= PS2_SPR_TEX_MAX) {
+        /* Ensure any in-flight SPR->VIF1 DMA finishes before reusing SPR */
+        while (*(volatile uint32_t *)0x10009000u & 0x100u) { }
+        return PS2_SPR_TEX_BUF;
+    }
+    return s_ps2_tex_import_buf;
 }
 #else
 static uint8_t s_ps2_tex_import_buf[32768] __attribute__((aligned(16)));
@@ -902,9 +913,18 @@ static void import_texture(int tile) {
     }
 #endif
     
+#ifdef TARGET_PS2
+    const uint8_t *cache_key = rdp.loaded_texture[tile].cache_addr
+        ? rdp.loaded_texture[tile].cache_addr
+        : rdp.loaded_texture[tile].addr;
+    if (gfx_texture_cache_lookup(tile, &rendering_state.textures[tile], cache_key, fmt, siz)) {
+        return;
+    }
+#else
     if (gfx_texture_cache_lookup(tile, &rendering_state.textures[tile], rdp.loaded_texture[tile].addr, fmt, siz)) {
         return;
     }
+#endif
     
     int t0 = get_time();
     ps2_prof_push(PS2_PROF_TEX);
@@ -1186,11 +1206,12 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         ps2_vu0_lit = 1;
     }
     asm __volatile__ (
+        "pref 0, 0(%1)       \n"
         "lqc2 $vf1, 0x00(%0) \n"
         "lqc2 $vf2, 0x10(%0) \n"
         "lqc2 $vf3, 0x20(%0) \n"
         "lqc2 $vf4, 0x30(%0) \n"
-        : : "r" (rsp.MP_matrix) : "memory"
+        : : "r" (rsp.MP_matrix), "r" (vertices) : "memory"
     );
 #endif
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
@@ -1199,6 +1220,9 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         struct LoadedVertex *d = &rsp.loaded_vertices[dest_index];
 
 #ifdef TARGET_PS2
+        if ((i & 3) == 0 && i + 4 < n_vertices) {
+            asm __volatile__ ("pref 0, 64(%0)" : : "r" (v));
+        }
         vec4 vu_in = { (float)v->ob[0], (float)v->ob[1], (float)v->ob[2], 1.0f };
         uint32_t vclip_flags;
         uint32_t vu_inv_w_bits;
@@ -2232,6 +2256,9 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
 static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t width, const void* addr) {
     rdp.texture_to_load.addr = addr;
     rdp.texture_to_load.siz = size;
+#ifdef TARGET_PS2
+    rdp.texture_to_load.img_width = width + 1;
+#endif
 }
 
 static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t tmem, uint8_t tile, uint32_t palette, uint32_t cmt, uint32_t maskt, uint32_t shiftt, uint32_t cms, uint32_t masks, uint32_t shifts) {
@@ -2334,6 +2361,9 @@ static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t
     rdp.loaded_texture[rdp.texture_to_load.tile_number].size_bytes = size_bytes;
     assert(size_bytes <= 4096 && "bug: too big texture");
     rdp.loaded_texture[rdp.texture_to_load.tile_number].addr = rdp.texture_to_load.addr;
+#ifdef TARGET_PS2
+    rdp.loaded_texture[rdp.texture_to_load.tile_number].cache_addr = rdp.texture_to_load.addr;
+#endif
     
     rdp.textures_changed[rdp.texture_to_load.tile_number] = true;
 }
@@ -2379,7 +2409,81 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
     rdp.loaded_texture[rdp.texture_to_load.tile_number].size_bytes = size_bytes;
 
     assert(size_bytes <= 4096 && "bug: too big texture");
+#ifdef TARGET_PS2
+    {
+        /* [port] PS2: G_LOADTILE copies rows from DRAM (stride = G_SETTIMG width)
+         * into TMEM (stride = line * 8 bytes). When DRAM width != TMEM stride
+         * (e.g. HUD digits/font glyphs like 20x24 or 12x24) or (uls, ult) != (0,0),
+         * repack row-by-row into a 4 KiB TMEM staging buffer while preserving
+         * the unique DRAM address as cache_addr for gfx_texture_cache_lookup(). */
+        static uint8_t s_ps2_load_tile_buf[2][4096] __attribute__((aligned(16)));
+        uint8_t tnum = rdp.texture_to_load.tile_number;
+        const uint8_t *src = rdp.texture_to_load.addr;
+        uint32_t tmem_stride = rdp.texture_to_load.line_size_bytes;
+        if (rdp.texture_to_load.siz == G_IM_SIZ_32b) tmem_stride <<= 1;
+        uint32_t img_w = rdp.texture_to_load.img_width;
+        uint32_t uls_px = uls >> G_TEXTURE_IMAGE_FRAC;
+        uint32_t ult_px = ult >> G_TEXTURE_IMAGE_FRAC;
+        uint32_t tile_w_px = ((lrs - uls) >> G_TEXTURE_IMAGE_FRAC) + 1;
+        uint32_t dram_stride, uls_bytes, tile_row_bytes;
+        switch (rdp.texture_to_load.siz) {
+            case G_IM_SIZ_4b:
+                dram_stride = (img_w + 1) >> 1;
+                uls_bytes = uls_px >> 1;
+                tile_row_bytes = (tile_w_px + 1) >> 1;
+                break;
+            case G_IM_SIZ_8b:
+                dram_stride = img_w;
+                uls_bytes = uls_px;
+                tile_row_bytes = tile_w_px;
+                break;
+            case G_IM_SIZ_16b:
+                dram_stride = img_w << 1;
+                uls_bytes = uls_px << 1;
+                tile_row_bytes = tile_w_px << 1;
+                break;
+            case G_IM_SIZ_32b:
+                dram_stride = img_w << 2;
+                uls_bytes = uls_px << 2;
+                tile_row_bytes = tile_w_px << 2;
+                break;
+            default:
+                dram_stride = img_w;
+                uls_bytes = uls_px;
+                tile_row_bytes = tile_w_px;
+                break;
+        }
+        if (src != NULL && tmem_stride > 0 && dram_stride > 0 &&
+            (dram_stride != tmem_stride || uls_px != 0 || ult_px != 0)) {
+            uint8_t *dst = s_ps2_load_tile_buf[tnum];
+            uint32_t copy_bytes = tile_row_bytes;
+            if (copy_bytes > tmem_stride) copy_bytes = tmem_stride;
+            if (uls_bytes < dram_stride) {
+                if (uls_bytes + copy_bytes > dram_stride) copy_bytes = dram_stride - uls_bytes;
+            } else {
+                copy_bytes = 0;
+            }
+            uint32_t max_rows = 4096u / tmem_stride;
+            uint32_t rows = (nrows <= max_rows) ? nrows : max_rows;
+            for (uint32_t r = 0; r < rows; r++) {
+                uint8_t *drow = dst + r * tmem_stride;
+                if (copy_bytes > 0) {
+                    memcpy(drow, src + (ult_px + r) * dram_stride + uls_bytes, copy_bytes);
+                }
+                if (copy_bytes < tmem_stride) {
+                    memset(drow + copy_bytes, 0, tmem_stride - copy_bytes);
+                }
+            }
+            rdp.loaded_texture[tnum].addr = dst;
+            rdp.loaded_texture[tnum].cache_addr = src + ult_px * dram_stride + uls_bytes;
+        } else {
+            rdp.loaded_texture[tnum].addr = src;
+            rdp.loaded_texture[tnum].cache_addr = src;
+        }
+    }
+#else
     rdp.loaded_texture[rdp.texture_to_load.tile_number].addr = rdp.texture_to_load.addr;
+#endif
     rdp.texture_tile.uls = uls;
     rdp.texture_tile.ult = ult;
     rdp.texture_tile.lrs = lrs;
@@ -2759,6 +2863,11 @@ static void gfx_run_dl(Gfx* cmd) {
     }
 #endif
     for (;;) {
+#ifdef TARGET_PS2
+        if (((uintptr_t)cmd & 0x38u) == 0) {
+            asm __volatile__ ("pref 0, 64(%0)" : : "r" (cmd));
+        }
+#endif
         uint32_t opcode = cmd->words.w0 >> 24;
 #ifdef TARGET_PS2
         g_dbg_op[opcode]++;
