@@ -28,6 +28,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src ps2dev/ps2dev:latest sh -c '
             set -e
+            apk add --no-cache make
             export PS2DEV=/usr/local/ps2dev
             export PS2SDK=$PS2DEV/ps2sdk
             export GSKIT=$PS2DEV/gsKit
