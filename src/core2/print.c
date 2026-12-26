@@ -812,9 +812,10 @@ void _printbuffer_draw_letter(char letter, f32* xPtr, f32* yPtr, f32 scale, Gfx 
 #ifdef TARGET_PS2
             if (print_sGradient2ModeEnabled != 0) {
                 /* [port] PS2: N64 fades scrolling-out dialogue lines via 2-cycle
-                 * TEXEL1 alpha ramp at y = topVertexAlpha. Clip the glyph rect
-                 * against topVertexAlpha so previous lines don't peek above. */
-                f32 clip_y = (f32)print_sCurrentPtr->topVertexAlpha;
+                 * TEXEL1 alpha ramp. topVertexAlpha (unk166) is the vertical
+                 * CENTER of the resting top line (y was shifted up by h*0.5 at
+                 * line 741), so the top-edge clip boundary is topVertexAlpha - h*0.5. */
+                f32 clip_y = (f32)print_sCurrentPtr->topVertexAlpha - letter_sprite->h * 0.5f;
                 f32 bot_y = y + letter_sprite->y * scale;
                 if (bot_y > clip_y) {
                     f32 top_y = (y < clip_y) ? clip_y : y;
