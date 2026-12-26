@@ -123,11 +123,11 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
     gs_global->ZBuffering = GS_SETTING_ON;
     gs_global->DoubleBuffering = GS_SETTING_ON;
     gs_global->PrimAAEnable = GS_SETTING_OFF;
-    gs_global->PSM = GS_PSM_CT24;
+    gs_global->Dithering = GS_SETTING_ON;
+    gs_global->PSM = GS_PSM_CT16; /* 16-bit RGB5551 + dither: +1.09 MiB texture VRAM (2.5x) */
     gs_global->PSMZ = GS_PSMZ_24; // 24-bit unsigned zbuffer
 
     gsKit_init_screen(gs_global);
-    gsKit_TexManager_init(gs_global);
 
     s_dispfb_w = gs_global->Width / 64;
     s_dispfb_psm = gs_global->PSM;
@@ -181,7 +181,6 @@ static void gfx_ps2_swap_buffers_end(void) {
     gsKit_flip(gs_global);
     gsKit_queue_exec(gs_global);
     gsKit_queue_reset(gs_global->Os_Queue);
-    gsKit_TexManager_nextFrame(gs_global);
 }
 
 static double gfx_ps2_get_time(void) {

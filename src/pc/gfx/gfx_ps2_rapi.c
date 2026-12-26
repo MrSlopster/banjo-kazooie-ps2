@@ -110,6 +110,7 @@ struct Texture {
     GSTEXTURE tex;
     uint32_t clamp_s;
     uint32_t clamp_t;
+    uint32_t vram_gen;
 };
 
 struct Viewport {
@@ -266,15 +267,12 @@ static uint32_t gfx_ps2_new_texture(void) {
     if (cur_tex[1] == tex) cur_tex[1] = NULL;
     if (last_tex == tex) last_tex = NULL;
 
-    if (tex->tex.Vram || tex->tex.VramClut) {
-        gsKit_TexManager_free(gs_global, &tex->tex);
-    }
-
     tex->tex.Mem = NULL;
     tex->tex.Clut = NULL;
     tex->tex.Vram = 0;
     tex->tex.VramClut = 0;
     tex->tex.ClutPSM = 0;
+    tex->vram_gen = 0;
 
     return tid;
 }
@@ -285,9 +283,6 @@ static void gfx_ps2_select_texture(int tile, uint32_t texture_id) {
 
 static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height, int fmt, int bpp, const uint8_t *pal) {
     ps2_prof_note_tex_upload();
-    if (last_tex->tex.Vram || last_tex->tex.VramClut) {
-        gsKit_TexManager_free(gs_global, &last_tex->tex);
-    }
 
     last_tex->tex.Width = width;
     last_tex->tex.Height = height;
@@ -297,6 +292,7 @@ static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height
     last_tex->tex.VramClut = 0;
     last_tex->tex.ClutPSM = 0;
     last_tex->tex.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+    last_tex->vram_gen = 0;
 
     uint32_t clut_size = 0;
     if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_16b) {
@@ -328,11 +324,13 @@ static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height
     last_tex->tex.Mem = (void *)tex_cache_ptr;
     tex_cache_ptr += aligned_size;
     memcpy(last_tex->tex.Mem, buf, in_size);
+    SyncDCache(last_tex->tex.Mem, (u8 *)last_tex->tex.Mem + aligned_size);
 
     if (clut_size) {
         last_tex->tex.Clut = (void *)tex_cache_ptr;
         tex_cache_ptr += aligned_clut;
         memcpy(last_tex->tex.Clut, pal, clut_size);
+        SyncDCache(last_tex->tex.Clut, (u8 *)last_tex->tex.Clut + aligned_clut);
     }
 }
 
@@ -345,6 +343,10 @@ bool gfx_ps2_tex_cache_near_full(void) {
 }
 
 static void vu1_invalidate_gs_cache(void);
+static u32 s_vram_base = 0;
+static u32 s_vram_cur  = 0;
+static const u32 s_vram_end = 4u * 1024u * 1024u;
+static u32 s_vram_gen  = 1;
 
 static void gfx_ps2_flush_textures(void) {
     ps2_prof_note_tex_flush();
@@ -359,15 +361,15 @@ static void gfx_ps2_flush_textures(void) {
     cur_tex[0] = cur_tex[1] = NULL;
     last_tex = NULL;
     for (uint32_t i = 0; i < tex_pool_size; i++) {
-        if (tex_pool[i].tex.Vram || tex_pool[i].tex.VramClut) {
-            gsKit_TexManager_free(gs_global, &tex_pool[i].tex);
-        }
         tex_pool[i].tex.Mem = NULL;
         tex_pool[i].tex.Clut = NULL;
         tex_pool[i].tex.Vram = 0;
         tex_pool[i].tex.VramClut = 0;
+        tex_pool[i].vram_gen = 0;
     }
-    gsKit_TexManager_nextFrame(gs_global);
+    s_vram_gen++;
+    if (s_vram_gen == 0) s_vram_gen = 1;
+    s_vram_cur = s_vram_base;
     tex_pool_size = 0; // return to start of pool, new_texture will handle the rest
     tex_cache_ptr = tex_cache; // reset texture cache as well
 }
@@ -1100,7 +1102,7 @@ static void draw_triangles_tex_tex_col(float buf_vbo[], const size_t buf_vbo_num
     // however use color as alpha, since alpha is fixed at 1 in that shader
 
     draw_set_clamp(cur_tex[1]);
-    gsKit_TexManager_bind(gs_global, &cur_tex[1]->tex);
+    /* PATH3 fallback only reached if VU1 is disabled */
 
     ColorQ c0 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
     ColorQ c1 = (ColorQ) { { 0x80, 0x80, 0x80, 0x80, 1.f } };
@@ -1365,8 +1367,115 @@ static inline void vu1_emit_f32(u32 **pp, float f) {
     *(*pp)++ = cvt.u;
 }
 
-static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride,
-                                   int cofs, int force_white, int force_alpha_80, int halve_rgb, int ztest, int fog_ofs) {
+/* Upload a texture (or CLUT) image from 128-byte-aligned EE RAM to GS VRAM
+ * via VIF1 Chain DMA + GIF PATH2 DIRECT. Stays strictly in-order with VU1
+ * PATH1 draws on the same VIF1 channel with zero PATH3/GIF sync stalls. */
+static void vu1_upload_image_path2(void *mem, u32 vram, u32 tbw, u32 psm, u32 w, u32 h) {
+    u32 img_bytes = gsKit_texture_size_ee((int)w, (int)h, (int)psm);
+    u32 img_qwc = (img_bytes + 15u) >> 4;
+    if (img_qwc == 0) return;
+
+    u32 *base = VU1_SPR_BUF(s_vif1_idx);
+    s_vif1_idx ^= 1;
+    u32 *p = base;
+
+    /* Tag 0: CNT (7 qwords: VIF header + 6 GIF setup/IMAGE qwords) */
+    *p++ = (1u << 28) | 7u;
+    *p++ = 0u;
+    *p++ = 0u;
+    *p++ = 0u;
+
+    /* VIF1: wait for prior VU1 XGKICK, then stream (6 + img_qwc) qwords to GIF PATH2 */
+    *p++ = VIF_FLUSH;
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_DIRECT(6u + img_qwc);
+
+    /* GIFTAG A+D (NLOOP=4, EOP=0, FLG=PACKED, NREG=1: A+D) */
+    vu1_emit_u64(&p, 4ULL | (1ULL << 60));
+    vu1_emit_u64(&p, 0x0EULL);
+    vu1_emit_u64(&p, GS_SETREG_BITBLTBUF(0, 0, 0, vram / 256u, tbw, psm));
+    vu1_emit_u64(&p, GS_BITBLTBUF);
+    vu1_emit_u64(&p, GS_SETREG_TRXPOS(0, 0, 0, 0, 0));
+    vu1_emit_u64(&p, GS_TRXPOS);
+    vu1_emit_u64(&p, GS_SETREG_TRXREG(w, h));
+    vu1_emit_u64(&p, GS_TRXREG);
+    vu1_emit_u64(&p, GS_SETREG_TRXDIR(0));
+    vu1_emit_u64(&p, GS_TRXDIR);
+
+    /* GIFTAG IMAGE (NLOOP=img_qwc, EOP=1, FLG=IMAGE(2)) */
+    vu1_emit_u64(&p, ((u64)img_qwc) | (1ULL << 15) | (2ULL << 58));
+    vu1_emit_u64(&p, 0ULL);
+
+    /* Tag 1: REF to 128-byte-aligned texture pixels in EE RAM */
+    *p++ = (3u << 28) | img_qwc;
+    *p++ = (u32)((uintptr_t)mem & 0x0FFFFFFFu);
+    *p++ = 0u;
+    *p++ = 0u;
+
+    /* Tag 2: END (3 qwords: VIF_DIRECT(2) -> GIFTAG A+D(1) -> TEXFLUSH) */
+    *p++ = (7u << 28) | 3u;
+    *p++ = 0u;
+    *p++ = 0u;
+    *p++ = 0u;
+
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_DIRECT(2u);
+
+    vu1_emit_u64(&p, 1ULL | (1ULL << 15) | (1ULL << 60));
+    vu1_emit_u64(&p, 0x0EULL);
+    vu1_emit_u64(&p, 0ULL);
+    vu1_emit_u64(&p, GS_TEXFLUSH);
+
+    vu1_dma_wait();
+    u32 tadr = 0x80000000u | (u32)((uintptr_t)base & 0x3FF0u);
+    __asm__ __volatile__("sync.l");
+    *(volatile u32 *)0x10009020u = 0u;      /* D1_QWC = 0 */
+    *(volatile u32 *)0x10009030u = tadr;    /* D1_TADR (SPR) */
+    __asm__ __volatile__("sync.l");
+    *(volatile u32 *)0x10009000u = 0x105u;  /* DIR=1, MOD=Chain, STR=1 */
+}
+
+static void vu1_bind_texture_path2(struct Texture *t) {
+    if (t->vram_gen == s_vram_gen && t->tex.Vram != 0) {
+        return; /* Already resident in GS VRAM */
+    }
+    vu1_flush_gskit_if_pending();
+
+    u32 vram_sz = ALIGN((u32)gsKit_texture_size(t->tex.Width, t->tex.Height, t->tex.PSM), 256u);
+    u32 clut_vram_sz = t->tex.Clut ? ((t->tex.PSM == GS_PSM_T4) ? 256u : 2048u) : 0u;
+    if (s_vram_cur + vram_sz + clut_vram_sz > s_vram_end) {
+        s_vram_gen++;
+        if (s_vram_gen == 0) s_vram_gen = 1;
+        s_vram_cur = s_vram_base;
+        s_vu1_tex_valid = false;
+    }
+
+    t->tex.Vram = s_vram_cur;
+    s_vram_cur += vram_sz;
+    t->tex.TBW = (t->tex.Width + 63) / 64;
+    if (t->tex.TBW == 0) t->tex.TBW = 1;
+
+    vu1_upload_image_path2(t->tex.Mem, t->tex.Vram, t->tex.TBW, t->tex.PSM,
+                           (u32)t->tex.Width, (u32)t->tex.Height);
+
+    if (t->tex.Clut) {
+        t->tex.VramClut = s_vram_cur;
+        s_vram_cur += clut_vram_sz;
+        u32 cw = (t->tex.PSM == GS_PSM_T4) ? 8u : 16u;
+        u32 ch = (t->tex.PSM == GS_PSM_T4) ? 2u : 16u;
+        vu1_upload_image_path2(t->tex.Clut, t->tex.VramClut, 1u, t->tex.ClutPSM, cw, ch);
+    }
+
+    t->vram_gen = s_vram_gen;
+    s_vu1_tex_valid = false;
+}
+
+static void vu1_draw_triangles_tex_ex(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride,
+                                      const struct Texture *tex, int cofs, int force_white, int force_alpha_80,
+                                      int halve_rgb, int ztest, int fog_ofs) {
     vu1_flush_gskit_if_pending();
 
     const float off_x = (float)gs_global->OffsetX * (1.0f / 16.0f);
@@ -1386,7 +1495,7 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
 
         /* Emit GS ZBUF/ALPHA/TEST/CLAMP/TEX1/TEX0 via VIF1 PATH2 DIRECT on first chunk */
         if (done == 0) {
-            vu1_emit_gs_state_direct(&p, cur_tex[0], ztest);
+            vu1_emit_gs_state_direct(&p, tex, ztest);
         }
 
         /* Header + GIFTAG (4 qwords at XTOP + 0..3) */
@@ -1395,15 +1504,15 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
         *p++ = VIF_NOP;
         *p++ = VIF_UNPACK_V4_32(4, 0, 1);
 
-        /* XTOP+0: viewport scale */
+        /* XTOP+0: viewport scale (absorbs z_ndc = 0.5*(z*inv_w) + 0.5) */
         vu1_emit_f32(&p, r_view.hw);
         vu1_emit_f32(&p, -r_view.hh);
-        vu1_emit_f32(&p, -PS2_Z_MAX);
+        vu1_emit_f32(&p, -0.5f * PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         /* XTOP+1: viewport offset + GS XYOFFSET */
         vu1_emit_f32(&p, r_view.cx + off_x);
         vu1_emit_f32(&p, r_view.cy + off_y);
-        vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
+        vu1_emit_f32(&p, 0.5f * PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
         /* XTOP+2: clamp maxima (X, Y <= 4095, Z <= PS2_Z_MAX, F <= 255) */
         vu1_emit_f32(&p, 4095.0f);
@@ -1449,6 +1558,12 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
             const float *v = v_base;
             for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
                 *p++ = (((const u32 *)v)[cofs] & 0xFF000000u) | 0x00808080u;
+            }
+        } else if (force_white == 3) {
+            /* 2-texture pass 2: RGB = 0x808080, Alpha = INPUT0.r (low byte) */
+            const float *v = v_base;
+            for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
+                *p++ = ((((const u32 *)v)[cofs] & 0xFFu) << 24) | 0x00808080u;
             }
         } else if (halve_rgb) {
             const float *v = v_base;
@@ -1508,6 +1623,12 @@ static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_
     }
 }
 
+static void vu1_draw_triangles_tex(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride,
+                                   int cofs, int force_white, int force_alpha_80, int halve_rgb, int ztest, int fog_ofs) {
+    vu1_draw_triangles_tex_ex(buf_vbo, num_tris, vtx_stride, tri_stride, cur_tex[0],
+                              cofs, force_white, force_alpha_80, halve_rgb, ztest, fog_ofs);
+}
+
 static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_stride, size_t tri_stride, int cofs, int ztest, int fog_ofs) {
     vu1_flush_gskit_if_pending();
 
@@ -1537,11 +1658,11 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
 
         vu1_emit_f32(&p, r_view.hw);
         vu1_emit_f32(&p, -r_view.hh);
-        vu1_emit_f32(&p, -PS2_Z_MAX);
+        vu1_emit_f32(&p, -0.5f * PS2_Z_MAX);
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, r_view.cx + off_x);
         vu1_emit_f32(&p, r_view.cy + off_y);
-        vu1_emit_f32(&p, PS2_Z_MAX + z_offset);
+        vu1_emit_f32(&p, 0.5f * PS2_Z_MAX + z_offset);
         vu1_emit_f32(&p, 0.0f);
         vu1_emit_f32(&p, 4095.0f);
         vu1_emit_f32(&p, 4095.0f);
@@ -1573,9 +1694,10 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
         if (fog_ofs >= 0) {
             const float *v = v_base;
             for (u32 vi = 0; vi < nverts; vi++, v += vtx_stride) {
-                vu1_emit_f32(&p, v[0]);
-                vu1_emit_f32(&p, v[1]);
-                vu1_emit_f32(&p, v[2]);
+                const float q = v[3];
+                vu1_emit_f32(&p, v[0] * q);
+                vu1_emit_f32(&p, v[1] * q);
+                vu1_emit_f32(&p, v[2] * q);
                 vu1_emit_f32(&p, v[fog_ofs]);
             }
         } else {
@@ -1584,7 +1706,7 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
                 vu1_emit_f32(&p, v[0]);
                 vu1_emit_f32(&p, v[1]);
                 vu1_emit_f32(&p, v[2]);
-                vu1_emit_f32(&p, 0.0f);
+                vu1_emit_f32(&p, v[3]); /* inv_w -> VU1 mulw.xyz */
             }
         }
 
@@ -1609,15 +1731,30 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
 
     if (cur_shader->used_textures[0]) {
         if (!cur_tex[0] || !cur_tex[0]->tex.Mem) { ps2_prof_pop(); return; }
-        const void *prev_cur = gs_global->Os_Queue->pool_cur;
-        gsKit_TexManager_bind(gs_global, &cur_tex[0]->tex);
-        if (gs_global->Os_Queue->pool_cur != prev_cur) {
-            s_gskit_dirty = true;
-        }
+        vu1_bind_texture_path2(cur_tex[0]);
     }
 
     if (s_vu1_ready) {
         switch (cur_shader->draw_fn) {
+            case DRAW_TEX0_TEX1_COL0: {
+                vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[0], 6, 1, 0, 0, ztest, -1);
+                if (cur_tex[1] && cur_tex[1]->tex.Mem) {
+                    vu1_bind_texture_path2(cur_tex[1]);
+                    const bool old_blend = do_blend;
+                    const bool old_atest = a_test;
+                    const u8 old_prim_alpha_en = gs_global->PrimAlphaEnable;
+                    const u64 old_prim_alpha = gs_global->PrimAlpha;
+                    a_test = false;
+                    gfx_ps2_set_use_alpha(true);
+                    vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[1], 6, 3, 0, 0, 2, -1);
+                    a_test = old_atest;
+                    do_blend = old_blend;
+                    gs_global->PrimAlphaEnable = old_prim_alpha_en;
+                    gs_global->PrimAlpha = old_prim_alpha;
+                }
+                ps2_prof_pop();
+                return;
+            }
             case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0, ztest, -1); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_FOG:   vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 0, ztest,  6); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest, -1); ps2_prof_pop(); return;
@@ -1693,6 +1830,13 @@ static void gfx_ps2_init(void) {
 
     gsKit_queue_exec(gs_global);
     gsKit_queue_reset(gs_global->Os_Queue);
+
+    // initialize VIF1 PATH2 VRAM ring above framebuffers + Z-buffer
+    s_vram_base = ALIGN((u32)gs_global->CurrentPointer, 256u);
+    s_vram_cur  = s_vram_base;
+    s_vram_gen  = 1;
+    printf("[vram] PATH2 texture ring: 0x%06x..0x%06x (%u KiB)\n",
+           s_vram_base, s_vram_end, (s_vram_end - s_vram_base) / 1024u);
 
     // allocate texture cache
     tex_cache = memalign(128, TEXCACHE_SIZE);

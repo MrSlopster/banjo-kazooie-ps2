@@ -592,17 +592,58 @@ void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state, uint16_t
     pitch_accumulator = vgetq_lane_u16(vreinterpretq_u16_u32(acc_a), 0);
 #elif defined(TARGET_PS2)
     {
+        typedef struct __attribute__((packed)) { uint64_t v; } ps2_u64_unaligned;
         const uint32_t step = (uint32_t)pitch << 1;
+        static const int32_t c_round[4] __attribute__((aligned(16))) = { 0x4000, 0x4000, 0x4000, 0x4000 };
+        static const int32_t c_max16[4] __attribute__((aligned(16))) = { 32767, 32767, 32767, 32767 };
+        static const int32_t c_min16[4] __attribute__((aligned(16))) = { -32768, -32768, -32768, -32768 };
         do {
-            for (i = 0; i < 8; i++) {
-                tbl = resample_table[(pitch_accumulator >> 10) & 63u];
-                sample = ((in[0] * tbl[0] + 0x4000) >> 15) + ((in[1] * tbl[1] + 0x4000) >> 15) +
-                         ((in[2] * tbl[2] + 0x4000) >> 15) + ((in[3] * tbl[3] + 0x4000) >> 15);
-                *out++ = clamp16(sample);
+            for (i = 0; i < 2; i++) {
+                uint64_t tb0 = ((const ps2_u64_unaligned *)resample_table[(pitch_accumulator >> 10) & 63u])->v;
+                uint64_t in0 = ((const ps2_u64_unaligned *)in)->v;
+                pitch_accumulator += step; in += pitch_accumulator >> 16; pitch_accumulator &= 0xFFFFu;
 
-                pitch_accumulator += step;
-                in += pitch_accumulator >> 16;
-                pitch_accumulator &= 0xFFFFu;
+                uint64_t tb1 = ((const ps2_u64_unaligned *)resample_table[(pitch_accumulator >> 10) & 63u])->v;
+                uint64_t in1 = ((const ps2_u64_unaligned *)in)->v;
+                pitch_accumulator += step; in += pitch_accumulator >> 16; pitch_accumulator &= 0xFFFFu;
+
+                uint64_t tb2 = ((const ps2_u64_unaligned *)resample_table[(pitch_accumulator >> 10) & 63u])->v;
+                uint64_t in2 = ((const ps2_u64_unaligned *)in)->v;
+                pitch_accumulator += step; in += pitch_accumulator >> 16; pitch_accumulator &= 0xFFFFu;
+
+                uint64_t tb3 = ((const ps2_u64_unaligned *)resample_table[(pitch_accumulator >> 10) & 63u])->v;
+                uint64_t in3 = ((const ps2_u64_unaligned *)in)->v;
+                pitch_accumulator += step; in += pitch_accumulator >> 16; pitch_accumulator &= 0xFFFFu;
+
+                uint64_t packed4;
+                asm __volatile__ (
+                    "pcpyld $8,  %2, %1      \n" /* $8  = [in1 | in0] */
+                    "pcpyld $9,  %6, %5      \n" /* $9  = [tb1 | tb0] */
+                    "pcpyld $10, %4, %3      \n" /* $10 = [in3 | in2] */
+                    "pcpyld $11, %8, %7      \n" /* $11 = [tb3 | tb2] */
+                    "phmadh $12, $8, $9      \n" /* [s1_hi, s1_lo, s0_hi, s0_lo] */
+                    "phmadh $13, $10, $11    \n" /* [s3_hi, s3_lo, s2_hi, s2_lo] */
+                    "pexcw  $12, $12         \n" /* [s1_hi, s0_hi, s1_lo, s0_lo] */
+                    "pexcw  $13, $13         \n" /* [s3_hi, s2_hi, s3_lo, s2_lo] */
+                    "pcpyld $14, $13, $12    \n" /* [s3_lo, s2_lo, s1_lo, s0_lo] */
+                    "pcpyud $15, $12, $13    \n" /* [s3_hi, s2_hi, s1_hi, s0_hi] */
+                    "paddw  $14, $14, $15    \n" /* 4x 32-bit FIR sums */
+                    "lq     $8,  0(%9)       \n" /* 0x4000 */
+                    "lq     $9,  0(%10)      \n" /* 32767 */
+                    "lq     $10, 0(%11)      \n" /* -32768 */
+                    "paddw  $14, $14, $8     \n"
+                    "psraw  $14, $14, 15     \n"
+                    "pminw  $14, $14, $9     \n"
+                    "pmaxw  $14, $14, $10    \n"
+                    "ppach  %0,  $0, $14     \n" /* 4x s16 in low 64 bits */
+                    : "=r"(packed4)
+                    : "r"(in0), "r"(in1), "r"(in2), "r"(in3),
+                      "r"(tb0), "r"(tb1), "r"(tb2), "r"(tb3),
+                      "r"(c_round), "r"(c_max16), "r"(c_min16)
+                    : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15"
+                );
+                ((ps2_u64_unaligned *)out)->v = packed4;
+                out += 4;
             }
             nbytes -= 8 * sizeof(int16_t);
         } while (nbytes > 0);

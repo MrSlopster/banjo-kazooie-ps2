@@ -38,12 +38,22 @@ vu1_draw_tex:
     nop                         nop
 
 tex_loop:
-    nop                         lq.xyzw vf05, 2(vi01)       ; v0 NDC
-    nop                         lq.xyzw vf06, 5(vi01)       ; v1 NDC
-    nop                         lq.xyzw vf07, 8(vi01)       ; v2 NDC
-    mul.xyz vf05, vf05, vf01    nop                         ; scale v0
-    mul.xyz vf06, vf06, vf01    nop                         ; scale v1
-    mul.xyz vf07, vf07, vf01    nop                         ; scale v2
+    nop                         lq.xyzw vf11, 0(vi01)       ; v0 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf12, 3(vi01)       ; v1 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf13, 6(vi01)       ; v2 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf05, 2(vi01)       ; v0 clip (x, y, z, 0)
+    nop                         lq.xyzw vf06, 5(vi01)       ; v1 clip (x, y, z, 0)
+    nop                         lq.xyzw vf07, 8(vi01)       ; v2 clip (x, y, z, 0)
+    mulz.xy  vf11, vf11, vf11z  nop                         ; S,T = u*Q, v*Q (v0)
+    mulz.xy  vf12, vf12, vf12z  nop                         ; S,T (v1)
+    mulz.xy  vf13, vf13, vf13z  nop                         ; S,T (v2)
+    mulz.xyz vf05, vf05, vf11z  nop                         ; NDC = clip * inv_w (v0)
+    mulz.xyz vf06, vf06, vf12z  nop                         ; NDC (v1)
+    mulz.xyz vf07, vf07, vf13z  nop                         ; NDC (v2)
+    nop                         sq.xyzw vf11, 0(vi01)       ; store STQ v0
+    mul.xyz  vf05, vf05, vf01   sq.xyzw vf12, 3(vi01)       ; scale v0 | store STQ v1
+    mul.xyz  vf06, vf06, vf01   sq.xyzw vf13, 6(vi01)       ; scale v1 | store STQ v2
+    mul.xyz  vf07, vf07, vf01   nop                         ; scale v2
     nop                         nop
     add.xyz vf05, vf05, vf02    nop                         ; + offset v0
     add.xyz vf06, vf06, vf02    nop                         ; + offset v1
@@ -88,9 +98,13 @@ vu1_draw_col:
     nop                         nop
 
 col_loop:
-    nop                         lq.xyzw vf05, 1(vi01)       ; v0 NDC
-    nop                         lq.xyzw vf06, 3(vi01)       ; v1 NDC
-    nop                         lq.xyzw vf07, 5(vi01)       ; v2 NDC
+    nop                         lq.xyzw vf05, 1(vi01)       ; v0 clip (x, y, z, inv_w)
+    nop                         lq.xyzw vf06, 3(vi01)       ; v1 clip (x, y, z, inv_w)
+    nop                         lq.xyzw vf07, 5(vi01)       ; v2 clip (x, y, z, inv_w)
+    mulw.xyz vf05, vf05, vf05w  nop                         ; NDC = clip * inv_w (v0)
+    mulw.xyz vf06, vf06, vf06w  nop                         ; NDC (v1)
+    mulw.xyz vf07, vf07, vf07w  nop                         ; NDC (v2)
+    nop                         nop
     mul.xyz vf05, vf05, vf01    nop
     mul.xyz vf06, vf06, vf01    nop
     mul.xyz vf07, vf07, vf01    nop
@@ -140,12 +154,22 @@ vu1_draw_tex_fog:
     nop                         nop
 
 texf_loop:
-    nop                         lq.xyzw vf05, 2(vi01)       ; v0 NDC + fog.w
-    nop                         lq.xyzw vf06, 5(vi01)       ; v1 NDC + fog.w
-    nop                         lq.xyzw vf07, 8(vi01)       ; v2 NDC + fog.w
-    mul.xyz vf05, vf05, vf01    nop
-    mul.xyz vf06, vf06, vf01    nop
-    mul.xyz vf07, vf07, vf01    nop
+    nop                         lq.xyzw vf11, 0(vi01)       ; v0 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf12, 3(vi01)       ; v1 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf13, 6(vi01)       ; v2 (u, v, inv_w, 0)
+    nop                         lq.xyzw vf05, 2(vi01)       ; v0 clip (x, y, z) + fog.w
+    nop                         lq.xyzw vf06, 5(vi01)       ; v1 clip (x, y, z) + fog.w
+    nop                         lq.xyzw vf07, 8(vi01)       ; v2 clip (x, y, z) + fog.w
+    mulz.xy  vf11, vf11, vf11z  nop
+    mulz.xy  vf12, vf12, vf12z  nop
+    mulz.xy  vf13, vf13, vf13z  nop
+    mulz.xyz vf05, vf05, vf11z  nop
+    mulz.xyz vf06, vf06, vf12z  nop
+    mulz.xyz vf07, vf07, vf13z  nop
+    nop                         sq.xyzw vf11, 0(vi01)
+    mul.xyz  vf05, vf05, vf01   sq.xyzw vf12, 3(vi01)
+    mul.xyz  vf06, vf06, vf01   sq.xyzw vf13, 6(vi01)
+    mul.xyz  vf07, vf07, vf01   nop
     nop                         nop
     add.xyz vf05, vf05, vf02    nop
     add.xyz vf06, vf06, vf02    nop

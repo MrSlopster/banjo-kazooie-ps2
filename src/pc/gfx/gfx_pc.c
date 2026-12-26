@@ -1782,6 +1782,14 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 #endif
 #endif
 
+#ifdef TARGET_PS2
+        /* VU1 performs perspective projection (xyz * inv_w, uv * inv_w) and
+         * absorbs z_ndc = 0.5*(z*inv_w) + 0.5 directly into viewport scale/bias. */
+        buf_vbo[buf_vbo_len++] = v_arr[i]->x;
+        buf_vbo[buf_vbo_len++] = v_arr[i]->y;
+        buf_vbo[buf_vbo_len++] = v_arr[i]->z;
+        buf_vbo[buf_vbo_len++] = inv_w;
+#else
         float z = v_arr[i]->z;
         if (z_is_from_0_to_1) z = (z + w) * 0.5f;
 
@@ -1792,6 +1800,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         buf_vbo[buf_vbo_len++] = inv_w;
 #else
         buf_vbo[buf_vbo_len++] = w;
+#endif
 #endif
 
         if (use_texture) {
@@ -1809,8 +1818,13 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             if (mirror_u) u *= 0.5f;
             if (mirror_v) v *= 0.5f;
 #endif
+#ifdef TARGET_PS2
+            buf_vbo[buf_vbo_len++] = u;
+            buf_vbo[buf_vbo_len++] = v;
+#else
             buf_vbo[buf_vbo_len++] = GFX_OUT_COORD(u);
             buf_vbo[buf_vbo_len++] = GFX_OUT_COORD(v);
+#endif
         }
 
         if (use_fog) {
