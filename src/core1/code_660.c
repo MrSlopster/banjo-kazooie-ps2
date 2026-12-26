@@ -94,10 +94,6 @@ void func_8023E0E8(void){
 }
 
 static int _rarezip_inflate(u8 * src, u8 * dst, struct huft * arg2){
-#ifdef TARGET_PS2
-    { extern unsigned char *ps2_overlay_scratch_in(void);
-      osSyncPrintf("[rz] inflate src_off=%d\n", (int)(src - ps2_overlay_scratch_in())); }
-#endif
     D_8027BF10 = src;
     D_8027BF14 = dst;
     D_8027BF20 = arg2;
@@ -105,9 +101,6 @@ static int _rarezip_inflate(u8 * src, u8 * dst, struct huft * arg2){
     D_8027BF1C = 0;
     D_8027BF18 = 0;
     inflate();
-#ifdef TARGET_PS2
-    osSyncPrintf("[rz] done wrote=%d\n", D_8027BF1C);
-#endif
     return D_8027BF1C;
 }
 

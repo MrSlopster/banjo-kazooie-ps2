@@ -44,13 +44,4 @@ unsigned char *ps2_sns_base_payload(int idx) {
 int osTvType = 1;  /* OS_TV_NTSC */
 int osRomBase = 0;
 int osMemSize = 0x800000; /* 8 MiB, matches the retail cart */
-
-/* Boot scratch: the [port] boot path decompresses core1 here (code is
- * statically linked). core1 uncompressed size is 0x3C710 per the N64 map;
- * 512 KiB is ample. */
-static unsigned char ps2_boot_scratch_buf[512 * 1024] __attribute__((aligned(16)));
-
-unsigned char *ps2_boot_scratch(void) {
-    return ps2_boot_scratch_buf;
-}
 #endif

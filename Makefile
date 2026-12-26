@@ -516,10 +516,14 @@ ifeq ($(TARGET_PS2),1)
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 
   # Embedded ROM image (retail, big-endian) via .incbin
+  # Trim at 0xF19250 (soundfont2tbl_ROM_END): everything from 0xF19250..0x1000000
+  # is compressed N64 MIPS code overlays (774 KiB) + 0xFF padding (149.5 KiB),
+  # none of which are needed on PS2 since all C code is natively compiled.
   PS2_ROM_FILE ?= baserom.$(VERSION).z64
+  PS2_ROM_TRIM_SIZE ?= 0xF19250
   $(PS2_BUILD_DIR)/bk_rom.s: $(PS2_ROM_FILE)
 	@mkdir -p $(dir $@)
-	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)"\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
+	printf '\t.section .bkrom,"a"\n\t.global bk_rom_data\nbk_rom_data:\n\t.incbin "$(PS2_ROM_FILE)", 0, $(PS2_ROM_TRIM_SIZE)\n\t.global bk_rom_data_end\nbk_rom_data_end:\n' > $@
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 

@@ -42,8 +42,8 @@ int ps2_rom_init(void) {
     g_rom_size = (unsigned int) (bk_rom_data_end - bk_rom_data);
     g_rom_swapped = (unsigned char *) bk_rom_data; /* raw BE image (see header) */
     printf("ps2rom: %u bytes (raw BE image) at %p\n", g_rom_size, g_rom_swapped);
-    if (g_rom_size != 16777216u) {
-        printf("ps2rom: WARNING — retail us.v10 ROM is 16777216 bytes; image is %u (wrong dump or truncation)\n", g_rom_size);
+    if (g_rom_size != 0xF19250u && g_rom_size != 16777216u) {
+        printf("ps2rom: WARNING — expected trimmed (0xF19250) or full (16 MiB) us.v10 ROM; got %u\n", g_rom_size);
     }
     return 0;
 }
