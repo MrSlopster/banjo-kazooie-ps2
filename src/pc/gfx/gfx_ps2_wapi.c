@@ -124,8 +124,8 @@ static void gfx_ps2_init(const char *game_name, bool start_in_fullscreen) {
     gs_global->DoubleBuffering = GS_SETTING_ON;
     gs_global->PrimAAEnable = GS_SETTING_OFF;
     gs_global->Dithering = GS_SETTING_ON;
-    gs_global->PSM = GS_PSM_CT16; /* 16-bit RGB5551 + dither: +1.09 MiB texture VRAM (2.5x) */
-    gs_global->PSMZ = GS_PSMZ_24; // 24-bit unsigned zbuffer
+    gs_global->PSM = GS_PSM_CT16; /* 16-bit RGB5551 + dither: 64x64 pages */
+    gs_global->PSMZ = GS_PSMZ_16; /* Must match CT16 64x64 page layout (+1.64 MiB VRAM -> 2.36 MiB tex) */
 
     gsKit_init_screen(gs_global);
 

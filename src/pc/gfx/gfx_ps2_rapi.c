@@ -404,11 +404,11 @@ static void gfx_ps2_set_depth_mask(bool z_upd) {
     z_mask = !z_upd;
 }
 
-#define PS2_Z_MAX 16777000.0f
+#define PS2_Z_MAX 65530.0f
 
 static void gfx_ps2_set_zmode_decal(bool zmode_decal) {
     z_decal = zmode_decal;
-    z_offset = z_decal ? 256.f : 0.f;
+    z_offset = z_decal ? 4.f : 0.f;
 }
 
 static void gfx_ps2_set_viewport(int x, int y, int width, int height) {
