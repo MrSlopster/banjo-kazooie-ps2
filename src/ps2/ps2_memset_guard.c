@@ -19,7 +19,10 @@ __attribute__((optimize("O2", "no-tree-loop-distribute-patterns")))
 void *memset(void *s, int c, size_t n) {
     uintptr_t start = (uintptr_t) s;
     uintptr_t end = start + n;
-    int in_ram = (end >= start && end <= 0x02000000u);
+    uintptr_t seg = start & 0xF0000000u;
+    uintptr_t off = start & 0x0FFFFFFFu;
+    int in_ram = ((seg == 0x00000000u || seg == 0x20000000u || seg == 0x30000000u) &&
+                  end >= start && (off + n) >= off && (off + n) <= 0x02000000u);
     int in_spr = (start >= 0x70000000u && end >= start && end <= 0x70004000u);
     if ((!in_ram && !in_spr) || n >= 0x80000000u) {
         void *ra2 = __builtin_return_address(1);
