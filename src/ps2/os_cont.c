@@ -285,7 +285,11 @@ static int s_mc_inited = 0;
 static int s_mc_ready = 0;
 static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
 static int s_mmce_port = -1;     /* 0 = mmce0, 1 = mmce1, -1 = no MMCE card */
+static int s_mc_icon_written = 0;
 static int s_sif_sema = -1;      /* serializes SIF RPC between libmc and audsrv */
+
+extern int ps2_mc_build_bottles_icon(const void **out_sys, int *out_sys_sz,
+                                     const void **out_icn, int *out_icn_sz);
 
 void ps2_sif_lock(void) {
     if (s_sif_sema >= 0) WaitSema(s_sif_sema);
@@ -465,6 +469,62 @@ void ps2_mc_boot_init(void) {
     ps2_pad_init_once();
 }
 
+static void ps2_mc_write_icon_mmce(int port) {
+    if (s_mc_icon_written) return;
+    const void *sys_buf = NULL, *icn_buf = NULL;
+    int sys_sz = 0, icn_sz = 0;
+    if (!ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz)) return;
+
+    char path[40];
+    snprintf(path, sizeof(path), "mmce%d:%s/icon.sys", port, PS2_MC_SAVE_DIR);
+    int fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
+    if (fd >= 0) {
+        SyncDCache((void *)sys_buf, (u8 *)sys_buf + sys_sz);
+        fileXioWrite(fd, sys_buf, sys_sz);
+        fileXioClose(fd);
+    }
+    snprintf(path, sizeof(path), "mmce%d:%s/banjo.icn", port, PS2_MC_SAVE_DIR);
+    fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
+    if (fd >= 0) {
+        SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
+        fileXioWrite(fd, icn_buf, icn_sz);
+        fileXioClose(fd);
+        s_mc_icon_written = 1;
+        printf("[mmce] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+    }
+}
+
+static void ps2_mc_write_icon_mc(int port) {
+    if (s_mc_icon_written || !s_mc_ready) return;
+    const void *sys_buf = NULL, *icn_buf = NULL;
+    int sys_sz = 0, icn_sz = 0;
+    if (!ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz)) return;
+
+    int fd = -1, nw = 0, clret = 0;
+    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+        ps2_mc_sync(&fd);
+    }
+    if (fd >= 0) {
+        SyncDCache((void *)sys_buf, (u8 *)sys_buf + sys_sz);
+        if (mcWrite(fd, (void *)sys_buf, sys_sz) >= 0) ps2_mc_sync(&nw);
+        mcClose(fd);
+        ps2_mc_sync(&clret);
+    }
+
+    fd = -1;
+    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+        ps2_mc_sync(&fd);
+    }
+    if (fd >= 0) {
+        SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
+        if (mcWrite(fd, (void *)icn_buf, icn_sz) >= 0) ps2_mc_sync(&nw);
+        mcClose(fd);
+        ps2_mc_sync(&clret);
+        s_mc_icon_written = 1;
+        printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+    }
+}
+
 static void ps2_mc_save(void) {
     if (s_mmce_port >= 0) {
         char dir[24], path[32];
@@ -481,6 +541,7 @@ static void ps2_mc_save(void) {
         } else {
             printf("[mmce] fileXioOpen(%s) failed (%d)\n", path, fd);
         }
+        ps2_mc_write_icon_mmce(s_mmce_port);
         ps2_sif_unlock();
         return;
     }
@@ -543,6 +604,7 @@ static void ps2_mc_save(void) {
     }
     mcClose(fd);
     ps2_mc_sync(&clret);
+    ps2_mc_write_icon_mc(s_mc_port);
     ps2_sif_unlock();
     printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
 }
