@@ -461,6 +461,17 @@ void ps2_mc_boot_init(void) {
         } else {
             printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
         }
+        /* Check if icon already exists on card so we never rewrite it on future boots */
+        int ifd = -1;
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_RDONLY) >= 0) {
+            ps2_mc_sync(&ifd);
+        }
+        if (ifd >= 0) {
+            int icl = 0;
+            mcClose(ifd);
+            ps2_mc_sync(&icl);
+            s_mc_icon_written = 1;
+        }
     } else {
         printf("[mc] no formatted PS2 Memory Card found in slot 0/1\n");
     }
