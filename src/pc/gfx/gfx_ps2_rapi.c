@@ -344,6 +344,8 @@ bool gfx_ps2_tex_cache_near_full(void) {
     return (tex_cache_ptr + (128u * 1024u) >= tex_cache_end);
 }
 
+static void vu1_invalidate_gs_cache(void);
+
 static void gfx_ps2_flush_textures(void) {
     ps2_prof_note_tex_flush();
     /* Flush any in-flight VU1/PATH1 and queued PATH3 GS draws before
@@ -352,6 +354,8 @@ static void gfx_ps2_flush_textures(void) {
     gsKit_queue_exec(gs_global);
     gsKit_queue_reset(gs_global->Os_Queue);
     dmaKit_wait(DMA_CHANNEL_GIF, 0);
+    s_gskit_dirty = false;
+    vu1_invalidate_gs_cache();
     cur_tex[0] = cur_tex[1] = NULL;
     last_tex = NULL;
     for (uint32_t i = 0; i < tex_pool_size; i++) {
@@ -1223,6 +1227,21 @@ static void vu1_upload_microprogram(void) {
            insn_cnt, s_vu1_entry_tex, s_vu1_entry_col, s_vu1_entry_tex_fog, s_vu1_entry_col_fog);
 }
 
+static bool s_vu1_gs_valid = false;
+static bool s_vu1_tex_valid = false;
+static int  s_vu1_last_ctx = -1;
+static u64  s_vu1_last_zbuf = 0;
+static u64  s_vu1_last_alpha = 0;
+static u64  s_vu1_last_test = 0;
+static u64  s_vu1_last_clamp = 0;
+static u64  s_vu1_last_tex1 = 0;
+static u64  s_vu1_last_tex0 = 0;
+
+static void vu1_invalidate_gs_cache(void) {
+    s_vu1_gs_valid = false;
+    s_vu1_tex_valid = false;
+}
+
 static inline void vu1_flush_gskit_if_pending(void) {
     /* Only stall PATH1/PATH3 when gsKit actually has queued PATH3 commands
      * (e.g. VRAM texture uploads, clear, SCISSOR, FOGCOL, or non-VU1 fallback). */
@@ -1232,6 +1251,7 @@ static inline void vu1_flush_gskit_if_pending(void) {
         gsKit_queue_reset(gs_global->Os_Queue);
         dmaKit_wait(DMA_CHANNEL_GIF, 0);
         s_gskit_dirty = false;
+        vu1_invalidate_gs_cache();
     }
 }
 
@@ -1261,6 +1281,30 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
      * OpenGL/N64 semantics where disabled depth test never updates Z. */
     const u64 zbuf_reg = GS_SETREG_ZBUF_1(gs_global->ZBuffer / 8192, gs_global->PSMZ, z_mask || !z_test);
     const u64 alpha_reg = gs_global->PrimAlpha;
+
+    u64 reg_val[6];
+    u64 reg_adr[6];
+    u32 nregs = 0;
+
+    if (!s_vu1_gs_valid || s_vu1_last_ctx != ctx) {
+        s_vu1_gs_valid = true;
+        s_vu1_tex_valid = false;
+        s_vu1_last_ctx = ctx;
+        s_vu1_last_zbuf = zbuf_reg;   reg_val[nregs] = zbuf_reg;  reg_adr[nregs++] = GS_ZBUF_1  + ctx;
+        s_vu1_last_alpha = alpha_reg; reg_val[nregs] = alpha_reg; reg_adr[nregs++] = GS_ALPHA_1 + ctx;
+        s_vu1_last_test = test_reg;   reg_val[nregs] = test_reg;  reg_adr[nregs++] = GS_TEST_1  + ctx;
+    } else {
+        if (zbuf_reg != s_vu1_last_zbuf) {
+            s_vu1_last_zbuf = zbuf_reg;   reg_val[nregs] = zbuf_reg;  reg_adr[nregs++] = GS_ZBUF_1  + ctx;
+        }
+        if (alpha_reg != s_vu1_last_alpha) {
+            s_vu1_last_alpha = alpha_reg; reg_val[nregs] = alpha_reg; reg_adr[nregs++] = GS_ALPHA_1 + ctx;
+        }
+        if (test_reg != s_vu1_last_test) {
+            s_vu1_last_test = test_reg;   reg_val[nregs] = test_reg;  reg_adr[nregs++] = GS_TEST_1  + ctx;
+        }
+    }
+
     if (t != NULL) {
         const GSTEXTURE *tex = &t->tex;
         int tw, th;
@@ -1281,30 +1325,36 @@ static inline void vu1_emit_gs_state_direct(u32 **pp, const struct Texture *t, i
             : GS_SETREG_TEX0(tex->Vram / 256, tex->TBW, tex->PSM, tw, th, 1, 0,
                              tex->VramClut / 256, tex->ClutPSM, 0, 0, GS_CLUT_STOREMODE_LOAD);
 
-        const u64 gif_ad6 = GIF_TAG_AD(6);
+        if (!s_vu1_tex_valid) {
+            s_vu1_tex_valid = true;
+            s_vu1_last_clamp = clamp_reg; reg_val[nregs] = clamp_reg; reg_adr[nregs++] = GS_CLAMP_1 + ctx;
+            s_vu1_last_tex1 = tex1_reg;   reg_val[nregs] = tex1_reg;  reg_adr[nregs++] = GS_TEX1_1  + ctx;
+            s_vu1_last_tex0 = tex0_reg;   reg_val[nregs] = tex0_reg;  reg_adr[nregs++] = GS_TEX0_1  + ctx;
+        } else {
+            if (clamp_reg != s_vu1_last_clamp) {
+                s_vu1_last_clamp = clamp_reg; reg_val[nregs] = clamp_reg; reg_adr[nregs++] = GS_CLAMP_1 + ctx;
+            }
+            if (tex1_reg != s_vu1_last_tex1) {
+                s_vu1_last_tex1 = tex1_reg;   reg_val[nregs] = tex1_reg;  reg_adr[nregs++] = GS_TEX1_1  + ctx;
+            }
+            if (tex0_reg != s_vu1_last_tex0) {
+                s_vu1_last_tex0 = tex0_reg;   reg_val[nregs] = tex0_reg;  reg_adr[nregs++] = GS_TEX0_1  + ctx;
+            }
+        }
+    }
+
+    if (nregs > 0) {
+        const u64 gif_ad = GIF_TAG_AD(nregs);
         *(*pp)++ = VIF_FLUSHE;
         *(*pp)++ = VIF_NOP;
         *(*pp)++ = VIF_NOP;
-        *(*pp)++ = VIF_DIRECT(7); /* 1 GIFTAG + 6 A+D qwords */
-        vu1_emit_u64(pp, gif_ad6);
+        *(*pp)++ = VIF_DIRECT(1 + nregs); /* 1 GIFTAG + nregs A+D qwords */
+        vu1_emit_u64(pp, gif_ad);
         vu1_emit_u64(pp, GIF_AD);
-        vu1_emit_u64(pp, zbuf_reg);  vu1_emit_u64(pp, GS_ZBUF_1  + ctx);
-        vu1_emit_u64(pp, alpha_reg); vu1_emit_u64(pp, GS_ALPHA_1 + ctx);
-        vu1_emit_u64(pp, test_reg);  vu1_emit_u64(pp, GS_TEST_1  + ctx);
-        vu1_emit_u64(pp, clamp_reg); vu1_emit_u64(pp, GS_CLAMP_1 + ctx);
-        vu1_emit_u64(pp, tex1_reg);  vu1_emit_u64(pp, GS_TEX1_1  + ctx);
-        vu1_emit_u64(pp, tex0_reg);  vu1_emit_u64(pp, GS_TEX0_1  + ctx);
-    } else {
-        const u64 gif_ad3 = GIF_TAG_AD(3);
-        *(*pp)++ = VIF_FLUSHE;
-        *(*pp)++ = VIF_NOP;
-        *(*pp)++ = VIF_NOP;
-        *(*pp)++ = VIF_DIRECT(4); /* 1 GIFTAG + 3 A+D qwords */
-        vu1_emit_u64(pp, gif_ad3);
-        vu1_emit_u64(pp, GIF_AD);
-        vu1_emit_u64(pp, zbuf_reg);  vu1_emit_u64(pp, GS_ZBUF_1  + ctx);
-        vu1_emit_u64(pp, alpha_reg); vu1_emit_u64(pp, GS_ALPHA_1 + ctx);
-        vu1_emit_u64(pp, test_reg);  vu1_emit_u64(pp, GS_TEST_1  + ctx);
+        for (u32 i = 0; i < nregs; i++) {
+            vu1_emit_u64(pp, reg_val[i]);
+            vu1_emit_u64(pp, reg_adr[i]);
+        }
     }
 }
 
@@ -1574,12 +1624,13 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
             case DRAW_TEX0_COL0_DECAL: {
                 vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, ztest, -1);
                 const bool old_blend = do_blend;
-                const u8 old_prim_alpha = gs_global->PrimAlphaEnable;
-                do_blend = true;
-                gs_global->PrimAlphaEnable = GS_SETTING_ON;
+                const u8 old_prim_alpha_en = gs_global->PrimAlphaEnable;
+                const u64 old_prim_alpha = gs_global->PrimAlpha;
+                gfx_ps2_set_use_alpha(true);
                 vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, 2, -1);
                 do_blend = old_blend;
-                gs_global->PrimAlphaEnable = old_prim_alpha;
+                gs_global->PrimAlphaEnable = old_prim_alpha_en;
+                gs_global->PrimAlpha = old_prim_alpha;
                 ps2_prof_pop();
                 return;
             }
@@ -1662,6 +1713,7 @@ static void gfx_ps2_start_frame(void) {
     draw_clear(c_black);
     s_last_sc_x0 = -1;
     s_gskit_dirty = true;
+    vu1_invalidate_gs_cache();
 }
 
 static void gfx_ps2_end_frame(void) {

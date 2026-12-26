@@ -135,6 +135,7 @@ struct TextureHashmapNode {
     uint16_t size_bytes;
     uint16_t line_size_bytes;
     uint32_t sig;
+    uint32_t load_key;
 #endif
     
     uint32_t texture_id;
@@ -210,6 +211,7 @@ static struct RDP {
         const uint8_t *addr;
 #ifdef TARGET_PS2
         const uint8_t *cache_addr;
+        uint32_t load_key;
 #endif
         uint32_t size_bytes;
     } loaded_texture[2];
@@ -471,8 +473,11 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     uint8_t pal_idx = (is_ci && siz == G_IM_SIZ_4b) ? rdp.texture_tile.palette : 0;
     uint16_t sz_bytes = (uint16_t)rdp.loaded_texture[tile].size_bytes;
     uint16_t line_bytes = (uint16_t)rdp.texture_tile.line_size_bytes;
-    uint32_t sig = ps2_tex_sig(orig_addr, sz_bytes, pal_addr);
-    size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8);
+    uint32_t load_key = rdp.loaded_texture[tile].load_key;
+    /* Hash the actual packed TMEM buffer (rdp.loaded_texture[tile].addr), not
+     * contiguous DRAM, so strided G_LOADTILE loads never read past the tile. */
+    uint32_t sig = ps2_tex_sig(rdp.loaded_texture[tile].addr, sz_bytes, pal_addr);
+    size_t hash = (uintptr_t)orig_addr ^ ((uintptr_t)pal_addr >> 2) ^ ((size_t)pal_idx << 8) ^ ((size_t)load_key * 2654435761u);
     hash = (hash >> 5) & 0x7ff;
 #else
     const uint8_t *pal_addr = (fmt == G_IM_FMT_CI) ? rdp.palette : NULL;
@@ -485,7 +490,8 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
         if ((*node)->texture_addr == orig_addr && (*node)->fmt == fmt && (*node)->siz == siz &&
             (*node)->palette_addr == pal_addr && (*node)->pal_idx == pal_idx
 #ifdef TARGET_PS2
-            && (*node)->size_bytes == sz_bytes && (*node)->line_size_bytes == line_bytes && (*node)->sig == sig
+            && (*node)->size_bytes == sz_bytes && (*node)->line_size_bytes == line_bytes
+            && (*node)->load_key == load_key && (*node)->sig == sig
 #endif
         ) {
             gfx_rapi->select_texture(tile, (*node)->texture_id);
@@ -530,6 +536,7 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
     (*node)->size_bytes = sz_bytes;
     (*node)->line_size_bytes = line_bytes;
     (*node)->sig = sig;
+    (*node)->load_key = load_key;
 #endif
     *n = *node;
     return false;
@@ -2363,6 +2370,7 @@ static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t
     rdp.loaded_texture[rdp.texture_to_load.tile_number].addr = rdp.texture_to_load.addr;
 #ifdef TARGET_PS2
     rdp.loaded_texture[rdp.texture_to_load.tile_number].cache_addr = rdp.texture_to_load.addr;
+    rdp.loaded_texture[rdp.texture_to_load.tile_number].load_key = 0;
 #endif
     
     rdp.textures_changed[rdp.texture_to_load.tile_number] = true;
@@ -2371,8 +2379,10 @@ static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t
 static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt) {
     if (tile == 1) return;
     SUPPORT_CHECK(tile == G_TX_LOADTILE);
+#ifndef TARGET_PS2
     SUPPORT_CHECK(uls == 0);
     SUPPORT_CHECK(ult == 0);
+#endif
 
     uint32_t nrows = ((lrt - ult) >> G_TEXTURE_IMAGE_FRAC) + 1;
     uint32_t npix = (((lrs - uls) >> G_TEXTURE_IMAGE_FRAC) + 1) * nrows;
@@ -2456,6 +2466,7 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
         if (src != NULL && tmem_stride > 0 && dram_stride > 0 &&
             (dram_stride != tmem_stride || uls_px != 0 || ult_px != 0)) {
             uint8_t *dst = s_ps2_load_tile_buf[tnum];
+            const bool odd_ci4 = (rdp.texture_to_load.siz == G_IM_SIZ_4b) && ((uls_px & 1u) != 0);
             uint32_t copy_bytes = tile_row_bytes;
             if (copy_bytes > tmem_stride) copy_bytes = tmem_stride;
             if (uls_bytes < dram_stride) {
@@ -2468,17 +2479,35 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
             for (uint32_t r = 0; r < rows; r++) {
                 uint8_t *drow = dst + r * tmem_stride;
                 if (copy_bytes > 0) {
-                    memcpy(drow, src + (ult_px + r) * dram_stride + uls_bytes, copy_bytes);
+                    const uint8_t *srow = src + (ult_px + r) * dram_stride + uls_bytes;
+                    if (!odd_ci4) {
+                        memcpy(drow, srow, copy_bytes);
+                    } else {
+                        for (uint32_t x = 0; x < copy_bytes; x++) {
+                            uint8_t hi = (uint8_t)((srow[x] & 0x0Fu) << 4);
+                            uint8_t lo = (uls_bytes + x + 1u < dram_stride) ? (uint8_t)(srow[x + 1u] >> 4) : 0u;
+                            drow[x] = hi | lo;
+                        }
+                    }
                 }
                 if (copy_bytes < tmem_stride) {
                     memset(drow + copy_bytes, 0, tmem_stride - copy_bytes);
                 }
             }
+            uint32_t filled = rows * tmem_stride;
+            if (filled < size_bytes) {
+                memset(dst + filled, 0, size_bytes - filled);
+            }
             rdp.loaded_texture[tnum].addr = dst;
-            rdp.loaded_texture[tnum].cache_addr = src + ult_px * dram_stride + uls_bytes;
+            rdp.loaded_texture[tnum].cache_addr = src;
+            rdp.loaded_texture[tnum].load_key = (img_w & 0x3FFu)
+                                              | ((uls_px & 0x3FFu) << 10)
+                                              | ((ult_px & 0x3FFu) << 20)
+                                              | (1u << 30);
         } else {
             rdp.loaded_texture[tnum].addr = src;
             rdp.loaded_texture[tnum].cache_addr = src;
+            rdp.loaded_texture[tnum].load_key = 0;
         }
     }
 #else

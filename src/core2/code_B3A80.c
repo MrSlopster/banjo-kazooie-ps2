@@ -598,7 +598,7 @@ s32 code_B3A80_func_8033BDAC(enum asset_e id, void *dst, s32 size) {
         rarezip_inflate(comp_ptr, dst);
         osWritebackDCache(dst, assetCacheCurrentSize);
 #ifdef TARGET_PS2
-        {
+        if ((s32) id >= 0x02D1 && (s32) id <= 0x1515) {
             extern int ps2_model_convert(void *buf, u32 size);
             ps2_model_convert(dst, (u32) assetCacheCurrentSize);
         }

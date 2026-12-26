@@ -575,8 +575,9 @@ int ps2_model_convert(void *buf, u32 size) {
         if (off[i] < 0 || (u32) off[i] >= size) return 0;
     }
     if (off[0] == 0 || off[3] == 0) return 0;       /* must have geo + vertex lists */
+    if (size < 24 || (u32) off[3] > size - 24) return 0;
     vtx_count = (s16) ps2_rd_be16(b + off[3] + 20);
-    if (vtx_count < 0 || off[3] + 24 + (u32) vtx_count * 16 > size) return 0;
+    if (vtx_count < 0 || (u32) vtx_count > (size - (u32) off[3] - 24) / 16) return 0;
 
     /* header: swap every multi-byte field */
     bswap32_at(b + 0);                              /* magic */
