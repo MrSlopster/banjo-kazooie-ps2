@@ -422,12 +422,13 @@ static void ps2_convert_unk14_list(u8 *p, u32 avail) {
     for (int i = 0; i < 4; i++) bswap16_at(p + i * 2);        /* cnt0,cnt2,unk4,unk6 */
     off = 8;
     if (cnt0 > 0) {
-        if (off + (u32) cnt0 * 18 > avail) cnt0 = (s16) ((avail - off) / 18);
+        /* sizeof(BKModelUnk14_0) == 0x18 (24 bytes): 9x s16 + 6x u8/s8. */
+        if (off + (u32) cnt0 * 24 > avail) cnt0 = (s16) ((avail - off) / 24);
         for (int i = 0; i < cnt0; i++) {
-            u8 *e = p + off + i * 18;
+            u8 *e = p + off + i * 24;
             for (int f = 0; f < 9; f++) bswap16_at(e + f * 2); /* unk0[3],unk6[3],unkC[3] */
         }
-        off += (u32) cnt0 * 18;
+        off += (u32) cnt0 * 24;
     }
     if (cnt2 > 0) {
         if (off + (u32) cnt2 * 16 > avail) cnt2 = (s16) ((avail - off) / 16);
