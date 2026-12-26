@@ -20,8 +20,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: true
+
+      - name: Checkout lib/ultralib submodule
+        run: git submodule update --init lib/ultralib
 
       - name: Build ROM-less PS2 stub ELF
         run: |

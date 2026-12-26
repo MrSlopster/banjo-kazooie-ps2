@@ -486,7 +486,7 @@ ifeq ($(TARGET_PS2),1)
   # src/ps2/*.c are already in $(C_SRCS) for PS2 builds (the ps2/pc/port
   # filter-out is native-only); the find picks up new shim files automatically.
 
-  PS2_INCLUDES := -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
+  PS2_INCLUDES := -I ps2/include -I ps2/include/PR -I . -I include -I lib/ultralib/include -I lib/ultralib/include/PR \
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
   PS2_CFLAGS := -c -O2 -G0 -fcommon -funsigned-char -fno-strict-aliasing -ffunction-sections -fdata-sections \
