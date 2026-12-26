@@ -527,10 +527,10 @@ ifeq ($(TARGET_PS2),1)
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 
-  # Embedded IOP IRX modules (libsd.irx, audsrv.irx)
+  # Embedded IOP IRX modules (libsd.irx, audsrv.irx, etc.)
   $(PS2_BUILD_DIR)/ps2_irx.s.o: src/ps2/ps2_irx.s
 	@mkdir -p $(dir $@)
-	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
+	$(PS2_CC) -c -x assembler-with-cpp -Wa,-I,$(PS2SDK)/iop/irx -o $@ $<
 
   # VU1 microprogram (dvp-as)
   $(PS2_BUILD_DIR)/vu1_draw.vsm.o: src/ps2/vu1_draw.vsm
