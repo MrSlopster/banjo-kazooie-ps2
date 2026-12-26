@@ -242,7 +242,11 @@ void musicInstruments_init(void) {
     }
 
     sMusicInstrumentsSeqConfig.maxVoices = 24;
+#ifdef TARGET_PS2
+    sMusicInstrumentsSeqConfig.maxEvents = 256;
+#else
     sMusicInstrumentsSeqConfig.maxEvents = 85;
+#endif
     sMusicInstrumentsSeqConfig.maxChannels = 16;
     sMusicInstrumentsSeqConfig.heap = audioManager_getALHeapInfo();
     sMusicInstrumentsSeqConfig.initOsc = NULL;
@@ -659,8 +663,11 @@ void musicSlot_stepToTempo(s32 index, s32 target_tempo, f32 transition_speed) {
 
 #ifdef TARGET_PS2
 void ps2_music_diag_get(s32 *out_track, s32 *out_state, s32 *out_slot_vol, s32 *out_seq_vol,
-                        u32 *out_chanMask, u32 *out_valid, u32 *out_ticks, u32 *out_unkA_lo) {
+                        u32 *out_chanMask, u32 *out_valid, u32 *out_ticks, u32 *out_unkA_lo,
+                        s32 *out_nextDelta, s32 *out_uspt, s32 *out_evtType, s32 *out_qAlloc, s32 *out_qFree) {
     N_ALCSPlayer *p = (N_ALCSPlayer *)&sMusicSlots[0].cseqp;
+    ALLink *n;
+    s32 qa = 0, qf = 0;
     *out_track = (s32)sMusicSlots[0].track_id;
     *out_state = (s32)p->state;
     *out_slot_vol = (s32)sMusicSlots[0].volume;
@@ -668,6 +675,13 @@ void ps2_music_diag_get(s32 *out_track, s32 *out_state, s32 *out_slot_vol, s32 *
     *out_chanMask = (u32)p->chanMask;
     *out_valid = (u32)sMusicSlots[0].cseq.validTracks;
     *out_ticks = (u32)sMusicSlots[0].cseq.lastTicks;
+    *out_nextDelta = (s32)p->nextDelta;
+    *out_uspt = (s32)p->uspt;
+    *out_evtType = (s32)p->nextEvent.type;
+    for (n = p->evtq.allocList.next; n && qa < 300; n = n->next) qa++;
+    for (n = p->evtq.freeList.next; n && qf < 300; n = n->next) qf++;
+    *out_qAlloc = qa;
+    *out_qFree = qf;
     if (p->chanState) {
         *out_unkA_lo = ((u32)p->chanState[0].unkA)
                      | ((u32)p->chanState[1].unkA << 8)

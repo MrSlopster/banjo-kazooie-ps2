@@ -8,7 +8,11 @@
 #include "n_libaudio.h"
 
 #define DMA_BLOCK_SIZE VER_SELECT(0x200, 0x270, 0x200, 0x200)
+#ifdef TARGET_PS2
+#define AUDIO_HEAP_SIZE (VER_SELECT(0x21000, 0x23A00, 0x21000, 0x21000) + 0x10000)
+#else
 #define AUDIO_HEAP_SIZE VER_SELECT(0x21000, 0x23A00, 0x21000, 0x21000)
+#endif
 #define NUM_SAMPLES 184 // n_audio has fixed sample count of 184
 #define NUM_OSC_STATES 48
 #define NUM_AUDIO_CMDS_PER_SECOND 150000
