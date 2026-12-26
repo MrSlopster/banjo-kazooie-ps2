@@ -300,13 +300,27 @@ void osContGetReadData(void *pad_arr) {
 #define PS2_MC_SAVE_PATH     "/BANJO/banjo.eep"
 
 static unsigned char g_eeprom[8 * 1024] __attribute__((aligned(64)));
+static unsigned char s_eeprom_snap[PS2_EEPROM_SAVE_SIZE] __attribute__((aligned(64)));
 static int g_eeprom_present = 1; /* the game expects an EEPROM on retail carts */
 static int s_mc_inited = 0;
 static int s_mc_ready = 0;
 static int s_mc_port = -1;       /* 0 = mc0, 1 = mc1, -1 = none detected yet */
 static int s_mmce_port = -1;     /* 0 = mmce0, 1 = mmce1, -1 = no MMCE card */
-static int s_mc_icon_written = 0;
+static int s_mc_dir_created = 0;
+static volatile int s_mc_icon_written = 0;
+static volatile int s_mc_icon_ready = 0;
+static const void *s_mc_icon_sys = NULL;
+static const void *s_mc_icon_icn = NULL;
+static int s_mc_icon_sys_sz = 0;
+static int s_mc_icon_icn_sz = 0;
 static int s_sif_sema = -1;      /* serializes SIF RPC between libmc and audsrv */
+static int s_mc_save_sema = -1;  /* wakes background MC save worker thread */
+static volatile unsigned int s_mc_gen = 0;
+static unsigned char s_mc_worker_stack[8 * 1024] __attribute__((aligned(16)));
+static int s_mc_worker_tid = -1;
+
+extern void *ps2_get_main_gp(void);
+static void ps2_mc_worker_entry(void *arg);
 
 extern int ps2_mc_build_bottles_icon(const void **out_sys, int *out_sys_sz,
                                      const void **out_icn, int *out_icn_sz);
@@ -510,6 +524,29 @@ void ps2_mc_boot_init(void) {
 
     /* 4. Initialize PADMAN cleanly on top of sio2man + mmceman + mcman */
     ps2_pad_init_once();
+
+    /* 5. Spawn low-priority async Memory Card save worker so osEepromLongWrite()
+     * never stalls the game thread or audio thread during saves. */
+    if (s_mc_ready || s_mmce_port >= 0) {
+        ee_sema_t wsema;
+        memset(&wsema, 0, sizeof(wsema));
+        wsema.init_count = 0;
+        wsema.max_count = 16;
+        s_mc_save_sema = CreateSema(&wsema);
+
+        ee_thread_t th;
+        memset(&th, 0, sizeof(th));
+        th.func = ps2_mc_worker_entry;
+        th.stack = s_mc_worker_stack;
+        th.stack_size = sizeof(s_mc_worker_stack);
+        th.gp_reg = ps2_get_main_gp();
+        th.initial_priority = 122; /* below game/audio/VI threads, above idle */
+        th.current_priority = 122;
+        s_mc_worker_tid = CreateThread(&th);
+        if (s_mc_worker_tid >= 0) {
+            StartThread(s_mc_worker_tid, NULL);
+        }
+    }
 }
 
 static void ps2_mc_write_icon_mmce(int port, const void *sys_buf, int sys_sz,
@@ -535,103 +572,108 @@ static void ps2_mc_write_icon_mmce(int port, const void *sys_buf, int sys_sz,
     }
 }
 
+static int ps2_mc_mkdir_locked(int port, const char *dir) {
+    int ret = -1;
+    ps2_sif_lock();
+    if (mcMkDir(port, 0, dir) == 0) ps2_mc_sync(&ret);
+    ps2_sif_unlock();
+    return ret;
+}
+
+static int ps2_mc_open_locked(int port, const char *path, int flags) {
+    int fd = -1;
+    ps2_sif_lock();
+    if (mcOpen(port, 0, path, flags) == 0) ps2_mc_sync(&fd);
+    ps2_sif_unlock();
+    return fd;
+}
+
+static int ps2_mc_write_locked(int fd, const void *buf, int sz) {
+    int nw = -1;
+    ps2_sif_lock();
+    SyncDCache((void *)buf, (u8 *)buf + sz);
+    if (mcWrite(fd, (void *)buf, sz) == 0) ps2_mc_sync(&nw);
+    ps2_sif_unlock();
+    return nw;
+}
+
+static int ps2_mc_close_locked(int fd) {
+    int cl = -1;
+    ps2_sif_lock();
+    if (mcClose(fd) == 0) ps2_mc_sync(&cl);
+    ps2_sif_unlock();
+    return cl;
+}
+
 static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
                                  const void *icn_buf, int icn_sz) {
     if (s_mc_icon_written || !s_mc_ready || !sys_buf || !icn_buf) return;
 
-    int fd = -1, nw = 0, clret = 0;
-    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
-        ps2_mc_sync(&fd);
-    }
+    int fd = ps2_mc_open_locked(port, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
     if (fd >= 0) {
-        SyncDCache((void *)sys_buf, (u8 *)sys_buf + sys_sz);
-        if (mcWrite(fd, (void *)sys_buf, sys_sz) == 0) ps2_mc_sync(&nw);
-        mcClose(fd);
-        ps2_mc_sync(&clret);
-        printf("[mc] icon.sys wrote=%d close=%d\n", nw, clret);
+        ps2_mc_write_locked(fd, sys_buf, sys_sz);
+        ps2_mc_close_locked(fd);
     }
 
-    fd = -1;
-    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
-        ps2_mc_sync(&fd);
-    }
+    fd = ps2_mc_open_locked(port, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
     if (fd >= 0) {
-        /* Write in 4 KiB chunks so we never exceed mcserv's IOP RPC buffer */
+        /* Write in 4 KiB chunks, releasing SIF between chunks so audsrv never stutters */
         const u8 *src = (const u8 *)icn_buf;
         int rem = icn_sz;
-        SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
         while (rem > 0 && s_mc_ready) {
             int chunk = (rem > 4096) ? 4096 : rem;
-            if (mcWrite(fd, (void *)src, chunk) != 0 || !ps2_mc_sync(&nw) || nw <= 0) {
+            if (ps2_mc_write_locked(fd, src, chunk) <= 0) {
                 break;
             }
             src += chunk;
             rem -= chunk;
         }
-        mcClose(fd);
-        ps2_mc_sync(&clret);
+        ps2_mc_close_locked(fd);
         if (rem == 0) {
             s_mc_icon_written = 1;
             printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
-        } else {
-            printf("[mc] banjo.icn write incomplete (rem=%d)\n", rem);
         }
     }
 }
 
-static void ps2_mc_save(void) {
-    /* Build Bottles icon BEFORE taking ps2_sif_lock() so assetcache_get runs unlocked */
-    const void *sys_buf = NULL, *icn_buf = NULL;
-    int sys_sz = 0, icn_sz = 0;
-    if (!s_mc_icon_written) {
-        ps2_mc_build_bottles_icon(&sys_buf, &sys_sz, &icn_buf, &icn_sz);
-    }
+static void ps2_mc_flush_snapshot(const unsigned char *snap) {
+    const void *sys_buf = s_mc_icon_ready ? s_mc_icon_sys : NULL;
+    const void *icn_buf = s_mc_icon_ready ? s_mc_icon_icn : NULL;
+    int sys_sz = s_mc_icon_sys_sz;
+    int icn_sz = s_mc_icon_icn_sz;
 
     /* Always prefer libmc (mc0:/mc1: — standard Sony MC or sd2psXtd's mounted
      * BANJ-00001 PS2 VMC) so the save & Bottles icon appear in the PS2 Browser! */
     if (s_mc_ready) {
-        printf("[mc] save start (port=%d, icon_done=%d)\n", s_mc_port, s_mc_icon_written);
-        ps2_sif_lock();
-        printf("[mc] sif locked\n");
         if (s_mc_port < 0) {
+            ps2_sif_lock();
             s_mc_port = ps2_mc_find_card();
+            ps2_sif_unlock();
         }
         if (s_mc_port >= 0) {
-            int ret = 0;
-            if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) == 0) {
-                ps2_mc_sync(&ret);
+            if (!s_mc_dir_created) {
+                int mret = ps2_mc_mkdir_locked(s_mc_port, PS2_MC_SAVE_DIR);
+                if (mret == 0 || mret == -4) s_mc_dir_created = 1;
             }
-            printf("[mc] mkdir ret=%d\n", ret);
-            int fd = -1;
-            if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
-                ps2_mc_sync(&fd);
-            }
+            int fd = ps2_mc_open_locked(s_mc_port, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
             if (fd < 0 && s_mc_ready) {
+                ps2_sif_lock();
                 s_mc_port = ps2_mc_find_card();
+                ps2_sif_unlock();
                 if (s_mc_port >= 0) {
-                    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) == 0) ps2_mc_sync(&ret);
-                    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
-                        ps2_mc_sync(&fd);
-                    }
+                    ps2_mc_mkdir_locked(s_mc_port, PS2_MC_SAVE_DIR);
+                    fd = ps2_mc_open_locked(s_mc_port, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
                 }
             }
-            printf("[mc] open eep fd=%d\n", fd);
             if (fd >= 0) {
-                int nwritten = 0, clret = 0;
-                SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
-                if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) == 0) {
-                    ps2_mc_sync(&nwritten);
-                }
-                mcClose(fd);
-                ps2_mc_sync(&clret);
-                printf("[mc] wrote eep=%d close=%d\n", nwritten, clret);
+                int nwritten = ps2_mc_write_locked(fd, snap, PS2_EEPROM_SAVE_SIZE);
+                int clret = ps2_mc_close_locked(fd);
+                s_mc_dir_created = 1;
                 ps2_mc_write_icon_mc(s_mc_port, sys_buf, sys_sz, icn_buf, icn_sz);
-                ps2_sif_unlock();
-                printf("[mc] save done (port=%d)\n", s_mc_port);
+                printf("[mc] async saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
                 return;
             }
         }
-        ps2_sif_unlock();
     }
 
     /* Fallback: direct MMCE SD filesystem if no formatted PS2 MC/VMC was available */
@@ -643,15 +685,52 @@ static void ps2_mc_save(void) {
         fileXioMkdir(dir, 0777);
         int fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
         if (fd >= 0) {
-            SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
-            int nw = fileXioWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            SyncDCache((void *)snap, (u8 *)snap + PS2_EEPROM_SAVE_SIZE);
+            int nw = fileXioWrite(fd, snap, PS2_EEPROM_SAVE_SIZE);
             fileXioClose(fd);
-            printf("[mmce] saved %d bytes to %s\n", nw, path);
-        } else {
-            printf("[mmce] fileXioOpen(%s) failed (%d)\n", path, fd);
+            printf("[mmce] async saved %d bytes to %s\n", nw, path);
         }
         ps2_mc_write_icon_mmce(s_mmce_port, sys_buf, sys_sz, icn_buf, icn_sz);
         ps2_sif_unlock();
+    }
+}
+
+static void ps2_mc_worker_entry(void *arg) {
+    (void)arg;
+    unsigned int saved_gen = 0;
+    for (;;) {
+        WaitSema(s_mc_save_sema);
+        /* Drain any extra coalesced wakeups */
+        while (PollSema(s_mc_save_sema) >= 0) {}
+
+        while (s_mc_gen != saved_gen) {
+            /* Coalesce back-to-back osEepromLongWrite bursts (e.g. 2-3 writes per
+             * gameFile save) into a single Memory Card write after 150 ms. */
+            DelayThread(150000);
+            unsigned int gen;
+            do {
+                gen = s_mc_gen;
+                memcpy(s_eeprom_snap, g_eeprom, PS2_EEPROM_SAVE_SIZE);
+            } while (s_mc_gen != gen);
+
+            ps2_mc_flush_snapshot(s_eeprom_snap);
+            saved_gen = gen;
+        }
+    }
+}
+
+static void ps2_mc_schedule_save(void) {
+    /* Build Bottles icon ONCE on the main thread (<2ms in RAM) so assetcache_get
+     * is never touched from the background save worker thread. */
+    if (!s_mc_icon_written && !s_mc_icon_ready) {
+        if (ps2_mc_build_bottles_icon(&s_mc_icon_sys, &s_mc_icon_sys_sz,
+                                      &s_mc_icon_icn, &s_mc_icon_icn_sz)) {
+            s_mc_icon_ready = 1;
+        }
+    }
+    s_mc_gen++;
+    if (s_mc_save_sema >= 0) {
+        SignalSema(s_mc_save_sema);
     }
 }
 
@@ -673,7 +752,7 @@ int osEepromLongWrite(void *mq, unsigned char address, const unsigned char *buff
     if (address * 8 + nbytes > (int) sizeof(g_eeprom)) return -1;
     if (memcmp(g_eeprom + address * 8, buffer, nbytes) != 0) {
         memcpy(g_eeprom + address * 8, buffer, nbytes);
-        ps2_mc_save();
+        ps2_mc_schedule_save();
     }
     return 0;
 }
