@@ -9,6 +9,14 @@
 
 #define DIST_SQ_VEC3F(v1, v2) ((v1[0] - v2[0])*(v1[0] - v2[0]) + (v1[1] - v2[1])*(v1[1] - v2[1]) + (v1[2] - v2[2])*(v1[2] - v2[2]))
 
+#ifdef TARGET_PS2
+/* [port] N64 checks (s32)ptr < 0 to distinguish 0x80xxxxxx heap pointers from 0/1;
+ * PS2 EE heap pointers are positive (< 0x02000000), so check (u32)ptr > 1. */
+#define MARKER_HAS_VEC3F_ARRAY(ptr) ((u32)(ptr) > 1)
+#else
+#define MARKER_HAS_VEC3F_ARRAY(ptr) ((s32)(ptr) < 0)
+#endif
+
 extern void func_802D7124(Actor *, f32);
 
 
@@ -381,7 +389,7 @@ void func_80325FE8(Actor *this) {
        marker->actorFreeFunc(this);
        marker->actorFreeFunc = NULL;
     }
-    if ((s32)marker->unk44 < 0) {
+    if (MARKER_HAS_VEC3F_ARRAY(marker->unk44)) {
         commonParticle_freeParticleByActorMarker(marker);
         vec3fArray_free(marker->unk44);
        marker->unk44 = 0;
@@ -2133,7 +2141,7 @@ void actorArray_defrag(void) {
             }
             i_actor = &suBaddieActorArray->data[D_8036E5AC];
 
-            if ((s32)i_actor->marker->unk44 < 0) {
+            if (MARKER_HAS_VEC3F_ARRAY(i_actor->marker->unk44)) {
                 i_actor->marker->unk44 = vec3fArray_defrag(i_actor->marker->unk44);
             }
 
@@ -2199,10 +2207,10 @@ void func_8032B258(Actor *this, enum collision_e arg1) {
 
     if ((arg1 == COLLISION_2_DIE) && this->unk138_27 != 0) {
         sp44 = player_getYaw();
-        if ((s32)this->marker->unk44 < 0) {
+        if (MARKER_HAS_VEC3F_ARRAY(this->marker->unk44)) {
             vec3fArray_get_vec3f( this->marker->unk44, 0x20, sp38);
         }
-        if (((s32)this->marker->unk44 < 0) && ((sp38[0] != 0.0f) || (sp38[1] != 0.0f) || (sp38[2] != 0.0f))) {
+        if (MARKER_HAS_VEC3F_ARRAY(this->marker->unk44) && ((sp38[0] != 0.0f) || (sp38[1] != 0.0f) || (sp38[2] != 0.0f))) {
             SPAWNQUEUE_ADD_BUNDLE_WITH_YAW_F32(this->unk138_27 + BUNDLE_15__JIGGY, sp38[0], sp38[1], sp38[2], sp44);
             return;
         }
@@ -2321,11 +2329,11 @@ void func_8032B5C0(ActorMarker *arg0, ActorMarker *arg1, CollisionParams *arg2) 
                     sp3C[0] = (s32) this->position[0];
                     sp3C[1] = (s32) this->position[1];
                     sp3C[2] = (s32) this->position[2];
-                    if ((s32)arg0->unk44 < 0) {
+                    if (MARKER_HAS_VEC3F_ARRAY(arg0->unk44)) {
                         vec3fArray_get_vec3f(arg0->unk44, 0x20, sp50);
                     }
                     func_8032EE0C(func_8032B38C, this);
-                    if (((s32)arg0->unk44 < 0) && ((sp50[0] != 0.0f) || (sp50[1] != 0.0f) || (sp50[2] != 0.0f))) {
+                    if (MARKER_HAS_VEC3F_ARRAY(arg0->unk44) && ((sp50[0] != 0.0f) || (sp50[1] != 0.0f) || (sp50[2] != 0.0f))) {
                         SPAWNQUEUE_ADD_BUNDLE_WITH_YAW_F32(drop_bundle_num + BUNDLE_15__JIGGY, sp50[0], sp50[1], sp50[2], player_yaw);
                     } else if (this->unk16C_3 && func_803048E0(sp3C, &sp4C, &sp48, 3, (s32) (func_8033229C(arg0) * 4.0f))) {
                         sp50[0] = (f32) sp48->position_x;
