@@ -108,12 +108,20 @@ void func_802C83F0(Actor *actor) {
 Actor *func_802C8484(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx) {
     Struct25s *temp_s1;
     Struct24s *phi_s0;
+#ifdef TARGET_PS2
+    f32 rotation[3];
+#else
     f32 rotation;
+#endif
     Actor *this;
     u32 phi_v1;
     s32 phi_s4;
 
+#ifdef TARGET_PS2
+    this = marker_getActorAndRotation(marker, rotation);
+#else
     this = marker_getActorAndRotation(marker, &rotation);
+#endif
     temp_s1 = (Struct25s*)this->unk40;
     phi_s4 = FALSE;
     for(phi_s0 = temp_s1->begin; phi_s0 < temp_s1->current; phi_s0++){
@@ -227,6 +235,70 @@ Actor *func_802C8580(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
     return actor;
 }
 
+#ifdef TARGET_PS2
+/* [port] PS2: GCC -fdata-sections/-fcommon does not lay out D_8037DD98..DDA4
+ * consecutively, so *(&D_8037DD98 + 1..3) overwrote D_8037DD90 and D_8037DD94,
+ * leaving model_bin uninitialized and crashing in modelRender_draw. */
+Actor *func_802C8A54(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0xF;
+    D_8037DD94 = 1;
+    D_8037DD98 = 0xFA;
+    D_8037DD9C = 0xFA;
+    D_8037DDA0 = 0xFA;
+    D_8037DDA4 = 0x78;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+
+Actor *func_802C8AA8(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0x19;
+    D_8037DD94 = 0;
+    D_8037DD98 = 0xFA;
+    D_8037DD9C = 0xFA;
+    D_8037DDA0 = 0xFA;
+    D_8037DDA4 = 0x78;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+
+Actor *func_802C8AF8(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0x19;
+    D_8037DD94 = 3;
+    D_8037DD98 = 0xFA;
+    D_8037DD9C = 0xFA;
+    D_8037DDA0 = 0xFA;
+    D_8037DDA4 = 0x78;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+
+Actor *func_802C8B4C(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0xF;
+    D_8037DD94 = 2;
+    D_8037DD98 = 0x95;
+    D_8037DD9C = 0x55;
+    D_8037DDA0 = 0x2B;
+    D_8037DDA4 = 0x9B;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+
+Actor *func_802C8BA8(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0x19;
+    D_8037DD94 = 4;
+    D_8037DD98 = 0x95;
+    D_8037DD9C = 0x55;
+    D_8037DDA0 = 0x2B;
+    D_8037DDA4 = 0x9B;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+
+Actor *func_802C8C04(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
+    D_8037DD90 = 0xf;
+    D_8037DD94 = 5;
+    D_8037DD98 = 0xC8;
+    D_8037DD9C = 0xC8;
+    D_8037DDA0 = 0xA0;
+    D_8037DDA4 = 0x9B;
+    return func_802C8580(position, yaw, actorInfo, flags);
+}
+#else
 Actor *func_802C8A54(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
     D_8037DD90 = 0xF;
     D_8037DD94 = 1;
@@ -286,6 +358,7 @@ Actor *func_802C8C04(s32 position[3], s32 yaw, ActorInfo* actorInfo, u32 flags){
     *(&D_8037DD98 + 3) = 0x9B;
     return func_802C8580(position, yaw, actorInfo, flags);
 }
+#endif
 
 void func_802C8C5C(Actor *actor) {
     f32 sp94[3];
