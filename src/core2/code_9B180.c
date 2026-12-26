@@ -145,7 +145,11 @@ void func_803223AC(void) {
     func_8032236C(ACTOR_1B_FRAMERATE_20, 3, &frame_divisor);
     func_8032236C(ACTOR_1C_FRAMERATE_15, 4, &frame_divisor);
     func_8032236C(ACTOR_1D_FRAMERATE_12, 5, &frame_divisor);
+#if defined(TARGET_PS2) && defined(PS2_60FPS) && PS2_60FPS
+    frame_divisor = (frame_divisor == 0) ? 1 : frame_divisor;
+#else
     frame_divisor = (frame_divisor == 0) ?  2 : frame_divisor;
+#endif
     viMgr_func_8024BF94(frame_divisor);
 }
 

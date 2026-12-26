@@ -105,7 +105,11 @@ void func_802E3580(void) {
     func_802E5F68();
     coMusicPlayer_free();
     depthbuffer_stub();
+#if defined(TARGET_PS2) && defined(PS2_60FPS) && PS2_60FPS
+    viMgr_func_8024BF94(1);
+#else
     viMgr_func_8024BF94(2);
+#endif
 }
 
 void dummy_func_802E35D0(void){}

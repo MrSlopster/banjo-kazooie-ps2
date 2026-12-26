@@ -147,7 +147,11 @@ void viMgr_init(void) {
     }
 
     D_802808D8 = 0;
+#if defined(TARGET_PS2) && defined(PS2_60FPS) && PS2_60FPS
+    viMgr_func_8024BF94(1);
+#else
     viMgr_func_8024BF94(2);
+#endif
 
 #ifdef TARGET_PS2
     osSyncPrintf("[vimgr] creating VI thread (pri %d)\n", (int)VI_THREAD_PRI);

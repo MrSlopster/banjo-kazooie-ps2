@@ -36,6 +36,7 @@ podman run --rm -v ps2sdk-vol:/ps2sdk -v "$PWD:/src" -w /src bk-ps2dev \
   'sh ps2/run-build.sh VERSION=us.v10 TARGET_PS2=1 -j8 ps2stub'
 
 # 2b. Or place baserom.us.v10.z64 in the repo root and build banjo.elf directly
+#     (add PS2_60FPS=1 for experimental 50/60 FPS mode)
 podman run --rm -v ps2sdk-vol:/ps2sdk -v "$PWD:/src" -w /src bk-ps2dev \
   'sh ps2/run-build.sh VERSION=us.v10 TARGET_PS2=1 -j8'
 ```
