@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <kernel.h>
+#include <delaythread.h>
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <libpad.h>
@@ -76,7 +77,12 @@ typedef struct {
     uint8_t  pad;
 } ps2_OSContPad;
 
+void ps2_sif_lock(void);
+int  ps2_sif_trylock(void);
+void ps2_sif_unlock(void);
+
 static char s_pad_buf[256] __attribute__((aligned(64)));
+static int  s_sio2man_loaded = 0;
 static int  s_pad_inited = 0;
 static int  s_pad_ready = 0;
 static int  s_pad_analog_req = 0;
@@ -101,17 +107,24 @@ void ps2_motor_set_intensity(float intensity) {
     s_rumble_small = (intensity >= 0.55f) ? 1 : 0;
 }
 
+static void ps2_load_sio2man_once(void) {
+    if (s_sio2man_loaded) return;
+    s_sio2man_loaded = 1;
+    int ret = 0;
+    /* Prefer ps2sdk's sio2man.irx which is explicitly supported by mmceman's
+     * SIO2MAN hook, freepad, and ps2sdk mcman; fall back to rom0: if needed. */
+    if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &ret) < 0) {
+        SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    }
+}
+
 static void ps2_pad_init_once(void) {
     if (s_pad_inited) return;
     s_pad_inited = 1;
 
     int ret = 0;
     SifInitRpc(0);
-    /* Prefer ps2sdk's sio2man.irx + padman.irx (freepad) which are explicitly
-     * supported by mmceman's SIO2MAN hook; fall back to rom0: if needed. */
-    if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &ret) < 0) {
-        SifLoadModule("rom0:SIO2MAN", 0, NULL);
-    }
+    ps2_load_sio2man_once();
     if (SifExecModuleBuffer(ps2_padman_irx, (u32)(ps2_padman_irx_end - ps2_padman_irx), 0, NULL, &ret) < 0) {
         SifLoadModule("rom0:PADMAN", 0, NULL);
     }
@@ -219,10 +232,13 @@ void osContGetReadData(void *pad_arr) {
         int sm = s_rumble_small;
         int lg = s_rumble_large;
         if (sm != s_rumble_cur_small || lg != s_rumble_cur_large) {
-            char act_direct[6] = { (char)sm, (char)lg, 0, 0, 0, 0 };
-            padSetActDirect(0, 0, act_direct);
-            s_rumble_cur_small = sm;
-            s_rumble_cur_large = lg;
+            if (ps2_sif_trylock()) {
+                char act_direct[6] = { (char)sm, (char)lg, 0, 0, 0, 0 };
+                padSetActDirect(0, 0, act_direct);
+                ps2_sif_unlock();
+                s_rumble_cur_small = sm;
+                s_rumble_cur_large = lg;
+            }
         }
     }
 
@@ -332,6 +348,7 @@ static int ps2_mc_sync(int *out_ret) {
             if (out_ret) *out_ret = -99;
             return 0;
         }
+        DelayThread(1000);
     }
 }
 
@@ -411,12 +428,7 @@ void ps2_mc_boot_init(void) {
     SifLoadFileInit();
 
     /* 1. Ensure ps2sdk sio2man.irx is resident first (required by mmceman hook & freepad) */
-    {
-        int sret = 0;
-        if (SifExecModuleBuffer(ps2_sio2man_irx, (u32)(ps2_sio2man_irx_end - ps2_sio2man_irx), 0, NULL, &sret) < 0) {
-            SifLoadModule("rom0:SIO2MAN", 0, NULL);
-        }
-    }
+    ps2_load_sio2man_once();
 
     /* 2. Detect sd2psXtd / MMCE and send SET_GAMEID so it mounts the dedicated
      * BANJ-00001 PS2 Memory Card VMC on mc0:/mc1: BEFORE libmc/padman init. */
@@ -461,16 +473,24 @@ void ps2_mc_boot_init(void) {
         } else {
             printf("[mc] ready on mc%d: (no existing %s yet)\n", s_mc_port, PS2_MC_SAVE_PATH);
         }
-        /* Check if icon already exists on card so we never rewrite it on future boots */
+        /* Check if transparent v2 icon already exists (corner pixel at offset 344 == 0x0000)
+         * so we never rewrite it on future boots, while upgrading any old opaque v1 icon once. */
         int ifd = -1;
-        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_RDONLY) >= 0) {
+        if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_RDONLY) == 0) {
             ps2_mc_sync(&ifd);
         }
         if (ifd >= 0) {
-            int icl = 0;
+            static unsigned char s_icn_probe[384] __attribute__((aligned(64)));
+            int nr = 0, icl = 0;
+            if (mcRead(ifd, s_icn_probe, sizeof(s_icn_probe)) == 0) {
+                ps2_mc_sync(&nr);
+            }
             mcClose(ifd);
             ps2_mc_sync(&icl);
-            s_mc_icon_written = 1;
+            if (nr >= 346 && s_icn_probe[344] == 0 && s_icn_probe[345] == 0) {
+                s_mc_icon_written = 1;
+                printf("[mc] transparent Bottles icon already present, skipping rewrite\n");
+            }
         }
     } else {
         printf("[mc] no formatted PS2 Memory Card found in slot 0/1\n");
@@ -520,18 +540,19 @@ static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
     if (s_mc_icon_written || !s_mc_ready || !sys_buf || !icn_buf) return;
 
     int fd = -1, nw = 0, clret = 0;
-    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/icon.sys", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
         ps2_mc_sync(&fd);
     }
     if (fd >= 0) {
         SyncDCache((void *)sys_buf, (u8 *)sys_buf + sys_sz);
-        if (mcWrite(fd, (void *)sys_buf, sys_sz) >= 0) ps2_mc_sync(&nw);
+        if (mcWrite(fd, (void *)sys_buf, sys_sz) == 0) ps2_mc_sync(&nw);
         mcClose(fd);
         ps2_mc_sync(&clret);
+        printf("[mc] icon.sys wrote=%d close=%d\n", nw, clret);
     }
 
     fd = -1;
-    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+    if (mcOpen(port, 0, PS2_MC_SAVE_DIR "/banjo.icn", PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
         ps2_mc_sync(&fd);
     }
     if (fd >= 0) {
@@ -541,7 +562,7 @@ static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
         SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
         while (rem > 0 && s_mc_ready) {
             int chunk = (rem > 4096) ? 4096 : rem;
-            if (mcWrite(fd, (void *)src, chunk) < 0 || !ps2_mc_sync(&nw) || nw <= 0) {
+            if (mcWrite(fd, (void *)src, chunk) != 0 || !ps2_mc_sync(&nw) || nw <= 0) {
                 break;
             }
             src += chunk;
@@ -552,6 +573,8 @@ static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
         if (rem == 0) {
             s_mc_icon_written = 1;
             printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+        } else {
+            printf("[mc] banjo.icn write incomplete (rem=%d)\n", rem);
         }
     }
 }
@@ -567,40 +590,44 @@ static void ps2_mc_save(void) {
     /* Always prefer libmc (mc0:/mc1: — standard Sony MC or sd2psXtd's mounted
      * BANJ-00001 PS2 VMC) so the save & Bottles icon appear in the PS2 Browser! */
     if (s_mc_ready) {
-        printf("[mc] save start (port=%d)\n", s_mc_port);
+        printf("[mc] save start (port=%d, icon_done=%d)\n", s_mc_port, s_mc_icon_written);
         ps2_sif_lock();
+        printf("[mc] sif locked\n");
         if (s_mc_port < 0) {
             s_mc_port = ps2_mc_find_card();
         }
         if (s_mc_port >= 0) {
             int ret = 0;
-            if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) {
+            if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) == 0) {
                 ps2_mc_sync(&ret);
             }
+            printf("[mc] mkdir ret=%d\n", ret);
             int fd = -1;
-            if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+            if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
                 ps2_mc_sync(&fd);
             }
             if (fd < 0 && s_mc_ready) {
                 s_mc_port = ps2_mc_find_card();
                 if (s_mc_port >= 0) {
-                    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) >= 0) ps2_mc_sync(&ret);
-                    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) >= 0) {
+                    if (mcMkDir(s_mc_port, 0, PS2_MC_SAVE_DIR) == 0) ps2_mc_sync(&ret);
+                    if (mcOpen(s_mc_port, 0, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT) == 0) {
                         ps2_mc_sync(&fd);
                     }
                 }
             }
+            printf("[mc] open eep fd=%d\n", fd);
             if (fd >= 0) {
                 int nwritten = 0, clret = 0;
                 SyncDCache(g_eeprom, g_eeprom + PS2_EEPROM_SAVE_SIZE);
-                if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) >= 0) {
+                if (mcWrite(fd, g_eeprom, PS2_EEPROM_SAVE_SIZE) == 0) {
                     ps2_mc_sync(&nwritten);
                 }
                 mcClose(fd);
                 ps2_mc_sync(&clret);
+                printf("[mc] wrote eep=%d close=%d\n", nwritten, clret);
                 ps2_mc_write_icon_mc(s_mc_port, sys_buf, sys_sz, icn_buf, icn_sz);
                 ps2_sif_unlock();
-                printf("[mc] saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
+                printf("[mc] save done (port=%d)\n", s_mc_port);
                 return;
             }
         }
