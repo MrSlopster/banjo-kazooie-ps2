@@ -63,7 +63,8 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const info = await res.json();
       const kb = info.stub_gz_bytes ? ` · ${(info.stub_gz_bytes / 1024).toFixed(0)} KiB stub` : "";
-      el.buildMeta.textContent = `Build ${info.short_commit || "dev"} (${info.date || "local"})${kb}`;
+      const ver = info.version ? `Release ${info.version}` : `Build ${info.short_commit || "dev"}`;
+      el.buildMeta.textContent = `${ver} (${info.date || "local"})${kb}`;
     } catch {
       el.buildMeta.textContent = "Local / Unreleased Preview";
     }
