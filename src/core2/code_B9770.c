@@ -345,11 +345,19 @@ f32 glspline_catmull_rom_interpolate(f32 x, s32 knotCount, f32 *knotList) {
     knotList += start_knot;
     x -= start_knot;
     
+#ifdef TARGET_PS2
+    sp24[2] = -0.5f*knotList[0] +  1.5f*knotList[1] + -1.5f*knotList[2] +  0.5f*knotList[3];
+    sp24[1] =  1.0f*knotList[0] + -2.5f*knotList[1] +  2.0f*knotList[2] + -0.5f*knotList[3];
+    sp24[0] = -0.5f*knotList[0] +  0.5f*knotList[2];
+    
+    return (((((sp24[2] * x) + sp24[1]) * x) + sp24[0]) * x) + knotList[1];
+#else
     sp24[2] = -0.5*knotList[0] +  1.5*knotList[1] + -1.5*knotList[2] +  0.5*knotList[3];
     sp24[1] =  1.0*knotList[0] + -2.5*knotList[1] +  2.0*knotList[2] + -0.5*knotList[3];
     sp24[0] = -0.5*knotList[0] +  0.0*knotList[1] +  0.5*knotList[2] +  0.0*knotList[3];
     
     return (((((sp24[2] * x) + sp24[1]) * x) + sp24[0]) * x) + (1.0*knotList[1]);
+#endif
 }
 
 void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[3]){
@@ -361,7 +369,14 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
     f32 f1;
     f32 f2;
     f32 *t0;
+#ifdef TARGET_PS2
+    /* PS2 EE has no hardware f64 FPU: using f32 constants avoids ~840k software
+     * f64 libgcc calls per 10,000-step spline arc-length integration (380ms -> ~2ms).
+     * Also size sp94 to [4][3] so length < 4 doesn't write out of bounds. */
+    f32 sp94[4][3];
+#else
     f32 sp94[3][3];
+#endif
 
     max_interval = length - 1;
 
@@ -393,6 +408,17 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
         t0 = arg4;
         t0 += (stride * 2);
 
+#ifdef TARGET_PS2
+        for (; a3 < width; a3++) {
+            f32 p0 = arg4[a3];
+            f32 p2 = arg4[stride + a3];
+            f32 p3 = t0[a3];
+            f3 =  p0 - 1.5f*p2 + 0.5f*p3;
+            f1 = -1.5f*p0 + 2.0f*p2 - 0.5f*p3;
+            f2 = -0.5f*p0 + 0.5f*p2;
+            dst[a3] = p0 + (((f3 * x + f1) * x + f2) * x);
+        }
+#else
         for (; a3 < width; a3++) {
             f3 = -0.5*arg4[a3] +  1.5*arg4[a3] + -1.5*arg4[stride + a3] +  0.5*t0[a3];
             f1 =  1.0*arg4[a3] + -2.5*arg4[a3] +  2.0*arg4[stride + a3] + -0.5*t0[a3];
@@ -401,6 +427,7 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
 
             dst[a3] = (1.0*arg4[a3]) + (((f3 * x + f1) * x + f2) * x);
         }
+#endif
     } else {
         a3--;
 
@@ -418,6 +445,17 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
             t0 = arg4;
             t0 += (stride * 2);
 
+#ifdef TARGET_PS2
+            for (a3 = 0; a3 < width; a3++) {
+                f32 p0 = arg4[a3];
+                f32 p1 = arg4[stride + a3];
+                f32 p2 = t0[a3];
+                f3 = -0.5f*p0 + 1.5f*p1 - p2;
+                f1 =  p0 - 2.5f*p1 + 1.5f*p2;
+                f2 = -0.5f*p0 + 0.5f*p2;
+                dst[a3] = p1 + (((f3 * x + f1) * x + f2) * x);
+            }
+#else
             for (a3 = 0; a3 < width; a3++) {
                 f3 = -0.5*arg4[a3] +  1.5*arg4[stride + a3] + -1.5*t0[a3] +  0.5*t0[a3];
                 f1 =  1.0*arg4[a3] + -2.5*arg4[stride + a3] +  2.0*t0[a3] + -0.5*t0[a3];
@@ -425,6 +463,7 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
 
                 dst[a3] = (1.0*arg4[stride + a3]) + (((f3 * x + f1) * x + f2) * x);
             }
+#endif
         } else {
             /* normal conditions */
             arg4 += a3 * stride;
@@ -432,6 +471,18 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
             t0 = arg4;
             t0 += (stride * 2);
 
+#ifdef TARGET_PS2
+            for (a3 = 0; a3 < width; a3++) {
+                f32 p0 = arg4[a3];
+                f32 p1 = arg4[stride + a3];
+                f32 p2 = t0[a3];
+                f32 p3 = arg4[stride*3 + a3];
+                f3 = -0.5f*p0 + 1.5f*p1 - 1.5f*p2 + 0.5f*p3;
+                f1 =  p0 - 2.5f*p1 + 2.0f*p2 - 0.5f*p3;
+                f2 = -0.5f*p0 + 0.5f*p2;
+                dst[a3] = p1 + (((f3 * x + f1) * x + f2) * x);
+            }
+#else
             for (a3 = 0; a3 < width; a3++) {
                 f3 = -0.5*arg4[a3] +  1.5*arg4[stride + a3] + -1.5*t0[a3] +  0.5*arg4[stride*3 + a3];
                 f1 =  1.0*arg4[a3] + -2.5*arg4[stride + a3] +  2.0*t0[a3] + -0.5*arg4[stride*3 + a3];
@@ -439,6 +490,7 @@ void func_80340BE4(f32 x, s32 length, s32 stride, s32 width, f32 *arg4, f32 dst[
 
                 dst[a3] = (1.0*arg4[stride + a3]) + (((f3 * x + f1) * x + f2) * x);
             }
+#endif
         }
     }
 }

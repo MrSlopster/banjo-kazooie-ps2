@@ -65,9 +65,15 @@ f32 func_803232AC(f32 *arg0, f32 arg1, f32 arg2, s32 arg3, f32 arg4) {
     f32 var_f20;
 
     var_f22 = 0.0f;
+#ifdef TARGET_PS2
+    if ((arg2 - arg1) < 1e-6f) {
+        return 0.0f;
+    }
+#else
     if ((arg2 - arg1) < 1e-6) {
         return 0.0f;
     }
+#endif
     var_f20 = arg1;
     func_80341180(var_f20, arg3, 3, arg0, &sp6C);
     while(var_f20 + arg4 < arg2){
@@ -93,12 +99,21 @@ f32 func_803233F8(struct56s *arg0) {
     var_f24 = 0.0f;
     temp_s0 = arg0->unk0;
     var_a0 = arg0->unk8;
+#ifdef TARGET_PS2
+    do{
+        temp_f26 = var_f24;
+        var_f24 = func_803232AC(var_a0, 0.0f, 1.0f, temp_s0, var_f22);
+        var_f22 *= 0.75f;
+    }
+    while((2e-05f < var_f22) && (mlAbsF(var_f24 - temp_f26) > 0.5f));
+#else
     do{
         temp_f26 = var_f24;
         var_f24 = func_803232AC(var_a0, 0.0f, 1.0f, temp_s0, var_f22);
         var_f22 *= 0.75;
     }
     while((2e-05 < var_f22) && (mlAbsF(var_f24 - temp_f26) > 0.5));
+#endif
     arg0->unk4 = (s32) var_f24;
     return var_f24;
 }
@@ -165,11 +180,20 @@ f32 func_80323A48(f32 arg0[3], s32 arg1, f32 arg2, f32 arg3, f32 arg4) {
     f32 spDC[3];
     f32 spD0[3];
     f32 spC4[3];
+#ifdef TARGET_PS2
+    /* PS2 EE has no hardware f64 FPU; use hardware f32 in spline bisection */
+    f32 spB8;
+    f32 var_f22;
+    f32 var_f24;
+    f32 var_f26;
+    f32 var_f28;
+#else
     f64 spB8;
     f64 var_f22;
     f64 var_f24;
     f64 var_f26;
     f64 var_f28;
+#endif
     s32 sp94;
     
 

@@ -575,33 +575,37 @@ static void ps2_mc_write_icon_mmce(int port, const void *sys_buf, int sys_sz,
 static int ps2_mc_mkdir_locked(int port, const char *dir) {
     int ret = -1;
     ps2_sif_lock();
-    if (mcMkDir(port, 0, dir) == 0) ps2_mc_sync(&ret);
+    int rc = mcMkDir(port, 0, dir);
     ps2_sif_unlock();
+    if (rc == 0) ps2_mc_sync(&ret);
     return ret;
 }
 
 static int ps2_mc_open_locked(int port, const char *path, int flags) {
     int fd = -1;
     ps2_sif_lock();
-    if (mcOpen(port, 0, path, flags) == 0) ps2_mc_sync(&fd);
+    int rc = mcOpen(port, 0, path, flags);
     ps2_sif_unlock();
+    if (rc == 0) ps2_mc_sync(&fd);
     return fd;
 }
 
 static int ps2_mc_write_locked(int fd, const void *buf, int sz) {
     int nw = -1;
-    ps2_sif_lock();
     SyncDCache((void *)buf, (u8 *)buf + sz);
-    if (mcWrite(fd, (void *)buf, sz) == 0) ps2_mc_sync(&nw);
+    ps2_sif_lock();
+    int rc = mcWrite(fd, (void *)buf, sz);
     ps2_sif_unlock();
+    if (rc == 0) ps2_mc_sync(&nw);
     return nw;
 }
 
 static int ps2_mc_close_locked(int fd) {
     int cl = -1;
     ps2_sif_lock();
-    if (mcClose(fd) == 0) ps2_mc_sync(&cl);
+    int rc = mcClose(fd);
     ps2_sif_unlock();
+    if (rc == 0) ps2_mc_sync(&cl);
     return cl;
 }
 
