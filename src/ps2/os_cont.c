@@ -234,10 +234,12 @@ void osContGetReadData(void *pad_arr) {
         if (sm != s_rumble_cur_small || lg != s_rumble_cur_large) {
             if (ps2_sif_trylock()) {
                 char act_direct[6] = { (char)sm, (char)lg, 0, 0, 0, 0 };
-                padSetActDirect(0, 0, act_direct);
+                int ok = padSetActDirect(0, 0, act_direct);
                 ps2_sif_unlock();
-                s_rumble_cur_small = sm;
-                s_rumble_cur_large = lg;
+                if (ok != 0) {
+                    s_rumble_cur_small = sm;
+                    s_rumble_cur_large = lg;
+                }
             }
         }
     }
@@ -357,7 +359,7 @@ static int ps2_mc_sync(int *out_ret) {
         uint32_t now;
         __asm__ __volatile__("mfc0 %0, $9" : "=r"(now));
         if ((uint32_t)(now - start) > 294912000u * 4u) {
-            printf("[mc] mcSync timeout — disabling MC writes\n");
+            /* No printf here: may run on the async MC worker thread (newlib unsafe) */
             s_mc_ready = 0;
             if (out_ret) *out_ret = -99;
             return 0;
@@ -371,7 +373,10 @@ static int ps2_mc_find_card(void) {
     if (!s_mc_ready) return -1;
     for (port = 0; port < 2; port++) {
         int type = 0, free_kb = 0, format = 0, ret = 0;
-        if (mcGetInfo(port, 0, &type, &free_kb, &format) < 0) continue;
+        ps2_sif_lock();
+        int rc = mcGetInfo(port, 0, &type, &free_kb, &format);
+        ps2_sif_unlock();
+        if (rc != 0) continue;
         if (!ps2_mc_sync(&ret)) continue;
         /* ret == 0 (same card) or -1 (new formatted card) */
         if ((ret == 0 || ret == -1) && type == MC_TYPE_PS2 && format != 0) {
@@ -565,10 +570,11 @@ static void ps2_mc_write_icon_mmce(int port, const void *sys_buf, int sys_sz,
     fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
     if (fd >= 0) {
         SyncDCache((void *)icn_buf, (u8 *)icn_buf + icn_sz);
-        fileXioWrite(fd, icn_buf, icn_sz);
+        int nw = fileXioWrite(fd, icn_buf, icn_sz);
         fileXioClose(fd);
-        s_mc_icon_written = 1;
-        printf("[mmce] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
+        if (nw == icn_sz) {
+            s_mc_icon_written = 1;
+        }
     }
 }
 
@@ -635,12 +641,13 @@ static void ps2_mc_write_icon_mc(int port, const void *sys_buf, int sys_sz,
         ps2_mc_close_locked(fd);
         if (rem == 0) {
             s_mc_icon_written = 1;
-            printf("[mc] wrote Bottles save icon (%d + %d bytes)\n", sys_sz, icn_sz);
         }
     }
 }
 
-static void ps2_mc_flush_snapshot(const unsigned char *snap) {
+/* Returns 1 if full PS2_EEPROM_SAVE_SIZE was written cleanly, 0 on failure.
+ * Runs on the async MC worker thread — must NOT call printf/newlib stdio. */
+static int ps2_mc_flush_snapshot(const unsigned char *snap) {
     const void *sys_buf = s_mc_icon_ready ? s_mc_icon_sys : NULL;
     const void *icn_buf = s_mc_icon_ready ? s_mc_icon_icn : NULL;
     int sys_sz = s_mc_icon_sys_sz;
@@ -650,9 +657,7 @@ static void ps2_mc_flush_snapshot(const unsigned char *snap) {
      * BANJ-00001 PS2 VMC) so the save & Bottles icon appear in the PS2 Browser! */
     if (s_mc_ready) {
         if (s_mc_port < 0) {
-            ps2_sif_lock();
             s_mc_port = ps2_mc_find_card();
-            ps2_sif_unlock();
         }
         if (s_mc_port >= 0) {
             if (!s_mc_dir_created) {
@@ -661,9 +666,7 @@ static void ps2_mc_flush_snapshot(const unsigned char *snap) {
             }
             int fd = ps2_mc_open_locked(s_mc_port, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
             if (fd < 0 && s_mc_ready) {
-                ps2_sif_lock();
                 s_mc_port = ps2_mc_find_card();
-                ps2_sif_unlock();
                 if (s_mc_port >= 0) {
                     ps2_mc_mkdir_locked(s_mc_port, PS2_MC_SAVE_DIR);
                     fd = ps2_mc_open_locked(s_mc_port, PS2_MC_SAVE_PATH, PS2_MC_O_WRONLY | PS2_MC_O_CREAT);
@@ -673,9 +676,10 @@ static void ps2_mc_flush_snapshot(const unsigned char *snap) {
                 int nwritten = ps2_mc_write_locked(fd, snap, PS2_EEPROM_SAVE_SIZE);
                 int clret = ps2_mc_close_locked(fd);
                 s_mc_dir_created = 1;
-                ps2_mc_write_icon_mc(s_mc_port, sys_buf, sys_sz, icn_buf, icn_sz);
-                printf("[mc] async saved %d bytes to mc%d:%s (close=%d)\n", nwritten, s_mc_port, PS2_MC_SAVE_PATH, clret);
-                return;
+                if (nwritten == PS2_EEPROM_SAVE_SIZE && clret == 0) {
+                    ps2_mc_write_icon_mc(s_mc_port, sys_buf, sys_sz, icn_buf, icn_sz);
+                    return 1;
+                }
             }
         }
     }
@@ -688,15 +692,19 @@ static void ps2_mc_flush_snapshot(const unsigned char *snap) {
         ps2_sif_lock();
         fileXioMkdir(dir, 0777);
         int fd = fileXioOpen(path, PS2_MC_O_WRONLY | PS2_MC_O_CREAT | PS2_MC_O_TRUNC, 0666);
+        int nw = -1;
         if (fd >= 0) {
             SyncDCache((void *)snap, (u8 *)snap + PS2_EEPROM_SAVE_SIZE);
-            int nw = fileXioWrite(fd, snap, PS2_EEPROM_SAVE_SIZE);
+            nw = fileXioWrite(fd, snap, PS2_EEPROM_SAVE_SIZE);
             fileXioClose(fd);
-            printf("[mmce] async saved %d bytes to %s\n", nw, path);
         }
-        ps2_mc_write_icon_mmce(s_mmce_port, sys_buf, sys_sz, icn_buf, icn_sz);
+        if (nw == PS2_EEPROM_SAVE_SIZE) {
+            ps2_mc_write_icon_mmce(s_mmce_port, sys_buf, sys_sz, icn_buf, icn_sz);
+        }
         ps2_sif_unlock();
+        return (nw == PS2_EEPROM_SAVE_SIZE) ? 1 : 0;
     }
+    return 0;
 }
 
 static void ps2_mc_worker_entry(void *arg) {
@@ -707,18 +715,25 @@ static void ps2_mc_worker_entry(void *arg) {
         /* Drain any extra coalesced wakeups */
         while (PollSema(s_mc_save_sema) >= 0) {}
 
+        int retries = 0;
         while (s_mc_gen != saved_gen) {
             /* Coalesce back-to-back osEepromLongWrite bursts (e.g. 2-3 writes per
              * gameFile save) into a single Memory Card write after 150 ms. */
-            DelayThread(150000);
+            DelayThread(retries ? 1000000 : 150000);
             unsigned int gen;
             do {
                 gen = s_mc_gen;
                 memcpy(s_eeprom_snap, g_eeprom, PS2_EEPROM_SAVE_SIZE);
             } while (s_mc_gen != gen);
 
-            ps2_mc_flush_snapshot(s_eeprom_snap);
-            saved_gen = gen;
+            if (ps2_mc_flush_snapshot(s_eeprom_snap)) {
+                saved_gen = gen;
+                retries = 0;
+            } else if (++retries >= 3) {
+                /* Stop retrying until next save event (e.g. card missing/full),
+                 * leaving saved_gen unacknowledged so next save retries cleanly. */
+                break;
+            }
         }
     }
 }

@@ -201,6 +201,87 @@ f32 func_80323A48(f32 arg0[3], s32 arg1, f32 arg2, f32 arg3, f32 arg4) {
         return arg2;
     }
 
+#ifdef TARGET_PS2
+    var_f26 = 0.0f;
+    var_f28 = 0.01f;
+    if (arg3 < 0.0f) {
+        arg3 = -arg3;
+        var_f28 = -var_f28;
+    }
+
+    spB8 = arg2;
+    func_80341180(spB8, arg1, 3, arg0, &spF4);
+
+    do {
+        var_f24 = spB8 + var_f28;
+        if (var_f28 > 0.0f) {
+            if (var_f24 >= 1.0f) {
+                if (arg4 == 1.0f) {
+                    var_f24 = arg4;
+                    func_80341180(var_f24, arg1, 3, arg0, spDC);
+                    var_f22 = var_f26 + ml_vec3f_length(spF4, spDC);
+                } else {
+                    var_f24 += arg4;
+                    var_f24 = var_f24 - (s32)var_f24;
+                    func_80341180(1.0f, arg1, 3, arg0, spDC);
+                    ml_vec3f_diff_copy(spD0, spDC, spF4);
+                    func_80341180(arg4, arg1, 3, arg0, &spE8);
+                    func_80341180(var_f24, arg1, 3, arg0, &spDC);
+                    ml_vec3f_diff_copy(spC4, spDC, spE8);
+                    func_80258CDC(spD0, spC4);
+                    var_f22 = var_f26 + sqrtf(spD0[0]*spD0[0] + spD0[1]*spD0[1] + spD0[2]*spD0[2]);
+                }
+            } else {
+                func_80341180(var_f24, arg1, 3, arg0, spDC);
+                var_f22 = var_f26 + ml_vec3f_length(spF4, spDC);
+            }
+        } else {
+            if (arg4 == 1.0f) {
+                if (var_f24 < 0.0f) {
+                    var_f24 = 0.0f;
+                    func_80341180(var_f24, arg1, 3, arg0, &spDC);
+                    var_f22 = var_f26 + ml_vec3f_length(&spF4, &spDC);
+                } else {
+                    func_80341180(var_f24, arg1, 3, arg0, &spDC);
+                    var_f22 = var_f26 + ml_vec3f_length(&spF4, &spDC);
+                }
+            } else if (var_f24 < arg4) {
+                var_f24 -= arg4;
+                var_f24 = (var_f24 - (s32)var_f24);
+                var_f24 += 1.0f;
+                func_80341180(arg4, arg1, 3, arg0, &spDC);
+                ml_vec3f_diff_copy(&spD0, &spDC, &spF4);
+                func_80341180(1.0f, arg1, 3, arg0, &spE8);
+                func_80341180(var_f24, arg1, 3, arg0, &spDC);
+                ml_vec3f_diff_copy(&spC4, &spDC, &spE8);
+                func_80258CDC(&spD0, &spC4);
+                var_f22 = var_f26 + sqrtf(spD0[0]*spD0[0] + spD0[1]*spD0[1] + spD0[2]*spD0[2]);
+            } else {
+                func_80341180(var_f24, arg1, 3, arg0, &spDC);
+                var_f22 = var_f26 + ml_vec3f_length(&spF4, &spDC);
+            }
+        }
+
+        sp94 = (mlAbsF(arg3 - var_f22) < 0.1f);
+        if ((var_f22 < arg3) || sp94) {
+            var_f26 = var_f22;
+            spB8 = var_f24;
+            ml_vec3f_copy(&spF4, &spDC);
+            if (arg4 == 1.0f) {
+                if (var_f28 > 0.0f) {
+                    if (spB8 == arg4) {
+                        break;
+                    }
+                } else if (spB8 == 0.0f) {
+                    break;
+                }
+            }
+        } else {
+            var_f28 *= 0.5f;
+        }
+    } while(!sp94 && (1e-7f < mlAbsF(var_f28)));
+    return spB8;
+#else
     var_f26 = 0.0;
     var_f28 = 0.01;
     if (arg3 < 0.0f) {
@@ -281,6 +362,7 @@ f32 func_80323A48(f32 arg0[3], s32 arg1, f32 arg2, f32 arg3, f32 arg4) {
         }
     } while(!sp94 && (1e-7 < mlAbsF(var_f28)));
     return (f32) spB8;
+#endif
 }
 
 f32 func_80323F74(struct56s * arg0, f32 arg1, f32 arg2) {

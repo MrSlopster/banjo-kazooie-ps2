@@ -4,6 +4,7 @@
 #ifdef TARGET_PS2
 #include <stdio.h>
 #include <stdint.h>
+#include <delaythread.h>
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <sbv_patches.h>
@@ -73,6 +74,30 @@ int osAiSetFrequency(unsigned int freq) {
     return s_audsrv_freq;
 }
 
+static void ps2_audsrv_recover_play(const char *buf, int size) {
+    /* Reset audsrv stream and write the full buffer without silently dropping
+     * any tail bytes if the ring's initial free space is smaller than size. */
+    struct audsrv_fmt_t fmt;
+    fmt.freq = s_audsrv_freq;
+    fmt.bits = 16;
+    fmt.channels = 2;
+    audsrv_set_format(&fmt);
+    if (size <= 3100) {
+        /* Prime ~18ms of silence when the full frame still fits in the initial 4700B window */
+        static const char s_silence[1600];
+        audsrv_play_audio(s_silence, sizeof(s_silence));
+    }
+    int off = 0;
+    for (int tries = 0; off < size && tries < 8; tries++) {
+        int sent = audsrv_play_audio(buf + off, size - off);
+        if (sent > 0) {
+            off += sent;
+        } else {
+            DelayThread(2000);
+        }
+    }
+}
+
 int osAiSetNextBuffer(void *buf, unsigned int size) {
     if (!s_audsrv_ready || buf == NULL || size == 0) {
         return 0;
@@ -87,30 +112,21 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     int q_before = audsrv_queued();
     int waited = 0;
     if (q_before >= 8800) {
-        /* audsrv_queued() wraps to ~9000..9400 on underrun; reset format and
-         * prime with ~18ms of silence so the ring immediately recovers to ~50ms
-         * instead of bouncing back into underrun on the next 33ms frame. */
-        static const char s_silence[1600];
-        struct audsrv_fmt_t fmt;
-        fmt.freq = s_audsrv_freq;
-        fmt.bits = 16;
-        fmt.channels = 2;
-        audsrv_set_format(&fmt);
-        audsrv_play_audio(s_silence, sizeof(s_silence));
-        audsrv_play_audio((const char *)buf, (int)size);
+        ps2_audsrv_recover_play((const char *)buf, (int)size);
         waited = 1;
     } else if (q_before < 6600) {
         int sent = audsrv_play_audio((const char *)buf, (int)size);
         if (sent <= 0 && q_before == 0) {
-            static const char s_silence[1600];
-            struct audsrv_fmt_t fmt;
-            fmt.freq = s_audsrv_freq;
-            fmt.bits = 16;
-            fmt.channels = 2;
-            audsrv_set_format(&fmt);
-            audsrv_play_audio(s_silence, sizeof(s_silence));
-            audsrv_play_audio((const char *)buf, (int)size);
+            ps2_audsrv_recover_play((const char *)buf, (int)size);
             waited = 1;
+        } else if (sent > 0 && sent < (int)size) {
+            /* Write any remaining tail bytes rather than silently truncating */
+            int off = sent;
+            for (int tries = 0; off < (int)size && tries < 6; tries++) {
+                DelayThread(2000);
+                int s2 = audsrv_play_audio((const char *)buf + off, (int)size - off);
+                if (s2 > 0) off += s2;
+            }
         }
     } else {
         waited = 1; /* count genuine burst overflow drop in telemetry */
