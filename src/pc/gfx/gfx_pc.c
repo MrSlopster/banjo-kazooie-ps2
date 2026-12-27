@@ -1604,6 +1604,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     static uint8_t s_c_num_inputs;
     static struct ColorCombiner *s_c_comb;
     static float s_c_inv_tw, s_c_inv_th;
+    static float s_c_u_scale, s_c_u_bias, s_c_v_scale, s_c_v_bias;
 
     uint8_t num_inputs;
     bool use_fog, use_alpha, use_texture, solid_texture;
@@ -1612,6 +1613,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 #endif
     struct ColorCombiner *comb;
     float inv_tex_width, inv_tex_height;
+    float u_scale, u_bias, v_scale, v_bias;
     const bool z_is_from_0_to_1 = true;
 
     if (buf_vbo_num_tris > 0 &&
@@ -1632,6 +1634,10 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         solid_texture = s_c_solid_tex;
         inv_tex_width = s_c_inv_tw;
         inv_tex_height = s_c_inv_th;
+        u_scale = s_c_u_scale;
+        u_bias = s_c_u_bias;
+        v_scale = s_c_v_scale;
+        v_bias = s_c_v_bias;
 #ifdef GFX_NO_MIRRORED_REPEAT
         mirror_u = s_c_mirror_u;
         mirror_v = s_c_mirror_v;
@@ -1701,6 +1707,19 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         }
         inv_tex_width = s_inv_tw;
         inv_tex_height = s_inv_th;
+        {
+            const float lin_off = linear_filter ? 0.5f : 0.0f;
+            float su = inv_tex_width;
+            float sv = inv_tex_height;
+#ifdef GFX_NO_MIRRORED_REPEAT
+            if (mirror_u) su *= 0.5f;
+            if (mirror_v) sv *= 0.5f;
+#endif
+            u_scale = su * (1.0f / 32.0f);
+            v_scale = sv * (1.0f / 32.0f);
+            u_bias = (lin_off - (float)(rdp.texture_tile.uls * 8) * (1.0f / 32.0f)) * su;
+            v_bias = (lin_off - (float)(rdp.texture_tile.ult * 8) * (1.0f / 32.0f)) * sv;
+        }
         solid_texture = use_texture && !comb->tex_decal && (num_inputs < 2);
 
         s_c_gm = rsp.geometry_mode;
@@ -1717,6 +1736,10 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         s_c_solid_tex = solid_texture;
         s_c_inv_tw = inv_tex_width;
         s_c_inv_th = inv_tex_height;
+        s_c_u_scale = u_scale;
+        s_c_u_bias = u_bias;
+        s_c_v_scale = v_scale;
+        s_c_v_bias = v_bias;
         s_c_linear = linear_filter;
     }
 #else
@@ -1784,6 +1807,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     const bool solid_texture = use_texture && !comb->tex_decal && (num_inputs < 2);
 #endif
 
+#ifdef TARGET_PS2
+    float *vbo_out = &buf_vbo[buf_vbo_len];
+#endif
     for (int i = 0; i < 3; i++) {
         const float w = v_arr[i]->w;
 #ifdef GFX_W_PREMULT
@@ -1797,10 +1823,10 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 #ifdef TARGET_PS2
         /* VU1 performs perspective projection (xyz * inv_w, uv * inv_w) and
          * absorbs z_ndc = 0.5*(z*inv_w) + 0.5 directly into viewport scale/bias. */
-        buf_vbo[buf_vbo_len++] = v_arr[i]->x;
-        buf_vbo[buf_vbo_len++] = v_arr[i]->y;
-        buf_vbo[buf_vbo_len++] = v_arr[i]->z;
-        buf_vbo[buf_vbo_len++] = inv_w;
+        *vbo_out++ = v_arr[i]->x;
+        *vbo_out++ = v_arr[i]->y;
+        *vbo_out++ = v_arr[i]->z;
+        *vbo_out++ = inv_w;
 #else
         float z = v_arr[i]->z;
         if (z_is_from_0_to_1) z = (z + w) * 0.5f;
@@ -1816,6 +1842,10 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 #endif
 
         if (use_texture) {
+#ifdef TARGET_PS2
+            *vbo_out++ = v_arr[i]->u * u_scale + u_bias;
+            *vbo_out++ = v_arr[i]->v * v_scale + v_bias;
+#else
             float u = (v_arr[i]->u - rdp.texture_tile.uls * 8) / 32.0f;
             float v = (v_arr[i]->v - rdp.texture_tile.ult * 8) / 32.0f;
             if ((rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) {
@@ -1830,17 +1860,15 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
             if (mirror_u) u *= 0.5f;
             if (mirror_v) v *= 0.5f;
 #endif
-#ifdef TARGET_PS2
-            buf_vbo[buf_vbo_len++] = u;
-            buf_vbo[buf_vbo_len++] = v;
-#else
             buf_vbo[buf_vbo_len++] = GFX_OUT_COORD(u);
             buf_vbo[buf_vbo_len++] = GFX_OUT_COORD(v);
 #endif
         }
 
         if (use_fog) {
-#ifdef GFX_FOG_INTENSITY_ONLY
+#ifdef TARGET_PS2
+            *vbo_out++ = 255.f - (float)v_arr[i]->color.a; // fog factor (not alpha)
+#elif defined(GFX_FOG_INTENSITY_ONLY)
             buf_vbo[buf_vbo_len++] = 255.f - (float)v_arr[i]->color.a; // fog factor (not alpha)
 #else
             buf_vbo[buf_vbo_len++] = GFX_COLOR_CONV(rdp.fog_color.r);
@@ -2017,7 +2045,11 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                 }
             }
 #endif
+#ifdef TARGET_PS2
+            *(uint32_t *)vbo_out++ = out.rgba;
+#else
             ((uint32_t *)buf_vbo)[buf_vbo_len++] = out.rgba;
+#endif
 #endif
         }
         /*union RGBA *color = &v_arr[i]->color;
@@ -2026,6 +2058,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         buf_vbo[buf_vbo_len++] = color->b / 255.0f;
         buf_vbo[buf_vbo_len++] = color->a / 255.0f;*/
     }
+#ifdef TARGET_PS2
+    buf_vbo_len = (size_t)(vbo_out - buf_vbo);
+#endif
     if (++buf_vbo_num_tris == MAX_BUFFERED) {
         gfx_flush();
     }

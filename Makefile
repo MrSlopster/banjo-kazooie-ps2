@@ -490,7 +490,7 @@ ifeq ($(TARGET_PS2),1)
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
   PS2_60FPS ?= 0
-  PS2_CFLAGS := -c -O2 -G0 -fcommon -funsigned-char -fno-strict-aliasing -ffunction-sections -fdata-sections \
+  PS2_CFLAGS := -c -O2 -G0 -fcommon -funsigned-char -fno-strict-aliasing -fsingle-precision-constant -ffunction-sections -fdata-sections \
     -MMD -MP \
     -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
     -DPS2_TRACE=0 -DPS2_60FPS=$(PS2_60FPS) \
