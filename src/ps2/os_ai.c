@@ -87,21 +87,28 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
     int q_before = audsrv_queued();
     int waited = 0;
     if (q_before >= 8800) {
+        /* audsrv_queued() wraps to ~9000..9400 on underrun; reset format and
+         * prime with ~18ms of silence so the ring immediately recovers to ~50ms
+         * instead of bouncing back into underrun on the next 33ms frame. */
+        static const char s_silence[1600];
         struct audsrv_fmt_t fmt;
         fmt.freq = s_audsrv_freq;
         fmt.bits = 16;
         fmt.channels = 2;
         audsrv_set_format(&fmt);
+        audsrv_play_audio(s_silence, sizeof(s_silence));
         audsrv_play_audio((const char *)buf, (int)size);
         waited = 1;
-    } else if (q_before < 7200) {
+    } else if (q_before < 6600) {
         int sent = audsrv_play_audio((const char *)buf, (int)size);
         if (sent <= 0 && q_before == 0) {
+            static const char s_silence[1600];
             struct audsrv_fmt_t fmt;
             fmt.freq = s_audsrv_freq;
             fmt.bits = 16;
             fmt.channels = 2;
             audsrv_set_format(&fmt);
+            audsrv_play_audio(s_silence, sizeof(s_silence));
             audsrv_play_audio((const char *)buf, (int)size);
             waited = 1;
         }
@@ -136,11 +143,14 @@ unsigned int osAiGetLength(void) {
     if (!ps2_sif_trylock()) {
         return 0x380;
     }
-    /* Report audsrv's real buffered depth minus an 800-byte (~9ms) cushion
-     * so BK's 312-sample (1248-byte) threshold keeps ~2050..5000 bytes
-     * buffered in audsrv's ~9400-byte ring buffer with ample burst headroom. */
-    int q = audsrv_queued() - 800;
+    /* Report audsrv's real buffered depth minus a 2200-byte (~25ms) cushion
+     * so BK's 312-sample (1248-byte) threshold targets ~3450..4800 bytes in
+     * audsrv's ~9400-byte ring buffer. Treat underrun wrap (>=8800) as 0 so
+     * BK never shrinks to sMinFrameSize while recovering from an underrun! */
+    int raw = audsrv_queued();
     ps2_sif_unlock();
+    if (raw >= 8800) return 0;
+    int q = raw - 2200;
     return (q > 0) ? (unsigned int)q : 0;
 }
 
