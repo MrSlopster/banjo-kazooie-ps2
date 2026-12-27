@@ -746,9 +746,11 @@ static inline void draw_update_env(const bool atest, const int ztest, const bool
     *p_data++ = GS_TEST_1 + gs_global->PrimContext;
 }
 
+static inline void vu1_dma_wait(void);
+
 static void draw_clear(const u64 color) {
     /* Ensure any prior frame's async VU1 DMA finished before PATH3 clear */
-    while (*(volatile u32 *)0x10009000u & 0x100u) { }
+    vu1_dma_wait();
     const bool eff_zmask = z_mask || !z_test;
     const bool old_tests = z_test || a_test;
 
@@ -1740,7 +1742,9 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
     if (s_vu1_ready) {
         switch (cur_shader->draw_fn) {
             case DRAW_TEX0_TEX1_COL0: {
-                vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[0], 6, 1, 0, 0, ztest, -1);
+                const int fog_ofs = cur_shader->use_fog ? 6 : -1;
+                const int cofs = cur_shader->use_fog ? 7 : 6;
+                vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[0], cofs, 1, 0, 0, ztest, fog_ofs);
                 if (cur_tex[1] && cur_tex[1]->tex.Mem) {
                     vu1_bind_texture_path2(cur_tex[1]);
                     const bool old_blend = do_blend;
@@ -1749,7 +1753,7 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
                     const u64 old_prim_alpha = gs_global->PrimAlpha;
                     a_test = false;
                     gfx_ps2_set_use_alpha(true);
-                    vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[1], 6, 3, 0, 0, 2, -1);
+                    vu1_draw_triangles_tex_ex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_tex[1], cofs, 3, 0, 0, 2, fog_ofs);
                     a_test = old_atest;
                     do_blend = old_blend;
                     gs_global->PrimAlphaEnable = old_prim_alpha_en;
@@ -1760,15 +1764,17 @@ static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t b
             }
             case DRAW_TEX0_COL0:       vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 0, 0, ztest, -1); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_FOG:   vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 0, ztest,  6); ps2_prof_pop(); return;
-            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 7, 0, 0, 1, ztest, -1); ps2_prof_pop(); return;
-            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 0, 1, 0, ztest, -1); ps2_prof_pop(); return;
+            case DRAW_TEX0_COL0_COL1:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_shader->use_fog ? 8 : 7, 0, 0, 1, ztest, cur_shader->use_fog ? 6 : -1); ps2_prof_pop(); return;
+            case DRAW_TEX0_COL0_TEXA:  vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cur_shader->use_fog ? 7 : 6, 0, 1, 0, ztest, cur_shader->use_fog ? 6 : -1); ps2_prof_pop(); return;
             case DRAW_TEX0_COL0_DECAL: {
-                vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, ztest, -1);
+                const int fog_ofs = cur_shader->use_fog ? 6 : -1;
+                const int cofs = cur_shader->use_fog ? 7 : 6;
+                vu1_draw_triangles_col(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cofs, ztest, fog_ofs);
                 const bool old_blend = do_blend;
                 const u8 old_prim_alpha_en = gs_global->PrimAlphaEnable;
                 const u64 old_prim_alpha = gs_global->PrimAlpha;
                 gfx_ps2_set_use_alpha(true);
-                vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, 6, 1, 0, 0, 2, -1);
+                vu1_draw_triangles_tex(buf_vbo, buf_vbo_num_tris, vtx_stride, tri_stride, cofs, 1, 0, 0, 2, fog_ofs);
                 do_blend = old_blend;
                 gs_global->PrimAlphaEnable = old_prim_alpha_en;
                 gs_global->PrimAlpha = old_prim_alpha;

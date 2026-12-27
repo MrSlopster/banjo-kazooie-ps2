@@ -194,11 +194,15 @@ void osSpTaskStartGo(void *task) {
             extern void gfx_start_frame(void);
             extern void gfx_run(void *commands);
             extern void gfx_end_frame(void);
+            extern void ps2_gfx_lock(void);
+            extern void ps2_gfx_unlock(void);
             extern unsigned int ps2_gfx_take_tris(unsigned int *draws);
             ps2_prof_push(PS2_PROF_GFX);
+            ps2_gfx_lock();
             gfx_start_frame();
             gfx_run((void *) t->data_ptr);
             gfx_end_frame();
+            ps2_gfx_unlock();
             ps2_prof_pop();
             {
                 unsigned int draws = 0;

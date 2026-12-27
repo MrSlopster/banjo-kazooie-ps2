@@ -1449,10 +1449,18 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             : "=r" (vclip_flags), "=r" (vu_inv_w_bits)
         );
         /* VU0 vclipw.xyz outputs bits [0..5] = [RIGHT, LEFT, TOP, BOTTOM, NEAR, FAR].
-         * When w <= 0 (behind the camera), |w| hides out-of-frustum planes, so mark
-         * all 6 clip bits to guarantee gfx_clip_triangle clips against near/far. */
+         * When w <= 0.001f (at/behind the camera), |w| hides out-of-frustum planes,
+         * so compute exact homogeneous outcodes + CLIP_GUARD instead of CLIP_ALL
+         * (CLIP_ALL caused false clip_and rejections on large polygons like TTC water). */
         if (w <= 0.001f) {
-            d->clip_rej = CLIP_ALL;
+            uint8_t rej = CLIP_GUARD;
+            if (d->x < -w) rej |= CLIP_LEFT;
+            if (d->x >  w) rej |= CLIP_RIGHT;
+            if (d->y < -w) rej |= CLIP_BOTTOM;
+            if (d->y >  w) rej |= CLIP_TOP;
+            if (d->z < -w) rej |= CLIP_FAR;
+            if (d->z >  w) rej |= CLIP_NEAR;
+            d->clip_rej = rej;
         } else {
             d->clip_rej = (uint8_t)(((vclip_flags & 0x03u) << 4) |
                                     (vclip_flags & 0x0Cu) |
@@ -1480,7 +1488,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             d->inv_w = inv_u.f;
             d->x_ndc = d->x * inv_u.f;
             d->y_ndc = d->y * inv_u.f;
-            if (__builtin_fabsf(d->x_ndc) > 5.0f || __builtin_fabsf(d->y_ndc) > 5.0f) {
+            if (__builtin_fabsf(d->x_ndc) > 2.0f || __builtin_fabsf(d->y_ndc) > 2.0f) {
                 d->clip_rej |= CLIP_GUARD;
             }
         } else {
@@ -2108,8 +2116,13 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
     int v_idx = 0;
 
     uint8_t plane_idx = 0;
+#ifdef TARGET_PS2
+    const uint8_t clip_planes = (clip_or & (CLIP_NEAR | CLIP_FAR)) ? CLIP_ALL : (clip_or & CLIP_ALL);
+#else
+    const uint8_t clip_planes = clip_or;
+#endif
     for (uint8_t clip_mask = 1; clip_mask < 64; clip_mask <<= 1, ++plane_idx) {
-        if (!(clip_or & clip_mask)) continue;
+        if (!(clip_planes & clip_mask)) continue;
 
         const int num_verts = v_num[v_idx];
         const int outidx = !v_idx;
