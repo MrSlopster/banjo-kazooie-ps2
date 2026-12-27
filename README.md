@@ -1,5 +1,7 @@
 # Banjo-Kazooie PS2
 
+![Banjo-Kazooie PS2](cover.webp)
+
 A native **PlayStation 2** port of *Banjo-Kazooie* (US v1.0) built directly from the matching decompilation.
 
 > **No copyrighted game data or ROMs are included in this repository.** You must supply your own legally obtained copy of **Banjo-Kazooie (USA v1.0)** (`SHA-1: 1fe1632098865f639e22c11b9a81ee8f29c75d7a`).
