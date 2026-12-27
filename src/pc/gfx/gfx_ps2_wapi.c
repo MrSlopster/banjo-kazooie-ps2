@@ -235,7 +235,7 @@ int ps2_capture_framebuffer_n64(u16 *dst, int dst_w, int dst_h) {
      * gsKit_finish() on the next gsKit_queue_exec() call). Only submit if D1
      * is quiescent so we never reprogram an active DMA channel after a timeout. */
     if ((*(volatile u32 *)0x10009000u & 0x0100u) == 0u) {
-        static u32 s_l2h_done[16] __attribute__((aligned(64)));
+        static u32 s_l2h_done[20] __attribute__((aligned(64))); /* 5 QWs = 80 bytes */
         volatile u32 *d1_chcr = (volatile u32 *)0x10009000u;
         volatile u64 *gs_csr  = (volatile u64 *)0x12001000u;
         u64 *p64 = (u64 *)(s_l2h_done + 4);
