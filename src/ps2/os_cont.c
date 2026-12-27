@@ -10,6 +10,8 @@
 #include <delaythread.h>
 #include <sifrpc.h>
 #include <loadfile.h>
+#include <iopcontrol.h>
+#include <sbv_patches.h>
 #include <libpad.h>
 #include <libmc.h>
 #include "os_shim_layout.h"
@@ -395,10 +397,14 @@ static void ps2_delay_ms(unsigned int ms) {
     } while ((uint32_t)(now - start) < wait_cyc);
 }
 
-static int ps2_mmce_probe_and_set_gameid(void) {
+static int ps2_mmce_probe_and_set_gameid(int is_ps2link) {
     int ret = 0;
-    SifExecModuleBuffer(ps2_iomanx_irx, (u32)(ps2_iomanx_irx_end - ps2_iomanx_irx), 0, NULL, &ret);
-    SifExecModuleBuffer(ps2_filexio_irx, (u32)(ps2_filexio_irx_end - ps2_filexio_irx), 0, NULL, &ret);
+    int id_ix = SifExecModuleBuffer(ps2_iomanx_irx, (u32)(ps2_iomanx_irx_end - ps2_iomanx_irx), 0, NULL, &ret);
+    int id_fx = SifExecModuleBuffer(ps2_filexio_irx, (u32)(ps2_filexio_irx_end - ps2_filexio_irx), 0, NULL, &ret);
+    if (id_fx < 0 && !is_ps2link) {
+        printf("[mmce] iomanx=%d filexio=%d failed; skipping fileXioInit\n", id_ix, id_fx);
+        return -1;
+    }
     fileXioInit();
 
     int id_mmce = SifExecModuleBuffer(ps2_mmceman_irx, (u32)(ps2_mmceman_irx_end - ps2_mmceman_irx), 0, NULL, &ret);
@@ -433,7 +439,7 @@ static int ps2_mmce_probe_and_set_gameid(void) {
  * Initializes PADMAN first (before mmceman hooks SIO2MAN), then detects
  * MMCE (sd2psXtd / MemCard PRO2) to send GameID and use mmce0:/ directly
  * via fileXio, or falls back to libmc for standard Sony Memory Cards. */
-void ps2_mc_boot_init(void) {
+void ps2_mc_boot_init(int is_ps2link) {
     if (s_mc_inited) return;
     s_mc_inited = 1;
 
@@ -444,14 +450,28 @@ void ps2_mc_boot_init(void) {
     s_sif_sema = CreateSema(&sema);
 
     SifInitRpc(0);
+    /* On standalone boot (uLaunchELF / OPL / PCSX2 — anything other than
+     * ps2link's host:), reset IOP first so stale loader/OSDSYS modules never
+     * collide with our ps2sdk IRX modules. Skip under ps2link to keep host:
+     * networking alive. */
+    if (!is_ps2link) {
+        while (!SifIopReset("", 0)) {}
+        while (!SifIopSync()) {}
+        SifInitRpc(0);
+    }
     SifLoadFileInit();
+    /* Patch IOP LoadModuleBuffer BEFORE any SifExecModuleBuffer() call!
+     * Without this, standalone boots fail to load filexio.irx and hang in
+     * fileXioInit(). */
+    sbv_patch_enable_lmb();
+    sbv_patch_disable_prefix_check();
 
     /* 1. Ensure ps2sdk sio2man.irx is resident first (required by mmceman hook & freepad) */
     ps2_load_sio2man_once();
 
     /* 2. Detect sd2psXtd / MMCE and send SET_GAMEID so it mounts the dedicated
      * BANJ-00001 PS2 Memory Card VMC on mc0:/mc1: BEFORE libmc/padman init. */
-    s_mmce_port = ps2_mmce_probe_and_set_gameid();
+    s_mmce_port = ps2_mmce_probe_and_set_gameid(is_ps2link);
 
     /* 3. Initialize libmc (ps2sdk mcman/mcserv = MC_TYPE_XMC matching our
      * sio2man.irx; fall back to rom0:MCMAN/MCSERV = MC_TYPE_MC if needed). */

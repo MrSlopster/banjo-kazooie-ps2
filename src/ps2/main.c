@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include <kernel.h>
 #include "os_shim_layout.h"
 
@@ -14,8 +15,10 @@ static char boot_thread_obj[256];
 static OSMesg boot_recv_buf[4];
 static struct OSMesgQueue_s boot_dummy_queue;
 
-int main(void) {
-    printf("BK-PS2 boot\n");
+int main(int argc, char **argv) {
+    int is_ps2link = (argc > 0 && argv && argv[0] && strncmp(argv[0], "host:", 5) == 0);
+    printf("BK-PS2 boot (argv0=%s, ps2link=%d)\n",
+           (argc > 0 && argv && argv[0]) ? argv[0] : "<none>", is_ps2link);
 
     if (ps2_rom_init() != 0) {
         printf("BK-PS2: ROM init failed, halting\n");
@@ -38,10 +41,11 @@ int main(void) {
         ps2_fault_capture_install();
     }
 
-    {   /* [port] PS2: load SIO2MAN -> MCMAN -> MCSERV and read existing
-         * Memory Card save BEFORE PADMAN/audsrv/game threads start. */
-        extern void ps2_mc_boot_init(void);
-        ps2_mc_boot_init();
+    {   /* [port] PS2: reset IOP on standalone boot, patch LMB, load
+         * SIO2MAN -> MCMAN -> MCSERV and read existing Memory Card save
+         * BEFORE PADMAN/audsrv/game threads start. */
+        extern void ps2_mc_boot_init(int is_ps2link);
+        ps2_mc_boot_init(is_ps2link);
     }
 
     {   /* [port] PS2: pixels plan Task 10 — bring up the vendored renderer.
