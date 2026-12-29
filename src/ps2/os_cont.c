@@ -727,6 +727,12 @@ static int ps2_mc_flush_snapshot(const unsigned char *snap) {
     return 0;
 }
 
+static volatile int s_mc_saving = 0;
+
+int ps2_mc_is_saving(void) {
+    return s_mc_saving;
+}
+
 static void ps2_mc_worker_entry(void *arg) {
     (void)arg;
     unsigned int saved_gen = 0;
@@ -737,6 +743,7 @@ static void ps2_mc_worker_entry(void *arg) {
 
         int retries = 0;
         while (s_mc_gen != saved_gen) {
+            s_mc_saving = 1;
             /* Coalesce back-to-back osEepromLongWrite bursts (e.g. 2-3 writes per
              * gameFile save) into a single Memory Card write after 150 ms. */
             DelayThread(retries ? 1000000 : 150000);
@@ -755,6 +762,7 @@ static void ps2_mc_worker_entry(void *arg) {
                 break;
             }
         }
+        s_mc_saving = 0;
     }
 }
 
@@ -769,6 +777,7 @@ static void ps2_mc_schedule_save(void) {
     }
     s_mc_gen++;
     if (s_mc_save_sema >= 0) {
+        s_mc_saving = 1;
         SignalSema(s_mc_save_sema);
     }
 }

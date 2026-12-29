@@ -30,6 +30,7 @@
 #include "gfx_rendering_api.h"
 #include "gfx_cc.h"
 #include "../../ps2/ps2_prof.h"
+#include "../../ps2/ps2_save_icon_img.h"
 
 #define ALIGN(VAL_, ALIGNMENT_) (((VAL_) + ((ALIGNMENT_) - 1)) & ~((ALIGNMENT_) - 1))
 
@@ -1877,9 +1878,114 @@ static void gfx_ps2_start_frame(void) {
     vu1_invalidate_gs_cache();
 }
 
+static void gfx_ps2_draw_save_indicator(void);
+
 static void gfx_ps2_end_frame(void) {
+    gfx_ps2_draw_save_indicator();
     vu1_dma_wait();
     s_gskit_dirty = false;
+}
+
+static void gfx_ps2_draw_save_indicator(void) {
+    extern int ps2_mc_is_saving(void);
+    static int s_save_hold = 0;
+    static u32 s_save_phase = 0;
+    static struct Texture s_save_tex;
+    static int s_save_tex_init = 0;
+
+    if (!s_vu1_ready || !gs_global) return;
+
+    if (ps2_mc_is_saving()) {
+        s_save_hold = 45; /* ~1.5 s minimum visible flash at 30 FPS */
+    } else if (s_save_hold > 0) {
+        s_save_hold--;
+    } else {
+        s_save_phase = 0;
+        return;
+    }
+
+    if (!s_save_tex_init) {
+        memset(&s_save_tex, 0, sizeof(s_save_tex));
+        s_save_tex.tex.Width = PS2_SAVE_ICON_W;
+        s_save_tex.tex.Height = PS2_SAVE_ICON_H;
+        s_save_tex.tex.PSM = GS_PSM_CT32;
+        s_save_tex.tex.Filter = GS_FILTER_LINEAR;
+        s_save_tex.tex.Mem = (u32 *)ps2_save_icon_rgba32;
+        s_save_tex.clamp_s = GS_CMODE_CLAMP;
+        s_save_tex.clamp_t = GS_CMODE_CLAMP;
+        s_save_tex.vram_gen = 0;
+        s_save_tex_init = 1;
+    }
+
+    /* Smooth triangle-wave pulse between alpha 0x18 and 0x80 (~0.8 s/cycle) */
+    u32 p = (s_save_phase++) % 24u;
+    u32 tri = (p < 12u) ? p : (24u - p);
+    u32 alpha = 0x18u + (tri * (0x80u - 0x18u)) / 12u;
+    union { float f; u32 u; } col;
+    col.u = 0x00808080u | (alpha << 24);
+
+    /* Save active renderer state */
+    const struct Viewport old_view = r_view;
+    const u64 old_scissor = s_vu1_scissor_reg;
+    const bool old_blend = do_blend;
+    const bool old_atest = a_test;
+    const bool old_ztest = z_test;
+    const bool old_zmask = z_mask;
+    const u8 old_prim_alpha_en = gs_global->PrimAlphaEnable;
+    const u64 old_prim_alpha = gs_global->PrimAlpha;
+
+    /* Full-screen viewport & scissor so HUD/dialogue scissors never clip it */
+    r_view.x = 0.0f;
+    r_view.y = 0.0f;
+    r_view.w = (float)gs_global->Width;
+    r_view.h = (float)gs_global->Height;
+    r_view.hw = 0.5f * r_view.w;
+    r_view.hh = 0.5f * r_view.h;
+    r_view.cx = r_view.hw;
+    r_view.cy = r_view.hh;
+    s_vu1_scissor_reg = GS_SETREG_SCISSOR_1(0, gs_global->Width - 1, 0, gs_global->Height - 1);
+
+    a_test = false;
+    z_test = false;
+    z_mask = false;
+    do_blend = true;
+    gs_global->PrimAlphaEnable = GS_SETTING_ON;
+    gs_global->PrimAlpha = BMODE_BLEND;
+
+    vu1_bind_texture_path2(&s_save_tex);
+
+    /* Lower-right corner with CRT overscan margin (28px right, 24px bottom) */
+    const float iw = (float)PS2_SAVE_ICON_W;
+    const float ih = (float)PS2_SAVE_ICON_H;
+    const float x1 = 1.0f - (2.0f * 28.0f / r_view.w);
+    const float x0 = x1   - (2.0f * iw    / r_view.w);
+    const float y0 = -1.0f + (2.0f * 24.0f / r_view.h);
+    const float y1 = y0    + (2.0f * ih    / r_view.h);
+
+    float vbo[6 * 7] = {
+        /* tri 0: TL, BL, BR */
+        x0, y1, 0.0f, 1.0f, 0.0f, 0.0f, col.f,
+        x0, y0, 0.0f, 1.0f, 0.0f, 1.0f, col.f,
+        x1, y0, 0.0f, 1.0f, 1.0f, 1.0f, col.f,
+        /* tri 1: TL, BR, TR */
+        x0, y1, 0.0f, 1.0f, 0.0f, 0.0f, col.f,
+        x1, y0, 0.0f, 1.0f, 1.0f, 1.0f, col.f,
+        x1, y1, 0.0f, 1.0f, 1.0f, 0.0f, col.f,
+    };
+
+    vu1_draw_triangles_tex_ex(vbo, 2, 7, 21, &s_save_tex, 6, 0, 0, 0, 1, -1);
+    vu1_dma_wait();
+
+    /* Restore renderer state */
+    r_view = old_view;
+    s_vu1_scissor_reg = old_scissor;
+    do_blend = old_blend;
+    a_test = old_atest;
+    z_test = old_ztest;
+    z_mask = old_zmask;
+    gs_global->PrimAlphaEnable = old_prim_alpha_en;
+    gs_global->PrimAlpha = old_prim_alpha;
+    vu1_invalidate_gs_cache();
 }
 
 static void gfx_ps2_finish_render(void) {
