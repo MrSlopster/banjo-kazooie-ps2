@@ -512,6 +512,12 @@ ifeq ($(TARGET_PS2),1)
 	@mkdir -p $(dir $@)
 	$(PS2_CC) $(PS2_CFLAGS) -o $@ $<
 
+  # Hot PS2 renderer, audio mixer, and matrix math TUs: -O3 + loop unrolling
+  $(PS2_BUILD_DIR)/src/pc/gfx/gfx_pc.o: PS2_CFLAGS += -O3 -funroll-loops
+  $(PS2_BUILD_DIR)/src/pc/gfx/gfx_ps2_rapi.o: PS2_CFLAGS += -O3 -funroll-loops
+  $(PS2_BUILD_DIR)/src/port/Audio/mixer.o: PS2_CFLAGS += -O3 -funroll-loops
+  $(PS2_BUILD_DIR)/src/core1/mlmtx.o: PS2_CFLAGS += -O3 -funroll-loops
+
   # Heap blob (gHeapBase + D_8023DA00 aliased adjacency)
   $(PS2_BUILD_DIR)/ps2_heap.s.o: src/ps2/ps2_heap.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<

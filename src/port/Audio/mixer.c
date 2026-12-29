@@ -400,7 +400,123 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
             out += 8;
         }
 #elif defined(TARGET_PS2)
-        {
+        if (shift <= 12 && (((uintptr_t)out & 15u) == 0)) {
+            /* EE 128-bit MMI SIMD VADPCM: 8 output samples in parallel via
+             * pmulth + 9x pmaddh (LO/HI 32-bit accumulators), psraw >> 11,
+             * pmaxw/pminw saturate, ppach -> single 128-bit sq to SPR. */
+            int16_t tmat[10][8] __attribute__((aligned(16)));
+            const int16_t *t0 = tbl[0];
+            const int16_t *t1 = tbl[1];
+            for (int j = 0; j < 8; j++) {
+                tmat[0][j] = t0[j];
+                tmat[1][j] = t1[j];
+            }
+            for (int k = 0; k < 8; k++) {
+                for (int j = 0; j < k; j++) tmat[2 + k][j] = 0;
+                tmat[2 + k][k] = (int16_t)(1 << 11);
+                for (int j = k + 1; j < 8; j++) tmat[2 + k][j] = t1[j - k - 1];
+            }
+            static const int32_t s_min16[4] __attribute__((aligned(16))) = { -32768, -32768, -32768, -32768 };
+            static const int32_t s_max16[4] __attribute__((aligned(16))) = {  32767,  32767,  32767,  32767 };
+            for (i = 0; i < 2; i++) {
+                const int32_t prev1 = out[-1];
+                const int32_t prev2 = out[-2];
+                const uint8_t b0 = in[0], b1 = in[1], b2 = in[2], b3 = in[3];
+                in += 4;
+                int16_t coeffs[10] __attribute__((aligned(16)));
+                coeffs[0] = (int16_t)prev2;
+                coeffs[1] = (int16_t)prev1;
+                coeffs[2] = (int16_t)((((int32_t)(int8_t)b0) >> 4) << shift);
+                coeffs[3] = (int16_t)((((int32_t)(int8_t)(b0 << 4)) >> 4) << shift);
+                coeffs[4] = (int16_t)((((int32_t)(int8_t)b1) >> 4) << shift);
+                coeffs[5] = (int16_t)((((int32_t)(int8_t)(b1 << 4)) >> 4) << shift);
+                coeffs[6] = (int16_t)((((int32_t)(int8_t)b2) >> 4) << shift);
+                coeffs[7] = (int16_t)((((int32_t)(int8_t)(b2 << 4)) >> 4) << shift);
+                coeffs[8] = (int16_t)((((int32_t)(int8_t)b3) >> 4) << shift);
+                coeffs[9] = (int16_t)((((int32_t)(int8_t)(b3 << 4)) >> 4) << shift);
+
+                asm __volatile__ (
+                    "lh     $8,  0(%2)       \n"
+                    "lq     $9,  0(%1)       \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmulth $0,  $9,  $8     \n"
+
+                    "lh     $8,  2(%2)       \n"
+                    "lq     $9,  16(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  4(%2)       \n"
+                    "lq     $9,  32(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  6(%2)       \n"
+                    "lq     $9,  48(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  8(%2)       \n"
+                    "lq     $9,  64(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  10(%2)      \n"
+                    "lq     $9,  80(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  12(%2)      \n"
+                    "lq     $9,  96(%1)      \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  14(%2)      \n"
+                    "lq     $9,  112(%1)     \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  16(%2)      \n"
+                    "lq     $9,  128(%1)     \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "lh     $8,  18(%2)      \n"
+                    "lq     $9,  144(%1)     \n"
+                    "pcpyld $8,  $8,  $8     \n"
+                    "pcpyh  $8,  $8          \n"
+                    "pmaddh $0,  $9,  $8     \n"
+
+                    "pmflo  $9               \n"
+                    "pmfhi  $10              \n"
+                    "lq     $12, 0(%3)       \n"
+                    "lq     $13, 0(%4)       \n"
+                    "psraw  $9,  $9,  11     \n"
+                    "psraw  $10, $10, 11     \n"
+                    "pcpyld $11, $10, $9     \n"
+                    "pcpyud $10, $9,  $10    \n"
+                    "pmaxw  $11, $11, $12    \n"
+                    "pmaxw  $10, $10, $12    \n"
+                    "pminw  $11, $11, $13    \n"
+                    "pminw  $10, $10, $13    \n"
+                    "ppach  $9,  $10, $11    \n"
+                    "sq     $9,  0(%0)       \n"
+                    :
+                    : "r"(out), "r"(tmat), "r"(coeffs), "r"(s_min16), "r"(s_max16)
+                    : "$8", "$9", "$10", "$11", "$12", "$13", "hi", "lo", "memory"
+                );
+                out += 8;
+            }
+        } else {
             const int32_t t00 = tbl[0][0], t01 = tbl[0][1], t02 = tbl[0][2], t03 = tbl[0][3];
             const int32_t t04 = tbl[0][4], t05 = tbl[0][5], t06 = tbl[0][6], t07 = tbl[0][7];
             const int32_t t10 = tbl[1][0], t11 = tbl[1][1], t12 = tbl[1][2], t13 = tbl[1][3];

@@ -112,6 +112,7 @@ struct Texture {
     uint32_t clamp_s;
     uint32_t clamp_t;
     uint32_t vram_gen;
+    uint8_t vram_bank;
 };
 
 struct Viewport {
@@ -274,6 +275,7 @@ static uint32_t gfx_ps2_new_texture(void) {
     tex->tex.VramClut = 0;
     tex->tex.ClutPSM = 0;
     tex->vram_gen = 0;
+    tex->vram_bank = 0;
 
     return tid;
 }
@@ -294,6 +296,7 @@ static void gfx_ps2_upload_texture_ext(const uint8_t *buf, int width, int height
     last_tex->tex.ClutPSM = 0;
     last_tex->tex.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
     last_tex->vram_gen = 0;
+    last_tex->vram_bank = 0;
 
     uint32_t clut_size = 0;
     if (fmt == G_IM_FMT_RGBA && bpp == G_IM_SIZ_16b) {
@@ -344,12 +347,20 @@ bool gfx_ps2_tex_cache_near_full(void) {
 }
 
 static void vu1_invalidate_gs_cache(void);
-static u32 s_vram_base = 0;
-static u32 s_vram_cur  = 0;
+/* 2-bank ping-pong VRAM texture allocator:
+ * Splitting the ~2.36 MiB texture region into two ~1.18 MiB banks keeps half
+ * of resident textures hot across wraps instead of evicting 100% at once. */
+static u32 s_vram_bank_base[2] = { 0, 0 };
+static u32 s_vram_bank_end[2]  = { 0, 0 };
+static u32 s_vram_bank_cur[2]  = { 0, 0 };
+static u32 s_vram_bank_gen[2]  = { 1, 1 };
+static u32 s_vram_active_bank  = 0;
 static const u32 s_vram_end = 4u * 1024u * 1024u;
-static u32 s_vram_gen  = 1;
+
+void gfx_ps2_stream_flush(void);
 
 static void gfx_ps2_flush_textures(void) {
+    gfx_ps2_stream_flush();
     ps2_prof_note_tex_flush();
     /* Flush any in-flight VU1/PATH1 and queued PATH3 GS draws before
      * resetting the texture pool and EE texture cache. */
@@ -367,10 +378,14 @@ static void gfx_ps2_flush_textures(void) {
         tex_pool[i].tex.Vram = 0;
         tex_pool[i].tex.VramClut = 0;
         tex_pool[i].vram_gen = 0;
+        tex_pool[i].vram_bank = 0;
     }
-    s_vram_gen++;
-    if (s_vram_gen == 0) s_vram_gen = 1;
-    s_vram_cur = s_vram_base;
+    for (int b = 0; b < 2; b++) {
+        s_vram_bank_gen[b]++;
+        if (s_vram_bank_gen[b] == 0) s_vram_bank_gen[b] = 1;
+        s_vram_bank_cur[b] = s_vram_bank_base[b];
+    }
+    s_vram_active_bank = 0;
     tex_pool_size = 0; // return to start of pool, new_texture will handle the rest
     tex_cache_ptr = tex_cache; // reset texture cache as well
 }
@@ -1140,6 +1155,8 @@ extern u32 vu1_draw_tex[];
 extern u32 vu1_draw_col[];
 extern u32 vu1_draw_tex_fog[];
 extern u32 vu1_draw_col_fog[];
+extern u32 vu1_draw_tex_uv[];
+extern u32 vu1_draw_tex_fog_uv[];
 
 #define VIF_NOP          0x00000000u
 #define VIF_STCYCL(c, w) (0x01000000u | (((u32)(w) & 0xFFu) << 8) | ((u32)(c) & 0xFFu))
@@ -1171,10 +1188,16 @@ static u32 s_vu1_entry_tex = 0;
 static u32 s_vu1_entry_col = 0;
 static u32 s_vu1_entry_tex_fog = 0;
 static u32 s_vu1_entry_col_fog = 0;
+static u32 s_vu1_entry_tex_uv = 0;
+static u32 s_vu1_entry_tex_fog_uv = 0;
 static int s_vu1_ready = 0;
 
 static inline void vu1_dma_wait(void) {
     while (*(volatile u32 *)0x10009000u & 0x100u) { }
+}
+
+void gfx_ps2_dma_wait(void) {
+    vu1_dma_wait();
 }
 
 static inline void vu1_dma_send(void *data, u32 qwc) {
@@ -1192,38 +1215,59 @@ static inline void vu1_dma_send(void *data, u32 qwc) {
 static void vu1_upload_microprogram(void) {
     u32 byte_len = (u32)((uintptr_t)vu1_draw_end - (uintptr_t)vu1_draw_start);
     u32 insn_cnt = byte_len / 8; /* 64-bit VU1 instructions */
-    if (insn_cnt == 0 || insn_cnt > 256) {
+    if (insn_cnt == 0 || insn_cnt > 2048) {
         printf("[vu1] invalid microprogram size: %u bytes\n", byte_len);
         return;
     }
 
     dmaKit_chan_init(DMA_CHANNEL_VIF1);
 
-    u32 *base = VU1_SPR_BUF(0);
-    u32 *p = base;
-    *p++ = VIF_FLUSHE;
-    *p++ = VIF_BASE(0);
-    *p++ = VIF_OFFSET(512);
-    *p++ = VIF_MPG(insn_cnt & 0xFFu, 0);
-    memcpy(p, vu1_draw_start, byte_len);
-    p += byte_len / 4;
-    while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
-    *p++ = VIF_STCYCL(4, 4);
-    *p++ = VIF_NOP;
-    *p++ = VIF_NOP;
-    *p++ = VIF_NOP;
+    /* Upload in <= 256-instruction VIF_MPG chunks (2 KiB each < 8 KiB SPR half) */
+    const u8 *src = (const u8 *)vu1_draw_start;
+    u32 uploaded = 0;
+    while (uploaded < insn_cnt) {
+        u32 chunk = insn_cnt - uploaded;
+        if (chunk > 256u) chunk = 256u;
+        u32 chunk_bytes = chunk * 8u;
 
-    u32 qwc = (u32)(p - base) / 4;
-    vu1_dma_send(base, qwc);
-    vu1_dma_wait();
+        u32 *base = VU1_SPR_BUF(0);
+        u32 *p = base;
+        if (uploaded == 0) {
+            *p++ = VIF_FLUSHE;
+            *p++ = VIF_BASE(0);
+            *p++ = VIF_OFFSET(512);
+        } else {
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+        }
+        *p++ = VIF_MPG(chunk & 0xFFu, uploaded);
+        memcpy(p, src + uploaded * 8u, chunk_bytes);
+        p += chunk_bytes / 4u;
+        while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
+        if (uploaded + chunk >= insn_cnt) {
+            *p++ = VIF_STCYCL(4, 4);
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+            *p++ = VIF_NOP;
+        }
+
+        u32 qwc = (u32)(p - base) / 4u;
+        vu1_dma_send(base, qwc);
+        vu1_dma_wait();
+        uploaded += chunk;
+    }
 
     s_vu1_entry_tex = (u32)(((uintptr_t)vu1_draw_tex - (uintptr_t)vu1_draw_start) / 8);
     s_vu1_entry_col = (u32)(((uintptr_t)vu1_draw_col - (uintptr_t)vu1_draw_start) / 8);
     s_vu1_entry_tex_fog = (u32)(((uintptr_t)vu1_draw_tex_fog - (uintptr_t)vu1_draw_start) / 8);
     s_vu1_entry_col_fog = (u32)(((uintptr_t)vu1_draw_col_fog - (uintptr_t)vu1_draw_start) / 8);
+    s_vu1_entry_tex_uv = (u32)(((uintptr_t)vu1_draw_tex_uv - (uintptr_t)vu1_draw_start) / 8);
+    s_vu1_entry_tex_fog_uv = (u32)(((uintptr_t)vu1_draw_tex_fog_uv - (uintptr_t)vu1_draw_start) / 8);
     s_vu1_ready = 1;
-    printf("[vu1] microprogram uploaded (%u insns, tex=%u col=%u texf=%u colf=%u)\n",
-           insn_cnt, s_vu1_entry_tex, s_vu1_entry_col, s_vu1_entry_tex_fog, s_vu1_entry_col_fog);
+    printf("[vu1] microprogram uploaded (%u insns, tex=%u col=%u texf=%u colf=%u texuv=%u texfuv=%u)\n",
+           insn_cnt, s_vu1_entry_tex, s_vu1_entry_col, s_vu1_entry_tex_fog, s_vu1_entry_col_fog,
+           s_vu1_entry_tex_uv, s_vu1_entry_tex_fog_uv);
 }
 
 static bool s_vu1_gs_valid = false;
@@ -1445,22 +1489,31 @@ static void vu1_upload_image_path2(void *mem, u32 vram, u32 tbw, u32 psm, u32 w,
 }
 
 static void vu1_bind_texture_path2(struct Texture *t) {
-    if (t->vram_gen == s_vram_gen && t->tex.Vram != 0) {
+    if (t->tex.Vram != 0 && t->vram_gen == s_vram_bank_gen[t->vram_bank & 1u]) {
         return; /* Already resident in GS VRAM */
     }
     vu1_flush_gskit_if_pending();
 
     u32 vram_sz = ALIGN((u32)gsKit_texture_size(t->tex.Width, t->tex.Height, t->tex.PSM), 256u);
     u32 clut_vram_sz = t->tex.Clut ? ((t->tex.PSM == GS_PSM_T4) ? 256u : 2048u) : 0u;
-    if (s_vram_cur + vram_sz + clut_vram_sz > s_vram_end) {
-        s_vram_gen++;
-        if (s_vram_gen == 0) s_vram_gen = 1;
-        s_vram_cur = s_vram_base;
+    u32 total_sz = vram_sz + clut_vram_sz;
+    u32 b = s_vram_active_bank;
+    if (s_vram_bank_cur[b] + total_sz > s_vram_bank_end[b]) {
+        b ^= 1u;
+        s_vram_active_bank = b;
+        s_vram_bank_gen[b]++;
+        if (s_vram_bank_gen[b] == 0) s_vram_bank_gen[b] = 1;
+        s_vram_bank_cur[b] = s_vram_bank_base[b];
         s_vu1_tex_valid = false;
     }
+    if (s_vram_bank_cur[b] + total_sz > s_vram_bank_end[b]) {
+        /* Oversized texture exceeds a single bank: avoid overflowing into
+         * the sibling bank or past the 4 MiB GS VRAM boundary. */
+        return;
+    }
 
-    t->tex.Vram = s_vram_cur;
-    s_vram_cur += vram_sz;
+    t->tex.Vram = s_vram_bank_cur[b];
+    s_vram_bank_cur[b] += vram_sz;
     t->tex.TBW = (t->tex.Width + 63) / 64;
     if (t->tex.TBW == 0) t->tex.TBW = 1;
 
@@ -1468,14 +1521,15 @@ static void vu1_bind_texture_path2(struct Texture *t) {
                            (u32)t->tex.Width, (u32)t->tex.Height);
 
     if (t->tex.Clut) {
-        t->tex.VramClut = s_vram_cur;
-        s_vram_cur += clut_vram_sz;
+        t->tex.VramClut = s_vram_bank_cur[b];
+        s_vram_bank_cur[b] += clut_vram_sz;
         u32 cw = (t->tex.PSM == GS_PSM_T4) ? 8u : 16u;
         u32 ch = (t->tex.PSM == GS_PSM_T4) ? 2u : 16u;
         vu1_upload_image_path2(t->tex.Clut, t->tex.VramClut, 1u, t->tex.ClutPSM, cw, ch);
     }
 
-    t->vram_gen = s_vram_gen;
+    t->vram_bank = (uint8_t)b;
+    t->vram_gen = s_vram_bank_gen[b];
     s_vu1_tex_valid = false;
 }
 
@@ -1727,6 +1781,199 @@ static void vu1_draw_triangles_col(float buf_vbo[], size_t num_tris, size_t vtx_
     }
 }
 
+/* ==================================================================
+ * Direct SPR VIF1 vertex streaming (eliminates buf_vbo double-copy
+ * and offloads UV scale+bias to VU1 vu1_draw_tex_uv/tex_fog_uv)
+ * ================================================================== */
+#define VU1_STREAM_MAX_TRIS_TEX 28u /* 84 verts * 3 qw = 252 qw (<= 255 VIF UNPACK max) */
+#define VU1_STREAM_MAX_TRIS_COL 42u /* 126 verts * 2 qw = 252 qw (<= 255 VIF UNPACK max) */
+
+static u32  *s_st_base = NULL;
+static u32  *s_st_p = NULL;
+static u32  *s_st_gif_lo = NULL;
+static u32  *s_st_unpack = NULL;
+static u32   s_st_tris = 0;
+static u32   s_st_max_tris = 0;
+static u32   s_st_qpv = 0;
+static u32   s_st_vtx_addr = 0;
+static u32   s_st_entry = 0;
+static u64   s_st_gif_lo_tpl = 0;
+static u64   s_st_gif_hi = 0;
+static int   s_st_mode = 0;
+static int   s_st_col_mode = 0;
+static int   s_st_ztest = 2;
+static float s_st_us = 0.0f, s_st_vs = 0.0f, s_st_ub = 0.0f, s_st_vb = 0.0f;
+
+static void vu1_stream_open_chunk(int emit_gs_state) {
+    const float off_x = (float)gs_global->OffsetX * (1.0f / 16.0f);
+    const float off_y = (float)gs_global->OffsetY * (1.0f / 16.0f);
+
+    u32 *base = VU1_SPR_BUF(s_vif1_idx);
+    s_vif1_idx ^= 1;
+    u32 *p = base;
+
+    if (emit_gs_state) {
+        vu1_emit_gs_state_direct(&p, (s_st_qpv == 3u) ? cur_tex[0] : NULL, s_st_ztest);
+    }
+
+    const u32 hdr_qw = (s_st_qpv == 3u) ? 6u : 4u;
+    *p++ = VIF_STCYCL(4, 4);
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_UNPACK_V4_32(hdr_qw, 0, 1);
+
+    /* XTOP+0: viewport scale */
+    vu1_emit_f32(&p, r_view.hw);
+    vu1_emit_f32(&p, -r_view.hh);
+    vu1_emit_f32(&p, -0.5f * PS2_Z_MAX);
+    vu1_emit_f32(&p, 0.0f);
+    /* XTOP+1: viewport offset + GS XYOFFSET */
+    vu1_emit_f32(&p, r_view.cx + off_x);
+    vu1_emit_f32(&p, r_view.cy + off_y);
+    vu1_emit_f32(&p, 0.5f * PS2_Z_MAX + z_offset);
+    vu1_emit_f32(&p, 0.0f);
+    /* XTOP+2: clamp maxima */
+    vu1_emit_f32(&p, 4095.0f);
+    vu1_emit_f32(&p, 4095.0f);
+    vu1_emit_f32(&p, PS2_Z_MAX);
+    vu1_emit_f32(&p, 255.0f);
+
+    if (s_st_qpv == 3u) {
+        /* XTOP+3: vf04 = (u_scale, v_scale, 0, 0) */
+        vu1_emit_f32(&p, s_st_us);
+        vu1_emit_f32(&p, s_st_vs);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 0.0f);
+        /* XTOP+4: vf14 = (u_bias, v_bias, 0, 0) */
+        vu1_emit_f32(&p, s_st_ub);
+        vu1_emit_f32(&p, s_st_vb);
+        vu1_emit_f32(&p, 0.0f);
+        vu1_emit_f32(&p, 0.0f);
+    }
+
+    /* GIFTAG placeholder (NLOOP patched on flush) */
+    s_st_gif_lo = p;
+    *p++ = (u32)(s_st_gif_lo_tpl & 0xFFFFFFFFu);
+    *p++ = (u32)(s_st_gif_lo_tpl >> 32);
+    *p++ = (u32)(s_st_gif_hi & 0xFFFFFFFFu);
+    *p++ = (u32)(s_st_gif_hi >> 32);
+
+    /* Pad with 3 NOPs before UNPACK so vertex write cursor `p` is 16-byte aligned in SPR */
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    *p++ = VIF_NOP;
+    s_st_unpack = p;
+    *p++ = VIF_UNPACK_V4_32(0, s_st_vtx_addr, 1);
+
+    s_st_base = base;
+    s_st_p = p;
+}
+
+void gfx_ps2_stream_flush(void) {
+    if (s_st_tris == 0) return;
+    ps2_prof_push(PS2_PROF_VU1);
+
+    u32 nverts = s_st_tris * 3u;
+    *s_st_gif_lo = (u32)((s_st_gif_lo_tpl | (u64)nverts) & 0xFFFFFFFFu);
+    *s_st_unpack = VIF_UNPACK_V4_32(nverts * s_st_qpv, s_st_vtx_addr, 1);
+
+    u32 *p = s_st_p;
+    *p++ = VIF_ITOP(nverts);
+    *p++ = VIF_MSCALF(s_st_entry);
+    while (((uintptr_t)p & 15u) != 0) *p++ = VIF_NOP;
+
+    u32 qwc = (u32)(p - s_st_base) / 4u;
+    vu1_dma_wait();
+    vu1_dma_send(s_st_base, qwc);
+
+    s_st_tris = 0;
+    ps2_prof_pop();
+}
+
+/* Returns:
+ *   0 = unsupported shader (fall back to buf_vbo)
+ *  -1 = textured shader with missing texture (skip triangle)
+ *   1 = tex (no fog), 2 = tex + fog, 3 = col (no fog), 4 = col + fog
+ * On >0, *out_dst is a 16-byte-aligned pointer into EE Scratchpad RAM for 3 vertices. */
+int gfx_ps2_stream_begin_tri(u32 **out_dst, int *out_col_mode,
+                             float u_scale, float v_scale, float u_bias, float v_bias) {
+    if (s_st_tris > 0) {
+        if (s_st_tris < s_st_max_tris) {
+            *out_dst = s_st_p;
+            s_st_p += s_st_qpv * 12u; /* 3 verts * qpv qwords * 4 u32 */
+            s_st_tris++;
+            *out_col_mode = s_st_col_mode;
+            return s_st_mode;
+        }
+        gfx_ps2_stream_flush();
+        vu1_stream_open_chunk(0);
+        *out_dst = s_st_p;
+        s_st_p += s_st_qpv * 12u;
+        s_st_tris = 1;
+        *out_col_mode = s_st_col_mode;
+        return s_st_mode;
+    }
+
+    if (!s_vu1_ready || !cur_shader) return 0;
+
+    int mode = 0;
+    int col_mode = 0; /* 0=normal, 1=white(0x80808080), 2=white_rgb+in_a, 3=in_rgb+0x80_a */
+    switch (cur_shader->draw_fn) {
+        case DRAW_TEX0_COL0:       mode = 1; col_mode = 0; break;
+        case DRAW_TEX0_COL0_FOG:   mode = 2; col_mode = 0; break;
+        case DRAW_TEX0_COL0_TEXA:  mode = cur_shader->use_fog ? 2 : 1; col_mode = 3; break;
+        case DRAW_TEX0_ALPHA0:     mode = 1; col_mode = 2; break;
+        case DRAW_TEX0:            mode = 1; col_mode = 1; break;
+        case DRAW_TEX0_FOG:        mode = 2; col_mode = 1; break;
+        case DRAW_COL0:            mode = 3; col_mode = 0; break;
+        case DRAW_COL0_FOG:        mode = 4; col_mode = 0; break;
+        default: return 0;
+    }
+
+    const int is_tex = (mode <= 2);
+    const int is_fog = (mode == 2 || mode == 4);
+    if (is_tex) {
+        if (!cur_tex[0] || !cur_tex[0]->tex.Mem) return -1;
+        vu1_bind_texture_path2(cur_tex[0]);
+    }
+    vu1_flush_gskit_if_pending();
+
+    const bool zge = z_test && z_decal;
+    s_st_ztest = z_test + zge + 1;
+    s_st_mode = mode;
+    s_st_col_mode = col_mode;
+    s_st_us = u_scale;
+    s_st_vs = v_scale;
+    s_st_ub = u_bias;
+    s_st_vb = v_bias;
+
+    const u64 prim = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, is_tex, is_fog,
+        gs_global->PrimAlphaEnable, gs_global->PrimAAEnable, 0, gs_global->PrimContext, 0);
+
+    if (is_tex) {
+        s_st_qpv = 3u;
+        s_st_vtx_addr = 6u;
+        s_st_max_tris = VU1_STREAM_MAX_TRIS_TEX;
+        s_st_entry = is_fog ? s_vu1_entry_tex_fog_uv : s_vu1_entry_tex_uv;
+        s_st_gif_lo_tpl = (1ULL << 15) | (1ULL << 46) | (prim << 47) | (3ULL << 60);
+        s_st_gif_hi = (0x02ULL << 0) | (0x01ULL << 4) | ((is_fog ? 0x04ULL : 0x05ULL) << 8);
+    } else {
+        s_st_qpv = 2u;
+        s_st_vtx_addr = 4u;
+        s_st_max_tris = VU1_STREAM_MAX_TRIS_COL;
+        s_st_entry = is_fog ? s_vu1_entry_col_fog : s_vu1_entry_col;
+        s_st_gif_lo_tpl = (1ULL << 15) | (1ULL << 46) | (prim << 47) | (2ULL << 60);
+        s_st_gif_hi = (0x01ULL << 0) | ((is_fog ? 0x04ULL : 0x05ULL) << 4);
+    }
+
+    vu1_stream_open_chunk(1);
+    *out_dst = s_st_p;
+    s_st_p += s_st_qpv * 12u;
+    s_st_tris = 1;
+    *out_col_mode = col_mode;
+    return mode;
+}
+
 static void gfx_ps2_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     ps2_prof_push(PS2_PROF_VU1);
     const size_t vtx_stride = buf_vbo_len / (buf_vbo_num_tris * 3);
@@ -1848,12 +2095,20 @@ static void gfx_ps2_init(void) {
     s_vu1_scissor_reg = GS_SETREG_SCISSOR_1(r_clip.x0, r_clip.x1, r_clip.y0, r_clip.y1);
     s_vu1_fogcol_reg = GS_SETREG_FOGCOL(0, 0, 0);
 
-    // initialize VIF1 PATH2 VRAM ring above framebuffers + Z-buffer
-    s_vram_base = ALIGN((u32)gs_global->CurrentPointer, 256u);
-    s_vram_cur  = s_vram_base;
-    s_vram_gen  = 1;
-    printf("[vram] PATH2 texture ring: 0x%06x..0x%06x (%u KiB)\n",
-           s_vram_base, s_vram_end, (s_vram_end - s_vram_base) / 1024u);
+    // initialize 2-bank ping-pong VIF1 PATH2 VRAM allocator above framebuffers + Z-buffer
+    u32 vram_base = ALIGN((u32)gs_global->CurrentPointer, 256u);
+    u32 vram_mid  = ALIGN(vram_base + ((s_vram_end - vram_base) >> 1), 256u);
+    s_vram_bank_base[0] = vram_base;
+    s_vram_bank_end[0]  = vram_mid;
+    s_vram_bank_cur[0]  = vram_base;
+    s_vram_bank_gen[0]  = 1;
+    s_vram_bank_base[1] = vram_mid;
+    s_vram_bank_end[1]  = s_vram_end;
+    s_vram_bank_cur[1]  = vram_mid;
+    s_vram_bank_gen[1]  = 1;
+    s_vram_active_bank  = 0;
+    printf("[vram] PATH2 2-bank texture ring: 0x%06x..0x%06x | 0x%06x..0x%06x (%u KiB total)\n",
+           vram_base, vram_mid, vram_mid, s_vram_end, (s_vram_end - vram_base) / 1024u);
 
     // allocate texture cache
     tex_cache = memalign(128, TEXCACHE_SIZE);
@@ -1881,6 +2136,7 @@ static void gfx_ps2_start_frame(void) {
 static void gfx_ps2_draw_save_indicator(void);
 
 static void gfx_ps2_end_frame(void) {
+    gfx_ps2_stream_flush();
     gfx_ps2_draw_save_indicator();
     vu1_dma_wait();
     s_gskit_dirty = false;

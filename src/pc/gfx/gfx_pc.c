@@ -319,7 +319,32 @@ static unsigned long get_time(void) {
 static unsigned int g_dbg_tris_total, g_dbg_draws_total;
 unsigned int ps2_gfx_take_tris(unsigned int *draws) { unsigned int v = g_dbg_tris_total; g_dbg_tris_total = 0; if (draws) { *draws = g_dbg_draws_total; g_dbg_draws_total = 0; } return v; }
 
+#ifdef TARGET_PS2
+extern int gfx_ps2_stream_begin_tri(uint32_t **out_dst, int *out_col_mode,
+                                    float u_scale, float v_scale, float u_bias, float v_bias);
+extern void gfx_ps2_stream_flush(void);
+static size_t s_ps2_batch_tris = 0;
+
+static inline void ps2_store_rgba_mmi(uint32_t *dst, uint32_t rgba) {
+    /* Unpack 4 packed u8 bytes (r, g, b, a) into 4x u32 qword in 3 cycles */
+    asm __volatile__ (
+        "pextlb $8, $0, %0  \n"
+        "pextlh $8, $0, $8  \n"
+        "sq     $8, 0(%1)   \n"
+        : : "r"(rgba), "r"(dst) : "$8", "memory"
+    );
+}
+#endif
+
 static void gfx_flush(void) {
+#ifdef TARGET_PS2
+    if (s_ps2_batch_tris > 0) {
+        g_dbg_tris_total += (unsigned int)s_ps2_batch_tris;
+        g_dbg_draws_total += 1;
+        gfx_ps2_stream_flush();
+        s_ps2_batch_tris = 0;
+    }
+#endif
     if (buf_vbo_len > 0) {
         int num = buf_vbo_num_tris;
 #ifdef TARGET_PS2
@@ -1264,6 +1289,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         rsp.lights_changed = false;
     }
     int ps2_vu0_lit = 0;
+    int ps2_vu0_texgen = 0;
+    int ps2_vu0_fog = (rsp.geometry_mode & G_FOG) != 0;
     if ((rsp.geometry_mode & G_LIGHTING) && (rsp.current_num_lights - 1) <= 3) {
         int ndir = rsp.current_num_lights - 1;
         vec4 ldir[3] = { {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0} };
@@ -1295,6 +1322,31 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             : : "r" (ldir), "r" (lcol) : "memory"
         );
         ps2_vu0_lit = 1;
+        if (rsp.geometry_mode & G_TEXTURE_GEN) {
+            const float sx = 0.25f * (float)rsp.texture_scaling_factor.s;
+            const float sy = 0.25f * (float)rsp.texture_scaling_factor.t;
+            vec4 tg[4] = {
+                { rsp.current_lookat_coeffs[0][0] * inv127 * sx,
+                  rsp.current_lookat_coeffs[1][0] * inv127 * sy, 0.0f, 0.0f },
+                { rsp.current_lookat_coeffs[0][1] * inv127 * sx,
+                  rsp.current_lookat_coeffs[1][1] * inv127 * sy, 0.0f, 0.0f },
+                { rsp.current_lookat_coeffs[0][2] * inv127 * sx,
+                  rsp.current_lookat_coeffs[1][2] * inv127 * sy, 0.0f, 0.0f },
+                { sx, sy, 0.0f, 0.0f }
+            };
+            asm __volatile__ (
+                "lqc2 $vf18, 0x00(%0) \n"
+                "lqc2 $vf19, 0x10(%0) \n"
+                "lqc2 $vf21, 0x20(%0) \n"
+                "lqc2 $vf22, 0x30(%0) \n"
+                : : "r" (tg) : "memory"
+            );
+            ps2_vu0_texgen = 1;
+        }
+    }
+    if (ps2_vu0_fog) {
+        vec4 fog_p = { rsp.fog_mul, rsp.fog_offset, 255.0f, 0.0f };
+        asm __volatile__ ("lqc2 $vf20, 0x00(%0) \n" : : "r" (fog_p) : "memory");
     }
     asm __volatile__ (
         "pref 0, 0(%1)       \n"
@@ -1364,24 +1416,54 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             if (ps2_vu0_lit) {
                 vec4 vn_in = { (float)vn->n[0], (float)vn->n[1], (float)vn->n[2], 0.0f };
                 int32_t rgb_out[4] __attribute__((aligned(16)));
-                asm __volatile__ (
-                    "lqc2        $vf7, 0x00(%1)     \n"
-                    "vmulax.xyz  $ACC, $vf10, $vf7  \n"
-                    "vmadday.xyz $ACC, $vf11, $vf7  \n"
-                    "vmaddz.xyz  $vf8, $vf12, $vf7  \n"
-                    "vmaxx.xyz   $vf8, $vf8,  $vf0  \n"
-                    "vmulax.xyz  $ACC, $vf14, $vf8  \n"
-                    "vmadday.xyz $ACC, $vf15, $vf8  \n"
-                    "vmaddaz.xyz $ACC, $vf16, $vf8  \n"
-                    "vmaddw.xyz  $vf9, $vf13, $vf0  \n"
-                    "vminix.xyz  $vf9, $vf9,  $vf17 \n"
-                    "vftoi0.xyz  $vf9, $vf9         \n"
-                    "sqc2        $vf9, 0x00(%0)     \n"
-                    : : "r" (rgb_out), "r" (vn_in) : "memory"
-                );
-                d->color.r = (uint8_t)rgb_out[0];
-                d->color.g = (uint8_t)rgb_out[1];
-                d->color.b = (uint8_t)rgb_out[2];
+                if (ps2_vu0_texgen) {
+                    int32_t uv_out[4] __attribute__((aligned(16)));
+                    asm __volatile__ (
+                        "lqc2        $vf7, 0x00(%2)     \n"
+                        "vmulax.xyz  $ACC, $vf10, $vf7  \n"
+                        "vmadday.xyz $ACC, $vf11, $vf7  \n"
+                        "vmaddz.xyz  $vf8, $vf12, $vf7  \n"
+                        "vmaxx.xyz   $vf8, $vf8,  $vf0  \n"
+                        "vmulax.xyz  $ACC, $vf14, $vf8  \n"
+                        "vmadday.xyz $ACC, $vf15, $vf8  \n"
+                        "vmaddaz.xyz $ACC, $vf16, $vf8  \n"
+                        "vmaddw.xyz  $vf9, $vf13, $vf0  \n"
+                        "vminix.xyz  $vf9, $vf9,  $vf17 \n"
+                        "vftoi0.xyz  $vf9, $vf9         \n"
+                        "sqc2        $vf9, 0x00(%0)     \n"
+                        "vmulax.xy   $ACC, $vf18, $vf7  \n"
+                        "vmadday.xy  $ACC, $vf19, $vf7  \n"
+                        "vmaddaz.xy  $ACC, $vf21, $vf7  \n"
+                        "vmaddw.xy   $vf8, $vf22, $vf0  \n"
+                        "vftoi0.xy   $vf8, $vf8         \n"
+                        "sqc2        $vf8, 0x00(%1)     \n"
+                        : : "r" (rgb_out), "r" (uv_out), "r" (vn_in) : "memory"
+                    );
+                    d->color.r = (uint8_t)rgb_out[0];
+                    d->color.g = (uint8_t)rgb_out[1];
+                    d->color.b = (uint8_t)rgb_out[2];
+                    U = (short)uv_out[0];
+                    V = (short)uv_out[1];
+                } else {
+                    asm __volatile__ (
+                        "lqc2        $vf7, 0x00(%1)     \n"
+                        "vmulax.xyz  $ACC, $vf10, $vf7  \n"
+                        "vmadday.xyz $ACC, $vf11, $vf7  \n"
+                        "vmaddz.xyz  $vf8, $vf12, $vf7  \n"
+                        "vmaxx.xyz   $vf8, $vf8,  $vf0  \n"
+                        "vmulax.xyz  $ACC, $vf14, $vf8  \n"
+                        "vmadday.xyz $ACC, $vf15, $vf8  \n"
+                        "vmaddaz.xyz $ACC, $vf16, $vf8  \n"
+                        "vmaddw.xyz  $vf9, $vf13, $vf0  \n"
+                        "vminix.xyz  $vf9, $vf9,  $vf17 \n"
+                        "vftoi0.xyz  $vf9, $vf9         \n"
+                        "sqc2        $vf9, 0x00(%0)     \n"
+                        : : "r" (rgb_out), "r" (vn_in) : "memory"
+                    );
+                    d->color.r = (uint8_t)rgb_out[0];
+                    d->color.g = (uint8_t)rgb_out[1];
+                    d->color.b = (uint8_t)rgb_out[2];
+                }
             } else
 #endif
             {
@@ -1418,7 +1500,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             d->color.b = b > 255 ? 255 : b;
             }
             
-            if (rsp.geometry_mode & G_TEXTURE_GEN) {
+            if ((rsp.geometry_mode & G_TEXTURE_GEN) && !ps2_vu0_texgen) {
                 float dotx = 0, doty = 0;
                 dotx += vn->n[0] * rsp.current_lookat_coeffs[0][0];
                 dotx += vn->n[1] * rsp.current_lookat_coeffs[0][1];
@@ -1484,10 +1566,41 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
 #else
         if (w != 0.0f) {
             union { uint32_t u; float f; } inv_u;
+            union { float f[4]; int32_t i[4]; } ndc_out __attribute__((aligned(16)));
             inv_u.u = vu_inv_w_bits;
             d->inv_w = inv_u.f;
-            d->x_ndc = d->x * inv_u.f;
-            d->y_ndc = d->y * inv_u.f;
+            if (ps2_vu0_fog && w >= 0.001f) {
+                asm __volatile__ (
+                    "vmulq.xyz  $vf6, $vf6, $Q      \n"
+                    "vmulx.z    $vf6, $vf6, $vf20x  \n"
+                    "vaddy.z    $vf6, $vf6, $vf20y  \n"
+                    "vmaxx.z    $vf6, $vf6, $vf0x   \n"
+                    "vminiz.z   $vf6, $vf6, $vf20z  \n"
+                    "vftoi0.z   $vf6, $vf6          \n"
+                    "sqc2       $vf6, 0x00(%0)      \n"
+                    : : "r" (&ndc_out) : "memory"
+                );
+                d->x_ndc = ndc_out.f[0];
+                d->y_ndc = ndc_out.f[1];
+                d->color.a = (uint8_t)ndc_out.i[2];
+            } else {
+                asm __volatile__ (
+                    "vmulq.xy   $vf6, $vf6, $Q      \n"
+                    "sqc2       $vf6, 0x00(%0)      \n"
+                    : : "r" (&ndc_out) : "memory"
+                );
+                d->x_ndc = ndc_out.f[0];
+                d->y_ndc = ndc_out.f[1];
+                if (ps2_vu0_fog) {
+                    float winv = (w > -0.001f) ? 1000.0f : 32767.0f;
+                    float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
+                    if (fog_z < 0.0f) fog_z = 0.0f;
+                    if (fog_z > 255.0f) fog_z = 255.0f;
+                    d->color.a = (uint8_t)fog_z;
+                } else {
+                    d->color.a = v->cn[3];
+                }
+            }
             if (__builtin_fabsf(d->x_ndc) > 2.0f || __builtin_fabsf(d->y_ndc) > 2.0f) {
                 d->clip_rej |= CLIP_GUARD;
             }
@@ -1496,21 +1609,19 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             d->x_ndc = 0.0f;
             d->y_ndc = 0.0f;
             d->clip_rej |= CLIP_GUARD;
+            if (ps2_vu0_fog) {
+                float fog_z = z * 1000.0f * rsp.fog_mul + rsp.fog_offset;
+                if (fog_z < 0.0f) fog_z = 0.0f;
+                if (fog_z > 255.0f) fog_z = 255.0f;
+                d->color.a = (uint8_t)fog_z;
+            } else {
+                d->color.a = v->cn[3];
+            }
         }
 #endif
         
+#ifndef TARGET_PS2
         if (rsp.geometry_mode & G_FOG) {
-#ifdef TARGET_PS2
-            /* Reuse VU0 vdiv result (d->inv_w) instead of a second EE FPU divide */
-            float winv;
-            if (w >= 0.001f) {
-                winv = d->inv_w;
-            } else if (w > -0.001f) {
-                winv = 1000.0f;
-            } else {
-                winv = 32767.0f;
-            }
-#else
             if (fabsf(w) < 0.001f) {
                 // To avoid division by zero
                 w = 0.001f;
@@ -1520,7 +1631,6 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             if (winv < 0.0f) {
                 winv = 32767.0f;
             }
-#endif
             
             float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
             if (fog_z < 0) fog_z = 0;
@@ -1529,6 +1639,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         } else {
             d->color.a = v->cn[3];
         }
+#endif
     }
 }
 
@@ -1624,7 +1735,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     float u_scale, u_bias, v_scale, v_bias;
     const bool z_is_from_0_to_1 = true;
 
-    if (buf_vbo_num_tris > 0 &&
+    if ((buf_vbo_num_tris > 0 || s_ps2_batch_tris > 0) &&
         rsp.geometry_mode == s_c_gm &&
         rdp.other_mode_l == s_c_oml &&
         rdp.other_mode_h == s_c_omh &&
@@ -1816,6 +1927,147 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
 #endif
 
 #ifdef TARGET_PS2
+    if (!ps2_gfx_flat_shading) {
+        uint32_t *st_dst = NULL;
+        int st_col_mode = 0;
+        int st_mode = gfx_ps2_stream_begin_tri(&st_dst, &st_col_mode, u_scale, v_scale, u_bias, v_bias);
+        if (st_mode < 0) return; /* missing texture */
+        if (st_mode > 0) {
+            s_ps2_batch_tris++;
+            float *f = (float *)st_dst;
+            for (int i = 0; i < 3; i++) {
+                const struct LoadedVertex *lv = v_arr[i];
+                uint32_t rgba;
+                if (st_col_mode == 1) {
+                    rgba = 0x80808080u;
+                } else {
+                    union RGBA out = (union RGBA) { { 0x80, 0x80, 0x80, GFX_ALPHA_ONE } };
+                    if (num_inputs > 0) {
+                        for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
+                            uint8_t src = comb->shader_input_mapping[k][0];
+                            if (k == 1 && src == 0) {
+                                out.a = GFX_ALPHA_ONE;
+                                continue;
+                            }
+                            const union RGBA *color;
+                            union RGBA tmp;
+                            switch (src) {
+                                case CC_PRIM:
+                                    if (k == 0 &&
+                                        rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
+                                        (lv->color.r || lv->color.g || lv->color.b)) {
+                                        color = &lv->color;
+                                        break;
+                                    }
+                                    color = &rdp.prim_color;
+                                    break;
+                                case CC_SHADE:
+                                    if (comb->ps2_fold_k) {
+                                        const uint32_t kr = rdp.prim_color.r + rdp.env_color.r - ((rdp.prim_color.r * rdp.env_color.r) >> 8);
+                                        const uint32_t kg = rdp.prim_color.g + rdp.env_color.g - ((rdp.prim_color.g * rdp.env_color.g) >> 8);
+                                        const uint32_t kb = rdp.prim_color.b + rdp.env_color.b - ((rdp.prim_color.b * rdp.env_color.b) >> 8);
+                                        tmp.r = (uint8_t)((lv->color.r * kr) >> 8);
+                                        tmp.g = (uint8_t)((lv->color.g * kg) >> 8);
+                                        tmp.b = (uint8_t)((lv->color.b * kb) >> 8);
+                                        tmp.a = lv->color.a;
+                                        color = &tmp;
+                                        break;
+                                    }
+                                    color = &lv->color;
+                                    break;
+                                case CC_ENV:
+                                    color = &rdp.env_color;
+                                    break;
+                                case CC_TEXEL0:
+                                case CC_TEXEL1:
+                                    if (rdp.prim_color.r || rdp.prim_color.g || rdp.prim_color.b) {
+                                        color = &rdp.prim_color;
+                                    } else if (rdp.env_color.r || rdp.env_color.g || rdp.env_color.b) {
+                                        color = &rdp.env_color;
+                                    } else {
+                                        color = &lv->color;
+                                    }
+                                    break;
+                                case CC_LOD: {
+                                    float distance_frac = (v1->w - 3000.0f) / 3000.0f;
+                                    if (distance_frac < 0.0f) distance_frac = 0.0f;
+                                    if (distance_frac > 1.0f) distance_frac = 1.0f;
+                                    tmp.r = tmp.g = tmp.b = tmp.a = (uint8_t)(distance_frac * 255.0f);
+                                    color = &tmp;
+                                    break;
+                                }
+                                default:
+                                    tmp.rgba = 0;
+                                    color = &tmp;
+                                    break;
+                            }
+                            if (k == 0) {
+                                if (solid_texture) {
+                                    out.r = GFX_COLOR_CONV(color->r);
+                                    out.g = GFX_COLOR_CONV(color->g);
+                                    out.b = GFX_COLOR_CONV(color->b);
+                                } else {
+                                    out.r = color->r;
+                                    out.g = color->g;
+                                    out.b = color->b;
+                                }
+                            } else {
+                                if (use_fog && color == &lv->color)
+                                    out.a = GFX_ALPHA_ONE;
+                                else
+                                    out.a = GFX_ALPHA_CONV(color->a);
+                            }
+                        }
+                        if (use_alpha && comb->ps2_fold_env_a) {
+                            out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) >> 8);
+                        }
+                    }
+                    if (st_col_mode == 2) {
+                        rgba = (out.rgba & 0xFF000000u) | 0x00808080u;
+                    } else if (st_col_mode == 3) {
+                        rgba = (out.rgba & 0x00FFFFFFu) | 0x80000000u;
+                    } else {
+                        rgba = out.rgba;
+                    }
+                }
+
+                if (st_mode <= 2) {
+                    /* Textured (3 qwords/vert): [raw_u, raw_v, inv_w, 0], [RGBA], [clip_xyz, fog] */
+                    f[0] = lv->u;
+                    f[1] = lv->v;
+                    f[2] = lv->inv_w;
+                    f[3] = 0.0f;
+                    ps2_store_rgba_mmi(st_dst + 4, rgba);
+                    f[8] = lv->x;
+                    f[9] = lv->y;
+                    f[10] = lv->z;
+                    f[11] = (st_mode == 2) ? (255.0f - (float)lv->color.a) : 0.0f;
+                    st_dst += 12;
+                    f += 12;
+                } else if (st_mode == 3) {
+                    /* Untextured (2 qwords/vert): [RGBA], [clip_xyz, inv_w] */
+                    ps2_store_rgba_mmi(st_dst, rgba);
+                    f[4] = lv->x;
+                    f[5] = lv->y;
+                    f[6] = lv->z;
+                    f[7] = lv->inv_w;
+                    st_dst += 8;
+                    f += 8;
+                } else {
+                    /* Untextured + fog (2 qwords/vert): [RGBA], [ndc_xyz, fog] */
+                    const float q = lv->inv_w;
+                    ps2_store_rgba_mmi(st_dst, rgba);
+                    f[4] = lv->x * q;
+                    f[5] = lv->y * q;
+                    f[6] = lv->z * q;
+                    f[7] = 255.0f - (float)lv->color.a;
+                    st_dst += 8;
+                    f += 8;
+                }
+            }
+            return;
+        }
+    }
     float *vbo_out = &buf_vbo[buf_vbo_len];
 #endif
     for (int i = 0; i < 3; i++) {

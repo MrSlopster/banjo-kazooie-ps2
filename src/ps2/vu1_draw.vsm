@@ -22,6 +22,8 @@
 .global vu1_draw_col
 .global vu1_draw_tex_fog
 .global vu1_draw_col_fog
+.global vu1_draw_tex_uv
+.global vu1_draw_tex_fog_uv
 
 vu1_draw_start:
 
@@ -241,6 +243,142 @@ colf_loop:
     nop                         iaddiu vi01, vi01, 6
 
 colf_done:
+    nop                         xgkick vi03
+    nop[E]                      nop
+    nop                         nop
+
+; ---- Entry 4: Textured + Gouraud + VU1 UV scale/bias (direct SPR stream) ----
+; XTOP + 0 : vf01 = viewport scale
+; XTOP + 1 : vf02 = viewport offset
+; XTOP + 2 : vf03 = clamp maxima (4095, 4095, Z_MAX, 255)
+; XTOP + 3 : vf04 = (u_scale, v_scale, 0, 0)
+; XTOP + 4 : vf14 = (u_bias,  v_bias,  0, 0)
+; XTOP + 5 : GIFTAG
+; XTOP + 6 : vertex data (3 qwords/vert: [raw_u, raw_v, inv_w, 0], [RGBA], [clip_xyz, 0])
+vu1_draw_tex_uv:
+    sub.w vf08, vf00, vf00      xtop vi01
+    sub.w vf09, vf00, vf00      xitop vi02
+    sub.w vf10, vf00, vf00      lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         lqi.xyzw vf04, (vi01++)
+    nop                         lqi.xyzw vf14, (vi01++)
+    nop                         iaddiu vi03, vi01, 0
+    nop                         iaddiu vi01, vi01, 1
+    nop                         ibeq vi02, vi00, tex_uv_done
+    nop                         nop
+
+tex_uv_loop:
+    nop                         lq.xyzw vf11, 0(vi01)
+    nop                         lq.xyzw vf12, 3(vi01)
+    nop                         lq.xyzw vf13, 6(vi01)
+    nop                         lq.xyzw vf05, 2(vi01)
+    nop                         lq.xyzw vf06, 5(vi01)
+    nop                         lq.xyzw vf07, 8(vi01)
+    mul.xy   vf11, vf11, vf04   nop
+    mul.xy   vf12, vf12, vf04   nop
+    mul.xy   vf13, vf13, vf04   nop
+    mulz.xyz vf05, vf05, vf11z  nop
+    mulz.xyz vf06, vf06, vf12z  nop
+    mulz.xyz vf07, vf07, vf13z  nop
+    add.xy   vf11, vf11, vf14   nop
+    add.xy   vf12, vf12, vf14   nop
+    add.xy   vf13, vf13, vf14   nop
+    mul.xyz  vf05, vf05, vf01   nop
+    mul.xyz  vf06, vf06, vf01   nop
+    mul.xyz  vf07, vf07, vf01   nop
+    mulz.xy  vf11, vf11, vf11z  nop
+    mulz.xy  vf12, vf12, vf12z  nop
+    mulz.xy  vf13, vf13, vf13z  nop
+    add.xyz  vf05, vf05, vf02   nop
+    add.xyz  vf06, vf06, vf02   nop
+    add.xyz  vf07, vf07, vf02   nop
+    nop                         sq.xyzw vf11, 0(vi01)
+    maxx.xyz vf05, vf05, vf00x  sq.xyzw vf12, 3(vi01)
+    maxx.xyz vf06, vf06, vf00x  sq.xyzw vf13, 6(vi01)
+    maxx.xyz vf07, vf07, vf00x  nop
+    nop                         nop
+    mini.xyz vf05, vf05, vf03   nop
+    mini.xyz vf06, vf06, vf03   nop
+    mini.xyz vf07, vf07, vf03   nop
+    nop                         nop
+    ftoi4.xy vf08, vf05         nop
+    ftoi4.xy vf09, vf06         nop
+    ftoi4.xy vf10, vf07         nop
+    ftoi0.z  vf08, vf05         nop
+    ftoi0.z  vf09, vf06         nop
+    ftoi0.z  vf10, vf07         nop
+    nop                         isubiu vi02, vi02, 3
+    nop                         sq.xyzw vf08, 2(vi01)
+    nop                         sq.xyzw vf09, 5(vi01)
+    nop                         sq.xyzw vf10, 8(vi01)
+    nop                         ibne vi02, vi00, tex_uv_loop
+    nop                         iaddiu vi01, vi01, 9
+
+tex_uv_done:
+    nop                         xgkick vi03
+    nop[E]                      nop
+    nop                         nop
+
+; ---- Entry 5: Textured + Gouraud + Fog + VU1 UV scale/bias (direct SPR stream) ----
+vu1_draw_tex_fog_uv:
+    nop                         xtop vi01
+    nop                         xitop vi02
+    nop                         lqi.xyzw vf01, (vi01++)
+    nop                         lqi.xyzw vf02, (vi01++)
+    nop                         lqi.xyzw vf03, (vi01++)
+    nop                         lqi.xyzw vf04, (vi01++)
+    nop                         lqi.xyzw vf14, (vi01++)
+    nop                         iaddiu vi03, vi01, 0
+    nop                         iaddiu vi01, vi01, 1
+    nop                         ibeq vi02, vi00, texf_uv_done
+    nop                         nop
+
+texf_uv_loop:
+    nop                         lq.xyzw vf11, 0(vi01)
+    nop                         lq.xyzw vf12, 3(vi01)
+    nop                         lq.xyzw vf13, 6(vi01)
+    nop                         lq.xyzw vf05, 2(vi01)
+    nop                         lq.xyzw vf06, 5(vi01)
+    nop                         lq.xyzw vf07, 8(vi01)
+    mul.xy   vf11, vf11, vf04   nop
+    mul.xy   vf12, vf12, vf04   nop
+    mul.xy   vf13, vf13, vf04   nop
+    mulz.xyz vf05, vf05, vf11z  nop
+    mulz.xyz vf06, vf06, vf12z  nop
+    mulz.xyz vf07, vf07, vf13z  nop
+    add.xy   vf11, vf11, vf14   nop
+    add.xy   vf12, vf12, vf14   nop
+    add.xy   vf13, vf13, vf14   nop
+    mul.xyz  vf05, vf05, vf01   nop
+    mul.xyz  vf06, vf06, vf01   nop
+    mul.xyz  vf07, vf07, vf01   nop
+    mulz.xy  vf11, vf11, vf11z  nop
+    mulz.xy  vf12, vf12, vf12z  nop
+    mulz.xy  vf13, vf13, vf13z  nop
+    add.xyz  vf05, vf05, vf02   nop
+    add.xyz  vf06, vf06, vf02   nop
+    add.xyz  vf07, vf07, vf02   nop
+    nop                         sq.xyzw vf11, 0(vi01)
+    maxx.xyzw vf05, vf05, vf00x sq.xyzw vf12, 3(vi01)
+    maxx.xyzw vf06, vf06, vf00x sq.xyzw vf13, 6(vi01)
+    maxx.xyzw vf07, vf07, vf00x nop
+    nop                         nop
+    mini.xyzw vf05, vf05, vf03  nop
+    mini.xyzw vf06, vf06, vf03  nop
+    mini.xyzw vf07, vf07, vf03  nop
+    nop                         nop
+    ftoi4.xyzw vf08, vf05       nop
+    ftoi4.xyzw vf09, vf06       nop
+    ftoi4.xyzw vf10, vf07       nop
+    nop                         isubiu vi02, vi02, 3
+    nop                         sq.xyzw vf08, 2(vi01)
+    nop                         sq.xyzw vf09, 5(vi01)
+    nop                         sq.xyzw vf10, 8(vi01)
+    nop                         ibne vi02, vi00, texf_uv_loop
+    nop                         iaddiu vi01, vi01, 9
+
+texf_uv_done:
     nop                         xgkick vi03
     nop[E]                      nop
     nop                         nop
