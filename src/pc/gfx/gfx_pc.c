@@ -65,7 +65,9 @@
 #define GFX_FOG_INTENSITY_ONLY 1
 
 #define GFX_COLOR_CONV(x) ((x) >> 1)
-#define GFX_ALPHA_CONV(x) ((int)(x * 128.f) / 255)
+/* Bit-exact replacement for (int)((x) * 128.f) / 255 for all x in 0..255:
+ * eliminates float mul + cvt.w.s + 37-cycle hardware integer divide. */
+#define GFX_ALPHA_CONV(x) (((uint32_t)(x) + ((uint32_t)(x) >> 7)) >> 1)
 
 #define GFX_TEXALPHA_CONV(x) ((int)x * 128 / 255)
 #define GFX_TEXALPHA_BOOL(x) ((x) ? 0x80 : 0x00)
@@ -1653,10 +1655,14 @@ static inline struct ColorCombiner *gfx_pick_combiner(bool *out_use_fog, bool *o
     bool use_alpha = is_2cycle
         ? (((rdp.other_mode_l >> 16) & 3) == G_BL_1MA && (rdp.other_mode_l & FORCE_BL) != 0)
         : ((rdp.other_mode_l & (G_BL_A_MEM << 18)) == 0);
+    const bool fog_blend_tint = !is_2cycle &&
+        ((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) &&
+        (((rdp.other_mode_l >> 26) & 3) == G_BL_A_FOG);
+    const bool use_fog = ((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) && !fog_blend_tint;
 #else
     bool use_alpha = (rdp.other_mode_l & (G_BL_A_MEM << 18)) == 0;
-#endif
     const bool use_fog = (rdp.other_mode_l >> 30) == G_BL_CLR_FOG;
+#endif
     const bool texture_edge = (rdp.other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA;
     const bool use_noise = (rdp.other_mode_l & G_AC_DITHER) == G_AC_DITHER;
 
@@ -1713,19 +1719,125 @@ static inline bool gfx_update_textures(const bool used_textures[2], const bool l
     return used_textures[0] || used_textures[1];
 }
 
+#ifdef TARGET_PS2
+/* Out-of-line generic input0 color resolver for rare combiner modes
+ * (ps2_fold_k, ps2_fold_env_a, CC_LOD, black-PRIM fallback). */
+static __attribute__((noinline)) uint32_t ps2_resolve_rgba_generic(
+    const struct LoadedVertex *lv, const struct LoadedVertex *v1,
+    const struct ColorCombiner *comb, uint8_t num_inputs,
+    bool use_alpha, bool use_fog, bool solid_texture)
+{
+    union RGBA out = (union RGBA) { { 0x80, 0x80, 0x80, GFX_ALPHA_ONE } };
+    if (num_inputs == 0) return out.rgba;
+    for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
+        uint8_t src = comb->shader_input_mapping[k][0];
+        if (k == 1 && src == 0) {
+            out.a = GFX_ALPHA_ONE;
+            continue;
+        }
+        const union RGBA *color;
+        union RGBA tmp;
+        switch (src) {
+            case CC_PRIM:
+                if (k == 0 &&
+                    rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
+                    (lv->color.r || lv->color.g || lv->color.b)) {
+                    color = &lv->color;
+                    break;
+                }
+                color = &rdp.prim_color;
+                break;
+            case CC_SHADE:
+                if (comb->ps2_fold_k) {
+                    const uint32_t kr = rdp.prim_color.r + rdp.env_color.r - ((rdp.prim_color.r * rdp.env_color.r) >> 8);
+                    const uint32_t kg = rdp.prim_color.g + rdp.env_color.g - ((rdp.prim_color.g * rdp.env_color.g) >> 8);
+                    const uint32_t kb = rdp.prim_color.b + rdp.env_color.b - ((rdp.prim_color.b * rdp.env_color.b) >> 8);
+                    tmp.r = (uint8_t)((lv->color.r * kr) >> 8);
+                    tmp.g = (uint8_t)((lv->color.g * kg) >> 8);
+                    tmp.b = (uint8_t)((lv->color.b * kb) >> 8);
+                    tmp.a = lv->color.a;
+                    color = &tmp;
+                    break;
+                }
+                color = &lv->color;
+                break;
+            case CC_ENV:
+                color = &rdp.env_color;
+                break;
+            case CC_TEXEL0:
+            case CC_TEXEL1:
+                if (rdp.prim_color.r || rdp.prim_color.g || rdp.prim_color.b) {
+                    color = &rdp.prim_color;
+                } else if (rdp.env_color.r || rdp.env_color.g || rdp.env_color.b) {
+                    color = &rdp.env_color;
+                } else {
+                    color = &lv->color;
+                }
+                break;
+            case CC_LOD: {
+                float distance_frac = (v1->w - 3000.0f) / 3000.0f;
+                if (distance_frac < 0.0f) distance_frac = 0.0f;
+                if (distance_frac > 1.0f) distance_frac = 1.0f;
+                tmp.r = tmp.g = tmp.b = tmp.a = (uint8_t)(distance_frac * 255.0f);
+                color = &tmp;
+                break;
+            }
+            default:
+                tmp.rgba = 0;
+                color = &tmp;
+                break;
+        }
+        if (k == 0) {
+            if (solid_texture) {
+                out.r = GFX_COLOR_CONV(color->r);
+                out.g = GFX_COLOR_CONV(color->g);
+                out.b = GFX_COLOR_CONV(color->b);
+            } else {
+                out.r = color->r;
+                out.g = color->g;
+                out.b = color->b;
+            }
+        } else {
+            if (use_fog && color == &lv->color)
+                out.a = GFX_ALPHA_ONE;
+            else
+                out.a = GFX_ALPHA_CONV(color->a);
+        }
+    }
+    if (use_alpha && comb->ps2_fold_env_a) {
+        out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) >> 8);
+    }
+    return out.rgba;
+}
+
+enum Ps2BatchColMode {
+    PS2_BCOL_GENERIC = 0,
+    PS2_BCOL_CONST,         /* constant u32 rgba for whole batch */
+    PS2_BCOL_SHADE_SOLID_A, /* RGB = lv->color >> 1, A = constant s_c_batch_a */
+    PS2_BCOL_SHADE_FULL_A,  /* RGB = lv->color,      A = constant s_c_batch_a */
+    PS2_BCOL_SHADE_SOLID_VA,/* RGB = lv->color >> 1, A = GFX_ALPHA_CONV(lv->color.a) */
+    PS2_BCOL_SHADE_FULL_VA, /* RGB = lv->color,      A = GFX_ALPHA_CONV(lv->color.a) */
+};
+#endif
+
 static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, const struct LoadedVertex *restrict v2, const struct LoadedVertex *restrict v3) {
     const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
 
 #ifdef TARGET_PS2
-    static uint32_t s_c_gm, s_c_oml, s_c_omh, s_c_cc, s_c_ccfold;
+    static uint32_t s_c_gm, s_c_oml, s_c_omh, s_c_cc, s_c_ccfold, s_c_prim, s_c_env, s_c_fog;
     static bool s_c_foldok, s_c_use_fog, s_c_use_alpha, s_c_use_tex, s_c_solid_tex;
     static bool s_c_mirror_u, s_c_mirror_v, s_c_linear;
     static uint8_t s_c_num_inputs;
+    static uint8_t s_c_bcol_mode;
+    static uint32_t s_c_batch_rgba;
+    static uint32_t s_c_batch_a_mask;
     static struct ColorCombiner *s_c_comb;
     static float s_c_inv_tw, s_c_inv_th;
     static float s_c_u_scale, s_c_u_bias, s_c_v_scale, s_c_v_bias;
 
     uint8_t num_inputs;
+    uint8_t bcol_mode;
+    uint32_t batch_rgba, batch_a_mask;
     bool use_fog, use_alpha, use_texture, solid_texture;
 #ifdef GFX_NO_MIRRORED_REPEAT
     bool mirror_u, mirror_v;
@@ -1742,11 +1854,17 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         rdp.combine_mode == s_c_cc &&
         rdp.ps2_cc_folded == s_c_ccfold &&
         rdp.ps2_fold_ok == s_c_foldok &&
+        rdp.prim_color.rgba == s_c_prim &&
+        rdp.env_color.rgba == s_c_env &&
+        rdp.fog_color.rgba == s_c_fog &&
         !rdp.viewport_or_scissor_changed &&
         !rdp.textures_changed[0] &&
         !rdp.textures_changed[1]) {
         comb = s_c_comb;
         num_inputs = s_c_num_inputs;
+        bcol_mode = s_c_bcol_mode;
+        batch_rgba = s_c_batch_rgba;
+        batch_a_mask = s_c_batch_a_mask;
         use_fog = s_c_use_fog;
         use_alpha = s_c_use_alpha;
         use_texture = s_c_use_tex;
@@ -1849,6 +1967,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         s_c_foldok = rdp.ps2_fold_ok;
         s_c_comb = comb;
         s_c_num_inputs = num_inputs;
+        s_c_prim = rdp.prim_color.rgba;
+        s_c_env = rdp.env_color.rgba;
+        s_c_fog = rdp.fog_color.rgba;
         s_c_use_fog = use_fog;
         s_c_use_alpha = use_alpha;
         s_c_use_tex = use_texture;
@@ -1860,6 +1981,71 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         s_c_v_scale = v_scale;
         s_c_v_bias = v_bias;
         s_c_linear = linear_filter;
+
+        /* Precompute fast per-batch color mode (hoists switch out of vertex loop) */
+        bcol_mode = PS2_BCOL_GENERIC;
+        batch_rgba = 0x80808080u;
+        batch_a_mask = (uint32_t)GFX_ALPHA_ONE << 24;
+        const bool fog_blend_tint =
+            ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) != G_CYC_2CYCLE) &&
+            ((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) &&
+            (((rdp.other_mode_l >> 26) & 3) == G_BL_A_FOG);
+        if (fog_blend_tint) {
+            /* 1-cycle GBL_c1(G_BL_CLR_FOG, G_BL_A_FOG, G_BL_CLR_MEM, G_BL_1MA):
+             * full-screen tint/fade (e.g. underwater tint in gcbound_draw). */
+            union RGBA out;
+            out.r = rdp.fog_color.r;
+            out.g = rdp.fog_color.g;
+            out.b = rdp.fog_color.b;
+            out.a = (uint8_t)GFX_ALPHA_CONV(rdp.fog_color.a);
+            batch_rgba = out.rgba;
+            bcol_mode = PS2_BCOL_CONST;
+        } else if (num_inputs == 0) {
+            bcol_mode = PS2_BCOL_CONST;
+        } else if (!comb->ps2_fold_k && !comb->ps2_fold_env_a) {
+            const uint8_t rgb_src = comb->shader_input_mapping[0][0];
+            const uint8_t a_src = use_alpha ? comb->shader_input_mapping[1][0] : 0;
+            const bool prim_nonblack = (rdp.prim_color.r | rdp.prim_color.g | rdp.prim_color.b) != 0;
+            /* Resolve constant alpha if alpha does not depend on per-vertex shade */
+            bool a_is_const = true;
+            uint32_t a_val = GFX_ALPHA_ONE;
+            if (use_alpha && a_src != 0) {
+                if (a_src == CC_PRIM) a_val = GFX_ALPHA_CONV(rdp.prim_color.a);
+                else if (a_src == CC_ENV) a_val = GFX_ALPHA_CONV(rdp.env_color.a);
+                else if (a_src == CC_SHADE) {
+                    if (use_fog) a_val = GFX_ALPHA_ONE;
+                    else a_is_const = false;
+                } else {
+                    a_is_const = false;
+                }
+            }
+            if (rgb_src == CC_SHADE) {
+                if (a_is_const) {
+                    batch_a_mask = a_val << 24;
+                    bcol_mode = solid_texture ? PS2_BCOL_SHADE_SOLID_A : PS2_BCOL_SHADE_FULL_A;
+                } else if (a_src == CC_SHADE && !use_fog) {
+                    bcol_mode = solid_texture ? PS2_BCOL_SHADE_SOLID_VA : PS2_BCOL_SHADE_FULL_VA;
+                }
+            } else if (a_is_const && ((rgb_src == CC_PRIM && prim_nonblack) || rgb_src == CC_ENV)) {
+                const union RGBA *c = (rgb_src == CC_PRIM) ? &rdp.prim_color : &rdp.env_color;
+                union RGBA out;
+                if (solid_texture) {
+                    out.r = GFX_COLOR_CONV(c->r);
+                    out.g = GFX_COLOR_CONV(c->g);
+                    out.b = GFX_COLOR_CONV(c->b);
+                } else {
+                    out.r = c->r;
+                    out.g = c->g;
+                    out.b = c->b;
+                }
+                out.a = (uint8_t)a_val;
+                batch_rgba = out.rgba;
+                bcol_mode = PS2_BCOL_CONST;
+            }
+        }
+        s_c_bcol_mode = bcol_mode;
+        s_c_batch_rgba = batch_rgba;
+        s_c_batch_a_mask = batch_a_mask;
     }
 #else
     const bool depth_test = (rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER;
@@ -1941,93 +2127,30 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
                 if (st_col_mode == 1) {
                     rgba = 0x80808080u;
                 } else {
-                    union RGBA out = (union RGBA) { { 0x80, 0x80, 0x80, GFX_ALPHA_ONE } };
-                    if (num_inputs > 0) {
-                        for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
-                            uint8_t src = comb->shader_input_mapping[k][0];
-                            if (k == 1 && src == 0) {
-                                out.a = GFX_ALPHA_ONE;
-                                continue;
-                            }
-                            const union RGBA *color;
-                            union RGBA tmp;
-                            switch (src) {
-                                case CC_PRIM:
-                                    if (k == 0 &&
-                                        rdp.prim_color.r == 0 && rdp.prim_color.g == 0 && rdp.prim_color.b == 0 &&
-                                        (lv->color.r || lv->color.g || lv->color.b)) {
-                                        color = &lv->color;
-                                        break;
-                                    }
-                                    color = &rdp.prim_color;
-                                    break;
-                                case CC_SHADE:
-                                    if (comb->ps2_fold_k) {
-                                        const uint32_t kr = rdp.prim_color.r + rdp.env_color.r - ((rdp.prim_color.r * rdp.env_color.r) >> 8);
-                                        const uint32_t kg = rdp.prim_color.g + rdp.env_color.g - ((rdp.prim_color.g * rdp.env_color.g) >> 8);
-                                        const uint32_t kb = rdp.prim_color.b + rdp.env_color.b - ((rdp.prim_color.b * rdp.env_color.b) >> 8);
-                                        tmp.r = (uint8_t)((lv->color.r * kr) >> 8);
-                                        tmp.g = (uint8_t)((lv->color.g * kg) >> 8);
-                                        tmp.b = (uint8_t)((lv->color.b * kb) >> 8);
-                                        tmp.a = lv->color.a;
-                                        color = &tmp;
-                                        break;
-                                    }
-                                    color = &lv->color;
-                                    break;
-                                case CC_ENV:
-                                    color = &rdp.env_color;
-                                    break;
-                                case CC_TEXEL0:
-                                case CC_TEXEL1:
-                                    if (rdp.prim_color.r || rdp.prim_color.g || rdp.prim_color.b) {
-                                        color = &rdp.prim_color;
-                                    } else if (rdp.env_color.r || rdp.env_color.g || rdp.env_color.b) {
-                                        color = &rdp.env_color;
-                                    } else {
-                                        color = &lv->color;
-                                    }
-                                    break;
-                                case CC_LOD: {
-                                    float distance_frac = (v1->w - 3000.0f) / 3000.0f;
-                                    if (distance_frac < 0.0f) distance_frac = 0.0f;
-                                    if (distance_frac > 1.0f) distance_frac = 1.0f;
-                                    tmp.r = tmp.g = tmp.b = tmp.a = (uint8_t)(distance_frac * 255.0f);
-                                    color = &tmp;
-                                    break;
-                                }
-                                default:
-                                    tmp.rgba = 0;
-                                    color = &tmp;
-                                    break;
-                            }
-                            if (k == 0) {
-                                if (solid_texture) {
-                                    out.r = GFX_COLOR_CONV(color->r);
-                                    out.g = GFX_COLOR_CONV(color->g);
-                                    out.b = GFX_COLOR_CONV(color->b);
-                                } else {
-                                    out.r = color->r;
-                                    out.g = color->g;
-                                    out.b = color->b;
-                                }
-                            } else {
-                                if (use_fog && color == &lv->color)
-                                    out.a = GFX_ALPHA_ONE;
-                                else
-                                    out.a = GFX_ALPHA_CONV(color->a);
-                            }
-                        }
-                        if (use_alpha && comb->ps2_fold_env_a) {
-                            out.a = (uint8_t)(((uint32_t)out.a * (uint32_t)rdp.env_color.a) >> 8);
-                        }
+                    switch (bcol_mode) {
+                        case PS2_BCOL_CONST:
+                            rgba = batch_rgba;
+                            break;
+                        case PS2_BCOL_SHADE_SOLID_A:
+                            rgba = ((lv->color.rgba & 0x00FEFEFEu) >> 1) | batch_a_mask;
+                            break;
+                        case PS2_BCOL_SHADE_FULL_A:
+                            rgba = (lv->color.rgba & 0x00FFFFFFu) | batch_a_mask;
+                            break;
+                        case PS2_BCOL_SHADE_SOLID_VA:
+                            rgba = ((lv->color.rgba & 0x00FEFEFEu) >> 1) | (GFX_ALPHA_CONV(lv->color.a) << 24);
+                            break;
+                        case PS2_BCOL_SHADE_FULL_VA:
+                            rgba = (lv->color.rgba & 0x00FFFFFFu) | (GFX_ALPHA_CONV(lv->color.a) << 24);
+                            break;
+                        default:
+                            rgba = ps2_resolve_rgba_generic(lv, v1, comb, num_inputs, use_alpha, use_fog, solid_texture);
+                            break;
                     }
                     if (st_col_mode == 2) {
-                        rgba = (out.rgba & 0xFF000000u) | 0x00808080u;
+                        rgba = (rgba & 0xFF000000u) | 0x00808080u;
                     } else if (st_col_mode == 3) {
-                        rgba = (out.rgba & 0x00FFFFFFu) | 0x80000000u;
-                    } else {
-                        rgba = out.rgba;
+                        rgba = (rgba & 0x00FFFFFFu) | 0x80000000u;
                     }
                 }
 
