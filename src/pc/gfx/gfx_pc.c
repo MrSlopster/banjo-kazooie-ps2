@@ -67,7 +67,7 @@
 #define GFX_COLOR_CONV(x) ((x) >> 1)
 /* Bit-exact replacement for (int)((x) * 128.f) / 255 for all x in 0..255:
  * eliminates float mul + cvt.w.s + 37-cycle hardware integer divide. */
-#define GFX_ALPHA_CONV(x) (((uint32_t)(x) + ((uint32_t)(x) >> 7)) >> 1)
+#define GFX_ALPHA_CONV(x) (((uint32_t)(x) + ((uint32_t)(x) == 255u)) >> 1)
 
 #define GFX_TEXALPHA_CONV(x) ((int)x * 128 / 255)
 #define GFX_TEXALPHA_BOOL(x) ((x) ? 0x80 : 0x00)

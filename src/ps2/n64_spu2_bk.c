@@ -166,6 +166,7 @@ int ps2_spu2_n_audio_frame(s32 outLen) {
                 }
                 case AL_FILTER_STOP_VOICE:
                     pv->em_motion = 0;
+                    pv->em_volume = 1;
                     n64_spu2_voice_stop((int)vid);
                     break;
 

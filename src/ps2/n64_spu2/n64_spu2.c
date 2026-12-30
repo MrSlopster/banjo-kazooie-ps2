@@ -176,7 +176,8 @@ static Spu2Voice s_voices[N64_SPU2_MAX_VOICES];
 static int8_t   s_hw_owner[SPU2_HW_VOICES];
 static uint8_t  s_hw_pending_kon[SPU2_HW_VOICES];
 static uint8_t  s_hw_ever_used[SPU2_HW_VOICES];
-static uint8_t  s_hw_bank[SPU2_HW_VOICES];
+static uint8_t  s_hw_live_bank[SPU2_HW_VOICES]; /* bank currently playing/releasing on HW */
+static uint8_t  s_hw_kon_bank[SPU2_HW_VOICES];  /* bank queued for pending KON (0xFF if none) */
 static uint32_t s_hw_koff_tick[SPU2_HW_VOICES];
 static uint32_t s_lru_clock = 0;
 static u32      s_pending_koff_mask[2] = { 0, 0 };
@@ -236,35 +237,52 @@ static void reset_logical_voice(Spu2Voice *v) {
 }
 
 /* Complete, unified cancellation of every physical/logical voice referencing
- * Sound RAM bank `b` BEFORE DMA overwrites that bank. Guarantees no voice in
- * bank `b` can remain active, pending KON, dirty, or routed to reverb. */
+ * Sound RAM bank `b` BEFORE DMA overwrites that bank. Handles both channels
+ * currently reading `b` (including channels reassigned with a pending KOFF)
+ * and voices with a pending KON targeting `b`. */
 static void cancel_evicted_bank_sync(u32 b) {
     u32 cnt = 0;
     u32 koff[2] = { 0, 0 };
 
     for (int hw = 0; hw < SPU2_HW_VOICES; hw++) {
-        if (s_hw_bank[hw] != (uint8_t)b) continue;
+        int live_hit = (s_hw_live_bank[hw] == (uint8_t)b);
+        int kon_hit  = (s_hw_pending_kon[hw] && s_hw_kon_bank[hw] == (uint8_t)b);
+        if (!live_hit && !kon_hit) continue;
+
         int c   = hw / 24;
         int ch  = hw % 24;
         u32 bit = 1u << ch;
 
-        if (!s_hw_pending_kon[hw]) {
+        if (live_hit) {
             s_evict_pkt.cmds[cnt].func  = (u16)(N64_SPU2_BATCH_VOL_BASE | (u16)hw);
             s_evict_pkt.cmds[cnt].entry = 0;
             s_evict_pkt.cmds[cnt].value = 0;
             cnt++;
             koff[c] |= bit;
-            s_hw_koff_tick[hw] = ++s_lru_clock;
+            s_hw_koff_tick[hw]      = ++s_lru_clock;
+            s_pending_koff_mask[c] &= ~bit;
+            s_hw_live_bank[hw]      = 0xFFu;
+            /* Only detach the logical owner if it is NOT already reassigned to a
+             * different bank's pending KON (which stays intact after old live KOFF). */
+            if (!s_hw_pending_kon[hw]) {
+                s_hw_vmixe[c] &= ~bit;
+                int owner = s_hw_owner[hw];
+                s_hw_owner[hw] = -1;
+                if (owner >= 0 && owner < s_max_voices) {
+                    reset_logical_voice(&s_voices[owner]);
+                }
+            }
         }
-        s_pending_koff_mask[c] &= ~bit;
-        s_hw_vmixe[c]          &= ~bit;
-        s_hw_pending_kon[hw]    = 0;
-        s_hw_bank[hw]           = 0xFFu;
 
-        int owner = s_hw_owner[hw];
-        s_hw_owner[hw] = -1;
-        if (owner >= 0 && owner < s_max_voices) {
-            reset_logical_voice(&s_voices[owner]);
+        if (kon_hit) {
+            s_hw_pending_kon[hw] = 0;
+            s_hw_kon_bank[hw]    = 0xFFu;
+            s_hw_vmixe[c]       &= ~bit;
+            int owner = s_hw_owner[hw];
+            s_hw_owner[hw] = -1;
+            if (owner >= 0 && owner < s_max_voices) {
+                reset_logical_voice(&s_voices[owner]);
+            }
         }
     }
 
@@ -336,12 +354,13 @@ static int upload_vag_to_spu2(uint8_t *ee_vag, uint32_t bytes, uint32_t spu_addr
 static int bank_usage_tier(u32 b) {
     int tier = 0;
     for (int hw = 0; hw < SPU2_HW_VOICES; hw++) {
-        if (s_hw_bank[hw] != (uint8_t)b) continue;
-        if (s_hw_pending_kon[hw]) return 3;
-        if (s_hw_owner[hw] >= 0) {
-            if (tier < 2) tier = 2;
-        } else if (tier < 1) {
-            tier = 1;
+        if (s_hw_pending_kon[hw] && s_hw_kon_bank[hw] == (uint8_t)b) return 3;
+        if (s_hw_live_bank[hw] == (uint8_t)b) {
+            if (s_hw_owner[hw] >= 0 && !s_hw_pending_kon[hw]) {
+                if (tier < 2) tier = 2;
+            } else if (tier < 1) {
+                tier = 1;
+            }
         }
     }
     return tier;
@@ -631,7 +650,8 @@ int n64_spu2_init(const n64_spu2_config_t *cfg) {
         s_hw_owner[hw]       = -1;
         s_hw_pending_kon[hw] = 0;
         s_hw_ever_used[hw]   = 0;
-        s_hw_bank[hw]        = 0xFFu;
+        s_hw_live_bank[hw]   = 0xFFu;
+        s_hw_kon_bank[hw]    = 0xFFu;
         s_hw_koff_tick[hw]   = 0;
     }
     s_lru_clock            = 0;
@@ -731,7 +751,7 @@ void n64_spu2_voice_start(int vid, const n64_spu2_wave_t *wave,
     s_hw_owner[hw]       = (int8_t)vid;
     s_hw_pending_kon[hw] = 1;
     s_hw_ever_used[hw]   = 1;
-    s_hw_bank[hw]        = e->bank;
+    s_hw_kon_bank[hw]    = e->bank;
 
     v->hw_id               = (int8_t)hw;
     v->active              = 1;
@@ -777,7 +797,7 @@ void n64_spu2_voice_stop(int vid) {
             /* Started and stopped within the same frame before KON: cancel cleanly. */
             s_hw_pending_kon[hw] = 0;
             s_hw_owner[hw]       = -1;
-            s_hw_bank[hw]        = 0xFFu;
+            s_hw_kon_bank[hw]    = 0xFFu;
         } else {
             s_hw_owner[hw]     = -1;
             s_hw_koff_tick[hw] = ++s_lru_clock;
@@ -865,8 +885,9 @@ void n64_spu2_voice_step(int vid, int32_t dt_us) {
 void n64_spu2_voice_set_pitch(int vid, float pitch) {
     if (!s_ready || vid < 0 || vid >= s_max_voices) return;
     Spu2Voice *v = &s_voices[vid];
+    int was_unity = v->unity_pitch;
     v->unity_pitch = 0;
-    if (v->pitch != pitch) {
+    if (was_unity || v->pitch != pitch) {
         v->pitch = pitch;
         v->dirty_pitch = 1;
     }
@@ -998,6 +1019,8 @@ void n64_spu2_frame_update(int32_t frame_us) {
 
         int hw = v->hw_id;
         if (is_kon) {
+            s_hw_live_bank[hw]   = s_hw_kon_bank[hw];
+            s_hw_kon_bank[hw]    = 0xFFu;
             s_hw_pending_kon[hw] = 0;
         }
 

@@ -34,13 +34,14 @@ IRX_ID("n64_spu2_iop", 1, 1);
 #define SPU2_SRAM_2CORE  0x1C0000u
 
 typedef struct {
-    s32 cur_l;     /* 16.16 fixed-point live VOLL */
-    s32 cur_r;     /* 16.16 fixed-point live VOLR */
-    s32 step_l;    /* 16.16 fixed-point delta per 1 ms tick */
-    s32 step_r;    /* 16.16 fixed-point delta per 1 ms tick */
-    s32 tgt_l;     /* 16.16 fixed-point target VOLL */
-    s32 tgt_r;     /* 16.16 fixed-point target VOLR */
-    u32 rem_ticks; /* remaining 1 ms ticks (0 = idle) */
+    s32 cur_l;       /* 16.16 fixed-point live VOLL */
+    s32 cur_r;       /* 16.16 fixed-point live VOLR */
+    s32 step_l;      /* 16.16 fixed-point delta per 1 ms tick */
+    s32 step_r;      /* 16.16 fixed-point delta per 1 ms tick */
+    s32 tgt_l;       /* 16.16 fixed-point target VOLL */
+    s32 tgt_r;       /* 16.16 fixed-point target VOLR */
+    u32 rem_ticks;   /* remaining 1 ms ticks (0 = idle) */
+    u8  hw_sweeping; /* 1 while SPU2 HW exponential decrease sweep owns VOLL/R */
 } IopVoiceRamp;
 
 static SifRpcDataQueue_t s_qd;
@@ -211,18 +212,33 @@ static void *spu2_rpc_handler(int fno, void *buf, int size) {
                             IopVoiceRamp *r = &s_ramps[idx];
 
                             if (ent == 0) {
-                                r->cur_l     = tl;
-                                r->cur_r     = tr;
-                                r->tgt_l     = tl;
-                                r->tgt_r     = tr;
-                                r->step_l    = 0;
-                                r->step_r    = 0;
-                                r->rem_ticks = 0;
+                                r->cur_l       = tl;
+                                r->cur_r       = tr;
+                                r->tgt_l       = tl;
+                                r->tgt_r       = tr;
+                                r->step_l      = 0;
+                                r->step_r      = 0;
+                                r->rem_ticks   = 0;
+                                r->hw_sweeping = 0;
                                 s_ramp_active[c] &= ~bit;
                                 u16 vc = (u16)SD_VOICE(c, ch);
                                 sceSdSetParam(vc | SD_VPARAM_VOLL, vl);
                                 sceSdSetParam(vc | SD_VPARAM_VOLR, vr);
                             } else {
+                                if (r->hw_sweeping) {
+                                    /* Read actual live SPU2 hardware sweep level so a positive
+                                     * ramp arriving mid-sweep starts cleanly without dipping. */
+                                    u16 vc = (u16)SD_VOICE(c, ch);
+                                    s32 live_l = (s32)(s16)sceSdGetParam(vc | SD_VPARAM_VOLXL) >> 1;
+                                    s32 live_r = (s32)(s16)sceSdGetParam(vc | SD_VPARAM_VOLXR) >> 1;
+                                    if (live_l < 0) live_l = 0; else if (live_l > 0x3FFF) live_l = 0x3FFF;
+                                    if (live_r < 0) live_r = 0; else if (live_r > 0x3FFF) live_r = 0x3FFF;
+                                    r->cur_l       = live_l << 16;
+                                    r->cur_r       = live_r << 16;
+                                    r->hw_sweeping = 0;
+                                    sceSdSetParam(vc | SD_VPARAM_VOLL, (u16)live_l);
+                                    sceSdSetParam(vc | SD_VPARAM_VOLR, (u16)live_r);
+                                }
                                 r->tgt_l = tl;
                                 r->tgt_r = tr;
                                 if (r->cur_l == tl && r->cur_r == tr) {
@@ -245,11 +261,10 @@ static void *spu2_rpc_handler(int fno, void *buf, int size) {
                             int ch  = (int)(idx % 24u);
                             u32 bit = 1u << ch;
                             s_ramp_active[c] &= ~bit;
-                            s_ramps[idx].rem_ticks = 0;
-                            s_ramps[idx].cur_l     = 0;
-                            s_ramps[idx].cur_r     = 0;
-                            s_ramps[idx].tgt_l     = 0;
-                            s_ramps[idx].tgt_r     = 0;
+                            s_ramps[idx].rem_ticks   = 0;
+                            s_ramps[idx].hw_sweeping = 1;
+                            s_ramps[idx].tgt_l       = 0;
+                            s_ramps[idx].tgt_r       = 0;
                             u16 vc = (u16)SD_VOICE(c, ch);
                             sceSdSetParam(vc | SD_VPARAM_VOLL, ent);
                             sceSdSetParam(vc | SD_VPARAM_VOLR, ent);
@@ -269,7 +284,8 @@ static void *spu2_rpc_handler(int fno, void *buf, int size) {
                             s_ramp_active[c] &= ~m;
                             for (int ch = 0; ch < 24 && m; ch++) {
                                 if (m & (1u << ch)) {
-                                    s_ramps[c * 24 + ch].rem_ticks = 0;
+                                    s_ramps[c * 24 + ch].rem_ticks   = 0;
+                                    s_ramps[c * 24 + ch].hw_sweeping = 0;
                                     m &= ~(1u << ch);
                                 }
                             }
