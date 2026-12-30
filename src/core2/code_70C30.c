@@ -48,7 +48,11 @@ void func_802F7CE0(void){
 
 void func_802F7D30(void){
     D_80381030 = NULL;
+#ifdef TARGET_PS2
+    D_80381034 = NULL;
+#else
     ((void **)&D_80381030)[1] = NULL;
+#endif
 }
 
 void func_802F7D44(void){

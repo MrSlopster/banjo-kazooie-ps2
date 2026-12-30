@@ -26,6 +26,27 @@ Gfx D_80369290[] =
     gsSPEndDisplayList(),
 };
 
+#ifdef TARGET_PS2
+/* On PS2 (-fdata-sections --gc-sections), the 3 segment-0x03 render-mode
+ * entries referenced by 08A1.model.bin at 0x03000000/+0x10/+0x20 must live
+ * in one contiguous table so D_803692C0 and D_803692D0 are not stripped or
+ * reordered away from D_803692B0. */
+Gfx D_803692B0[3][2] =
+{
+    {
+        gsDPSetRenderMode(Z_CMP | CVG_DST_CLAMP | ZMODE_OPA | FORCE_BL | G_RM_PASS, Z_CMP | CVG_DST_CLAMP | ZMODE_OPA | FORCE_BL | GBL_c2(G_BL_CLR_IN, G_BL_0, G_BL_CLR_IN, G_BL_1)),
+        gsSPEndDisplayList(),
+    },
+    {
+        gsDPSetRenderMode(AA_EN | Z_CMP | IM_RD | CVG_DST_CLAMP | ZMODE_OPA | ALPHA_CVG_SEL | G_RM_PASS, AA_EN | Z_CMP | IM_RD | CVG_DST_CLAMP | ZMODE_OPA | ALPHA_CVG_SEL | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)),
+        gsSPEndDisplayList(),
+    },
+    {
+        gsDPSetRenderMode(Z_CMP | IM_RD | CVG_DST_FULL | ZMODE_OPA | FORCE_BL | G_RM_PASS, Z_CMP | IM_RD | CVG_DST_FULL | ZMODE_OPA | FORCE_BL | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA)),
+        gsSPEndDisplayList(),
+    },
+};
+#else
 Gfx D_803692B0[] =
 {
     gsDPSetRenderMode(Z_CMP | CVG_DST_CLAMP | ZMODE_OPA | FORCE_BL | G_RM_PASS, Z_CMP | CVG_DST_CLAMP | ZMODE_OPA | FORCE_BL | GBL_c2(G_BL_CLR_IN, G_BL_0, G_BL_CLR_IN, G_BL_1)),
@@ -43,6 +64,7 @@ Gfx D_803692D0[] =
     gsDPSetRenderMode(Z_CMP | IM_RD | CVG_DST_FULL | ZMODE_OPA | FORCE_BL | G_RM_PASS, Z_CMP | IM_RD | CVG_DST_FULL | ZMODE_OPA | FORCE_BL | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA)),
     gsSPEndDisplayList(),
 };
+#endif
 
 /* .bss */
 f32 D_80381040[3];
