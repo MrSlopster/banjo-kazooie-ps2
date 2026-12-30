@@ -66,13 +66,15 @@ static uint32_t decode_vadpcm(const uint8_t *in, uint32_t in_bytes,
                 ins[j * 2 + 1] = (int32_t)((uint32_t)n1 << shift);
             }
             for (int j = 0; j < 8; j++) {
-                int32_t acc = ((order >= 2) ? ((int32_t)t0[j] * prev2) : 0)
-                            + (int32_t)t1[j] * prev1
-                            + (int32_t)((uint32_t)ins[j] << 11);
+                /* Explicit 32-bit unsigned wrapping avoids signed-overflow UB
+                 * on arbitrary full-range ADPCM books while matching N64/SSE. */
+                uint32_t acc = ((order >= 2) ? (uint32_t)((int32_t)t0[j] * prev2) : 0u)
+                             + (uint32_t)((int32_t)t1[j] * prev1)
+                             + ((uint32_t)ins[j] << 11);
                 for (int k = 0; k < j; k++) {
-                    acc += (int32_t)t1[(j - k) - 1] * ins[k];
+                    acc += (uint32_t)((int32_t)t1[(j - k) - 1] * ins[k]);
                 }
-                pcm_out[out_n + j] = clamp_s16(acc >> 11);
+                pcm_out[out_n + j] = clamp_s16((int32_t)acc >> 11);
             }
             prev2 = pcm_out[out_n + 6];
             prev1 = pcm_out[out_n + 7];
@@ -420,9 +422,10 @@ uint32_t n64_vadpcm_to_vag(const n64_spu2_wave_t *wave,
                 flags |= VAG_FLAG_LOOP_END;
             }
         }
-        /* On loop_start_block, restrict to filters 0..1 (damped 1st-order, c1=0)
-         * when pre-loop boundary was blended, or filter 0 when loop starts at 0. */
-        int max_f = (has_loop && b == loop_start_block) ? ((loop_start_block > 0) ? 2 : 1) : 5;
+        /* Force filter 0 (c0=0, c1=0) on every loop_start_block so first-pass
+         * decoding (after pre-loop attack) and wrapped decoding (after loop_end)
+         * reconstruct bit-identical PCM regardless of prior (s1, s2) history. */
+        int max_f = (has_loop && b == loop_start_block) ? 1 : 5;
         encode_vag_block(s_pcm_aligned + b * 28u, flags, max_f, &s1, &s2, out_p);
         out_p += 16;
     }

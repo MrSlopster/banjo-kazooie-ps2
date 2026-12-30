@@ -239,11 +239,16 @@ static void reset_logical_voice(Spu2Voice *v) {
 /* Complete, unified cancellation of every physical/logical voice referencing
  * Sound RAM bank `b` BEFORE DMA overwrites that bank. Handles both channels
  * currently reading `b` (including channels reassigned with a pending KOFF)
- * and voices with a pending KON targeting `b`. */
-static void cancel_evicted_bank_sync(u32 b) {
+ * and voices with a pending KON targeting `b`.
+ * Returns 0 if protection completed (or no live voices used `b`), or -1 if
+ * the synchronous IOP RPC failed (leaving EE state untouched so callers MUST
+ * abort overwriting bank `b`). */
+static int cancel_evicted_bank_sync(u32 b) {
     u32 cnt = 0;
     u32 koff[2] = { 0, 0 };
+    u32 next_vmixe[2] = { s_hw_vmixe[0], s_hw_vmixe[1] };
 
+    /* Phase 1: build eviction RPC packet without mutating EE voice/bank state */
     for (int hw = 0; hw < SPU2_HW_VOICES; hw++) {
         int live_hit = (s_hw_live_bank[hw] == (uint8_t)b);
         int kon_hit  = (s_hw_pending_kon[hw] && s_hw_kon_bank[hw] == (uint8_t)b);
@@ -259,6 +264,64 @@ static void cancel_evicted_bank_sync(u32 b) {
             s_evict_pkt.cmds[cnt].value = 0;
             cnt++;
             koff[c] |= bit;
+            if (!s_hw_pending_kon[hw]) {
+                next_vmixe[c] &= ~bit;
+            }
+        }
+        if (kon_hit) {
+            next_vmixe[c] &= ~bit;
+        }
+    }
+
+    for (int c = 0; c < s_num_cores; c++) {
+        if (koff[c]) {
+            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
+            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_KOFF);
+            s_evict_pkt.cmds[cnt].value = koff[c];
+            cnt++;
+        }
+        if (s_reverb_en && next_vmixe[c] != s_last_vmixe[c]) {
+            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
+            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_VMIXEL);
+            s_evict_pkt.cmds[cnt].value = next_vmixe[c];
+            cnt++;
+            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
+            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_VMIXER);
+            s_evict_pkt.cmds[cnt].value = next_vmixe[c];
+            cnt++;
+        }
+    }
+
+    if (cnt > 0) {
+        s_evict_pkt.cmds[cnt].func  = N64_SPU2_BATCH_DELAY_US;
+        s_evict_pkt.cmds[cnt].entry = 0;
+        s_evict_pkt.cmds[cnt].value = 60u;
+        cnt++;
+        s_evict_pkt.count = cnt;
+        u32 bytes = (16u + cnt * (u32)sizeof(sceSdBatch) + 15u) & ~15u;
+        SyncDCache(&s_evict_pkt, (u8 *)&s_evict_pkt + bytes - 1u);
+        sif_lock();
+        int rc = sceSifCallRpc(&s_spu2_cd, N64_SPU2_CMD_BATCH, 0,
+                               &s_evict_pkt, (int)bytes, s_rpc_ret, sizeof(s_rpc_ret), NULL, NULL);
+        sif_unlock();
+        if (rc < 0 || s_rpc_ret[0] != cnt) {
+            SPU2_LOG("[spu2] eviction KOFF RPC failed for bank %u (rc=%d ret=%u/%u)\n",
+                     (unsigned)b, rc, (unsigned)s_rpc_ret[0], (unsigned)cnt);
+            return -1;
+        }
+    }
+
+    /* Phase 2: RPC succeeded (or no live channels needed KOFF) — commit state */
+    for (int hw = 0; hw < SPU2_HW_VOICES; hw++) {
+        int live_hit = (s_hw_live_bank[hw] == (uint8_t)b);
+        int kon_hit  = (s_hw_pending_kon[hw] && s_hw_kon_bank[hw] == (uint8_t)b);
+        if (!live_hit && !kon_hit) continue;
+
+        int c   = hw / 24;
+        int ch  = hw % 24;
+        u32 bit = 1u << ch;
+
+        if (live_hit) {
             s_hw_koff_tick[hw]      = ++s_lru_clock;
             s_pending_koff_mask[c] &= ~bit;
             s_hw_live_bank[hw]      = 0xFFu;
@@ -285,40 +348,13 @@ static void cancel_evicted_bank_sync(u32 b) {
             }
         }
     }
-
-    for (int c = 0; c < s_num_cores; c++) {
-        if (koff[c]) {
-            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
-            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_KOFF);
-            s_evict_pkt.cmds[cnt].value = koff[c];
-            cnt++;
-        }
-        if (s_reverb_en && s_hw_vmixe[c] != s_last_vmixe[c]) {
-            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
-            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_VMIXEL);
-            s_evict_pkt.cmds[cnt].value = s_hw_vmixe[c];
-            cnt++;
-            s_evict_pkt.cmds[cnt].func  = SD_BATCH_SETSWITCH;
-            s_evict_pkt.cmds[cnt].entry = (u16)(c | SD_SWITCH_VMIXER);
-            s_evict_pkt.cmds[cnt].value = s_hw_vmixe[c];
-            cnt++;
-            s_last_vmixe[c] = s_hw_vmixe[c];
+    if (s_reverb_en) {
+        for (int c = 0; c < s_num_cores; c++) {
+            s_hw_vmixe[c]   = next_vmixe[c];
+            s_last_vmixe[c] = next_vmixe[c];
         }
     }
-
-    if (cnt > 0) {
-        s_evict_pkt.cmds[cnt].func  = N64_SPU2_BATCH_DELAY_US;
-        s_evict_pkt.cmds[cnt].entry = 0;
-        s_evict_pkt.cmds[cnt].value = 60u;
-        cnt++;
-        s_evict_pkt.count = cnt;
-        u32 bytes = (16u + cnt * (u32)sizeof(sceSdBatch) + 15u) & ~15u;
-        SyncDCache(&s_evict_pkt, (u8 *)&s_evict_pkt + bytes - 1u);
-        sif_lock();
-        sceSifCallRpc(&s_spu2_cd, N64_SPU2_CMD_BATCH, 0,
-                      &s_evict_pkt, (int)bytes, s_rpc_ret, sizeof(s_rpc_ret), NULL, NULL);
-        sif_unlock();
-    }
+    return 0;
 }
 
 /* Upload VAG bytes from EE RAM -> IOP static stage -> SPU2 Sound RAM (64B aligned) */
@@ -392,12 +428,15 @@ static u32 alloc_spu2_sram(uint32_t vag_len, u32 *out_bank) {
             }
         }
         b = best_b;
-        s_active_bank = b;
         if (s_bank_cur[b] != s_bank_base[b]) {
+            if (cancel_evicted_bank_sync(b) < 0) {
+                /* Do NOT overwrite Sound RAM if synchronous KOFF protection failed */
+                return 0;
+            }
             s_evict_count++;
-            cancel_evicted_bank_sync(b);
             s_sram_bytes_cached -= (s_bank_cur[b] - s_bank_base[b]);
         }
+        s_active_bank = b;
         s_bank_gen[b]++;
         if (s_bank_gen[b] == 0) s_bank_gen[b] = 1;
         s_bank_cur[b] = s_bank_base[b];
@@ -962,16 +1001,16 @@ void n64_spu2_frame_update(int32_t frame_us) {
     if (!s_ready) return;
 
     u32 n = 0;
-    u32 koff_mask[2] = { s_pending_koff_mask[0], s_pending_koff_mask[1] };
-    u32 kon_mask[2]  = { 0, 0 };
+    u32 koff_mask[2]  = { s_pending_koff_mask[0], s_pending_koff_mask[1] };
+    u32 kon_mask[2]   = { 0, 0 };
+    u32 next_vmixe[2] = { s_hw_vmixe[0], s_hw_vmixe[1] };
     uint8_t post_kon_sweep[SPU2_HW_VOICES];
     int has_post_kon_sweep = 0;
 
-    s_pending_koff_mask[0] = 0;
-    s_pending_koff_mask[1] = 0;
     memset(post_kon_sweep, 0, sizeof(post_kon_sweep));
 
-    /* Pass 1: step active volume ramps (if caller didn't pre-step) & collect KON/reverb */
+    /* Pass 1: step active volume ramps (if caller didn't pre-step) & collect KON/reverb
+     * without clearing any pending/dirty flags until the batch RPC succeeds. */
     for (int vid = 0; vid < s_max_voices; vid++) {
         Spu2Voice *v = &s_voices[vid];
         if (frame_us > 0) {
@@ -988,9 +1027,8 @@ void n64_spu2_frame_update(int32_t frame_us) {
             kon_mask[core] |= bit;
         }
         if (s_reverb_en && (v->pending_kon || v->dirty_fxmix)) {
-            if (v->fxmix >= 40) s_hw_vmixe[core] |= bit;
-            else                s_hw_vmixe[core] &= ~bit;
-            v->dirty_fxmix = 0;
+            if (v->fxmix >= 40) next_vmixe[core] |= bit;
+            else                next_vmixe[core] &= ~bit;
         }
     }
 
@@ -1001,50 +1039,28 @@ void n64_spu2_frame_update(int32_t frame_us) {
         }
     }
 
-    /* Pass 2: emit dirty per-voice addresses, pitch & volume / sweep commands */
+    /* Pass 2: emit dirty per-voice addresses, pitch & volume / sweep commands (read-only) */
     for (int vid = 0; vid < s_max_voices; vid++) {
         Spu2Voice *v = &s_voices[vid];
         int is_kon = v->pending_kon;
-        v->pending_kon  = 0;
-        v->kon_defer_us = 0;
-
-        if (v->hw_id < 0) {
-            v->dirty_start    = 0;
-            v->dirty_pitch    = 0;
-            v->dirty_vol      = 0;
-            v->dirty_fxmix    = 0;
-            v->frame_peak_vol = 0.0f;
-            continue;
-        }
-
-        int hw = v->hw_id;
-        if (is_kon) {
-            s_hw_live_bank[hw]   = s_hw_kon_bank[hw];
-            s_hw_kon_bank[hw]    = 0xFFu;
-            s_hw_pending_kon[hw] = 0;
-        }
+        if (v->hw_id < 0) continue;
 
         if ((!v->active && !is_kon) ||
             (!v->dirty_start && !v->dirty_vol && !v->dirty_pitch && !is_kon)) {
-            v->dirty_start    = 0;
-            v->dirty_pitch    = 0;
-            v->dirty_vol      = 0;
-            v->frame_peak_vol = 0.0f;
             continue;
         }
 
+        int hw   = v->hw_id;
         int core = hw / 24;
         int ch   = hw % 24;
         u16 vc   = (u16)SD_VOICE(core, ch);
 
         if (v->dirty_start) {
             batch_push(&n, SD_BATCH_SETADDR, vc | SD_VADDR_SSA, v->spu_addr);
-            v->dirty_start = 0;
         }
         if (v->dirty_pitch) {
             u16 sp = compute_spu2_pitch(v->pitch, v->pitch_scale, v->unity_pitch);
             batch_push(&n, SD_BATCH_SETPARAM, vc | SD_VPARAM_PITCH, sp);
-            v->dirty_pitch = 0;
         }
         if (v->dirty_vol || is_kon) {
             if (is_kon) {
@@ -1057,9 +1073,8 @@ void n64_spu2_frame_update(int32_t frame_us) {
                     uint8_t rate = v->fade_to_zero_rate
                                    ? ramp_us_to_exp_sweep_rate(v->ramp_rem_us > 0 ? v->ramp_rem_us : 20000)
                                    : 0x1E;
-                    post_kon_sweep[hw]   = rate;
-                    has_post_kon_sweep   = 1;
-                    v->fade_to_zero_rate = 0;
+                    post_kon_sweep[hw] = rate;
+                    has_post_kon_sweep = 1;
                 } else if (v->kon_zero_start && v->ramp_rem_us > 0 && v->cur_vol < v->tgt_vol) {
                     u16 tl, tr;
                     compute_spu2_lr_vol(v->tgt_vol, v->pan, &tl, &tr);
@@ -1075,30 +1090,25 @@ void n64_spu2_frame_update(int32_t frame_us) {
                         batch_push_vol(&n, core, ch, ramp_us_to_ticks_ms(v->ramp_rem_us), tl, tr);
                     }
                 }
-                v->kon_zero_start = 0;
             } else if (v->fade_to_zero_rate != 0) {
                 uint8_t rate = (v->ramp_rem_us > 0)
                                ? ramp_us_to_exp_sweep_rate(v->ramp_rem_us)
                                : v->fade_to_zero_rate;
                 batch_push_sweep(&n, core, ch, rate);
-                v->fade_to_zero_rate = 0;
             } else {
                 u16 tl, tr;
                 compute_spu2_lr_vol(v->tgt_vol, v->pan, &tl, &tr);
                 batch_push_vol(&n, core, ch, ramp_us_to_ticks_ms(v->ramp_rem_us), tl, tr);
             }
-            v->dirty_vol = 0;
         }
-        v->frame_peak_vol = 0.0f;
     }
 
     /* Pass 3: update reverb send masks before KON */
     if (s_reverb_en) {
         for (int c = 0; c < s_num_cores; c++) {
-            if (s_hw_vmixe[c] != s_last_vmixe[c]) {
-                batch_push(&n, SD_BATCH_SETSWITCH, (u16)(c | SD_SWITCH_VMIXEL), s_hw_vmixe[c]);
-                batch_push(&n, SD_BATCH_SETSWITCH, (u16)(c | SD_SWITCH_VMIXER), s_hw_vmixe[c]);
-                s_last_vmixe[c] = s_hw_vmixe[c];
+            if (next_vmixe[c] != s_last_vmixe[c]) {
+                batch_push(&n, SD_BATCH_SETSWITCH, (u16)(c | SD_SWITCH_VMIXEL), next_vmixe[c]);
+                batch_push(&n, SD_BATCH_SETSWITCH, (u16)(c | SD_SWITCH_VMIXER), next_vmixe[c]);
             }
         }
     }
@@ -1120,17 +1130,53 @@ void n64_spu2_frame_update(int32_t frame_us) {
         }
     }
 
-    if (n == 0) return;
+    if (n > 0) {
+        s_batch_pkt.count = n;
+        u32 bytes = 16u + n * (u32)sizeof(sceSdBatch);
+        u32 aligned = (bytes + 15u) & ~15u;
+        SyncDCache(&s_batch_pkt, (u8 *)&s_batch_pkt + aligned - 1u);
 
-    s_batch_pkt.count = n;
-    u32 bytes = 16u + n * (u32)sizeof(sceSdBatch);
-    u32 aligned = (bytes + 15u) & ~15u;
-    SyncDCache(&s_batch_pkt, (u8 *)&s_batch_pkt + aligned - 1u);
+        sif_lock();
+        int rc = sceSifCallRpc(&s_spu2_cd, N64_SPU2_CMD_BATCH, 0,
+                               &s_batch_pkt, (int)aligned, s_rpc_ret, sizeof(s_rpc_ret), NULL, NULL);
+        sif_unlock();
+        if (rc < 0 || s_rpc_ret[0] != n) {
+            /* Preserve all pending KON/KOFF/dirty/live-bank state for replay next frame */
+            SPU2_LOG("[spu2] frame batch RPC failed (rc=%d ret=%u/%u), retaining state\n",
+                     rc, (unsigned)s_rpc_ret[0], (unsigned)n);
+            return;
+        }
+    }
 
-    sif_lock();
-    sceSifCallRpc(&s_spu2_cd, N64_SPU2_CMD_BATCH, 0,
-                  &s_batch_pkt, (int)aligned, s_rpc_ret, sizeof(s_rpc_ret), NULL, NULL);
-    sif_unlock();
+    /* Pass 6: batch RPC succeeded (or nothing to send) — commit pending/dirty state */
+    s_pending_koff_mask[0] = 0;
+    s_pending_koff_mask[1] = 0;
+    if (s_reverb_en) {
+        for (int c = 0; c < s_num_cores; c++) {
+            s_hw_vmixe[c]   = next_vmixe[c];
+            s_last_vmixe[c] = next_vmixe[c];
+        }
+    }
+    for (int vid = 0; vid < s_max_voices; vid++) {
+        Spu2Voice *v = &s_voices[vid];
+        int is_kon = v->pending_kon;
+        v->pending_kon       = 0;
+        v->kon_defer_us      = 0;
+        v->dirty_start       = 0;
+        v->dirty_pitch       = 0;
+        v->dirty_vol         = 0;
+        v->dirty_fxmix       = 0;
+        v->kon_zero_start    = 0;
+        v->fade_to_zero_rate = 0;
+        v->frame_peak_vol    = 0.0f;
+
+        if (v->hw_id >= 0 && is_kon) {
+            int hw = v->hw_id;
+            s_hw_live_bank[hw]   = s_hw_kon_bank[hw];
+            s_hw_kon_bank[hw]    = 0xFFu;
+            s_hw_pending_kon[hw] = 0;
+        }
+    }
 }
 
 #endif /* TARGET_PS2 */

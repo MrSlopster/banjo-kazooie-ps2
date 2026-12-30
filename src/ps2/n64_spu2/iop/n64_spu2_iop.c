@@ -157,7 +157,7 @@ static void *spu2_rpc_handler(int fno, void *buf, int size) {
                     sceSdEffectAttr attr;
                     memset(&attr, 0, sizeof(attr));
                     attr.core    = c;
-                    attr.mode    = SD_EFFECT_MODE_HALL | SD_EFFECT_MODE_CLEAR;
+                    attr.mode    = SD_EFFECT_MODE_HALL;
                     attr.depth_L = (short)rev_depth;
                     attr.depth_R = (short)rev_depth;
                     sceSdSetCoreAttr(c | SD_CORE_EFFECT_ENABLE, 0);

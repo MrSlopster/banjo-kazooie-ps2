@@ -23,8 +23,15 @@ extern void ps2_sif_unlock(void);
 extern int  ps2_spu2_has_failed(void);
 #endif
 
+#define AUDSRV_MAX_INIT_ATTEMPTS 5
+
 static int s_audsrv_ready = 0;
+static int s_audsrv_inited = 0;
 static int s_audsrv_failed = 0;
+static int s_audsrv_attempts = 0;
+static int s_audsrv_retry_cooldown = 0;
+static int s_audsrv_sd_loaded = 0;
+static int s_audsrv_as_loaded = 0;
 static int s_audsrv_freq = 22050;
 static unsigned int s_ai_buffers_sent = 0;
 
@@ -38,38 +45,74 @@ static int ps2_audsrv_snap_freq(unsigned int freq) {
     return 48000;
 }
 
-static void ps2_audsrv_init_once(unsigned int freq) {
-    if (s_audsrv_ready || s_audsrv_failed) return;
+static void ps2_audsrv_schedule_retry_or_latch(int permanent) {
+    if (permanent || s_audsrv_attempts >= AUDSRV_MAX_INIT_ATTEMPTS) {
+        s_audsrv_failed = 1;
+        s_audsrv_retry_cooldown = 0;
+    } else {
+        /* Exponential backoff in audio-buffer calls: 30, 60, 120, 240 (~0.5s..4s) */
+        s_audsrv_retry_cooldown = 30 << (s_audsrv_attempts - 1);
+    }
+}
 
+static void ps2_audsrv_try_init(unsigned int freq) {
+    if (s_audsrv_ready || s_audsrv_failed) return;
+    if (s_audsrv_retry_cooldown > 0) {
+        s_audsrv_retry_cooldown--;
+        return;
+    }
+
+    s_audsrv_attempts++;
     SifInitRpc(0);
     SifLoadFileInit();
     sbv_patch_enable_lmb();
     int ret = 0;
-    int id_sd = SifExecModuleBuffer(
-        ps2_libsd_irx, (u32)(ps2_libsd_irx_end - ps2_libsd_irx), 0, NULL, &ret);
-    int id_as = SifExecModuleBuffer(
-        ps2_audsrv_irx, (u32)(ps2_audsrv_irx_end - ps2_audsrv_irx), 0, NULL, &ret);
+    int id_sd = 0;
+    int id_as = 0;
+    if (!s_audsrv_sd_loaded) {
+        id_sd = SifExecModuleBuffer(
+            ps2_libsd_irx, (u32)(ps2_libsd_irx_end - ps2_libsd_irx), 0, NULL, &ret);
+        if (id_sd >= 0) s_audsrv_sd_loaded = 1;
+    }
+    if (!s_audsrv_as_loaded) {
+        id_as = SifExecModuleBuffer(
+            ps2_audsrv_irx, (u32)(ps2_audsrv_irx_end - ps2_audsrv_irx), 0, NULL, &ret);
+        if (id_as >= 0) s_audsrv_as_loaded = 1;
+    }
 
-    int err = audsrv_init();
-    if (err != 0) {
-        printf("ps2ai: audsrv_init failed (%d, sd=%d as=%d)\n", err, id_sd, id_as);
-        s_audsrv_failed = 1;
-        return;
+    if (!s_audsrv_inited) {
+        int err = audsrv_init();
+        if (err != 0) {
+            int sdk_err = audsrv_get_error();
+            /* In ps2sdk libaudsrv, cd0.server is private and cleared only on IOP
+             * reboot: if sceSifBindRpc succeeded before CreateSema or AUDSRV_INIT
+             * failed, a subsequent audsrv_init() would short-circuit and return 0!
+             * Only AUDSRV_ERR_RPC_FAILED (pre-bind failure) is safely retryable. */
+            int perm = (sdk_err != AUDSRV_ERR_RPC_FAILED);
+            printf("ps2ai: audsrv_init failed (%d, sdk=%d, attempt %d/%d, sd=%d as=%d)\n",
+                   err, sdk_err, s_audsrv_attempts, AUDSRV_MAX_INIT_ATTEMPTS, id_sd, id_as);
+            ps2_audsrv_schedule_retry_or_latch(perm);
+            return;
+        }
+        s_audsrv_inited = 1;
     }
 
     struct audsrv_fmt_t fmt;
     fmt.freq = ps2_audsrv_snap_freq(freq);
     fmt.bits = 16;
     fmt.channels = 2;
-    err = audsrv_set_format(&fmt);
+    int err = audsrv_set_format(&fmt);
     if (err != 0) {
-        printf("ps2ai: audsrv_set_format(%dHz) failed (%d)\n", fmt.freq, err);
-        s_audsrv_failed = 1;
+        int perm = (err == AUDSRV_ERR_FORMAT_NOT_SUPPORTED || err == AUDSRV_ERR_ARGS);
+        printf("ps2ai: audsrv_set_format(%dHz) failed (%d, attempt %d/%d)\n",
+               fmt.freq, err, s_audsrv_attempts, AUDSRV_MAX_INIT_ATTEMPTS);
+        ps2_audsrv_schedule_retry_or_latch(perm);
         return;
     }
     audsrv_set_volume(MAX_VOLUME);
     s_audsrv_freq = fmt.freq;
     s_audsrv_ready = 1;
+    s_audsrv_retry_cooldown = 0;
     printf("ps2ai: audsrv ready (%dHz 16-bit stereo, sd=%d as=%d)\n",
            s_audsrv_freq, id_sd, id_as);
 }
@@ -80,8 +123,25 @@ int osAiSetFrequency(unsigned int freq) {
     printf("ps2ai: osAiSetFrequency(%u) -> %dHz (SPU2 HW synth)\n", freq, s_audsrv_freq);
     return s_audsrv_freq;
 #else
+    int snapped = ps2_audsrv_snap_freq(freq);
     printf("ps2ai: osAiSetFrequency(%u)\n", freq);
-    ps2_audsrv_init_once(freq);
+    if (s_audsrv_ready) {
+        if (snapped != s_audsrv_freq) {
+            struct audsrv_fmt_t fmt;
+            fmt.freq = snapped;
+            fmt.bits = 16;
+            fmt.channels = 2;
+            ps2_sif_lock();
+            int err = audsrv_set_format(&fmt);
+            ps2_sif_unlock();
+            if (err == 0) {
+                s_audsrv_freq = snapped;
+            }
+        }
+        return s_audsrv_freq;
+    }
+    s_audsrv_freq = snapped;
+    ps2_audsrv_try_init((unsigned int)snapped);
     return s_audsrv_freq;
 #endif
 }
@@ -117,12 +177,12 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
         (void)size;
         return 0;
     }
+#endif
     if (!s_audsrv_ready && !s_audsrv_failed) {
         ps2_sif_lock();
-        ps2_audsrv_init_once((unsigned int)s_audsrv_freq);
+        ps2_audsrv_try_init((unsigned int)s_audsrv_freq);
         ps2_sif_unlock();
     }
-#endif
     if (!s_audsrv_ready || buf == NULL || size == 0) {
         return 0;
     }
