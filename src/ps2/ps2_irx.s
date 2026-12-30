@@ -8,6 +8,15 @@ ps2_libsd_irx:
     .incbin "libsd.irx"
 ps2_libsd_irx_end:
 
+#ifdef TARGET_PS2_SPU2
+    .align 4
+    .global ps2_n64_spu2_irx
+    .global ps2_n64_spu2_irx_end
+ps2_n64_spu2_irx:
+    .incbin "n64_spu2.irx"
+ps2_n64_spu2_irx_end:
+#endif
+
     .align 4
     .global ps2_audsrv_irx
     .global ps2_audsrv_irx_end

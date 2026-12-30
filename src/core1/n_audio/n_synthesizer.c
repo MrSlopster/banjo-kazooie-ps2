@@ -177,6 +177,16 @@ Acmd *n_alAudioFrame(Acmd *cmdList, s32 *cmdLen, s16 *outBuf, s32 outLen)
      */
     n_syn->paramSamples &= ~0xf;
 
+#if defined(TARGET_PS2) && defined(TARGET_PS2_SPU2)
+    {
+        extern int ps2_spu2_n_audio_frame(s32 outLen);
+        if (ps2_spu2_n_audio_frame(outLen)) {
+            *cmdLen = 0;
+            _n_collectPVoices();
+            return cmdList;
+        }
+    }
+#endif
 
 #ifdef AUD_PROFILE
     PROFILE_AUD(client_num, client_cnt, client_max, client_min);

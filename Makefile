@@ -474,7 +474,7 @@ ifeq ($(TARGET_PS2),1)
   # core1 duplicates the boot rarezip/inflate code under the same symbol
   # names — drop the boot copies (boot calls the core1 ones) to avoid
   # multiple-definition link errors.
-  PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c,$(PS2_C_SRCS))
+  PS2_C_SRCS := $(filter-out src/boot/inflate.c src/boot/rarezip.c src/ps2/n64_spu2/iop/%,$(PS2_C_SRCS))
   # [port] PS2: libultra's sinf/cosf build their double constants as
   # {u32 hi, u32 lo} union initialisers, which are big-endian bit patterns.
   # On the little-endian EE those doubles are denormals, so the functions
@@ -490,10 +490,11 @@ ifeq ($(TARGET_PS2),1)
     -I lib/ultralib/include/PRinternal -I include/n_audio/PR -I lib/ultralib/src/audio \
     -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include -I $(GSKIT)/include
   PS2_60FPS ?= 0
+  PS2_SPU2 ?= 1
   PS2_CFLAGS := -c -O2 -G0 -fcommon -funsigned-char -fno-strict-aliasing -fsingle-precision-constant -ffunction-sections -fdata-sections \
     -MMD -MP \
     -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int \
-    -DPS2_TRACE=0 -DPS2_60FPS=$(PS2_60FPS) \
+    -DPS2_TRACE=0 -DPS2_60FPS=$(PS2_60FPS) $(if $(filter 1,$(PS2_SPU2)),-DTARGET_PS2_SPU2,) \
     -D_EE -DTARGET_PS2 -DF3DEX_GBI -DN_MICRO -DVERSION='$(C_VERSION)' -DNDEBUG \
     -DBUILD_VERSION=VERSION_I -DBKDIFFS \
     -DANTI_TAMPER='$(ANTI_TAMPER)' -DANTI_PIRACY='$(ANTI_PIRACY)' \
@@ -534,10 +535,30 @@ ifeq ($(TARGET_PS2),1)
   $(PS2_BUILD_DIR)/bk_rom.s.o: $(PS2_BUILD_DIR)/bk_rom.s
 	$(PS2_CC) -c -x assembler-with-cpp -o $@ $<
 
-  # Embedded IOP IRX modules (libsd.irx, audsrv.irx, etc.)
-  $(PS2_BUILD_DIR)/ps2_irx.s.o: src/ps2/ps2_irx.s
+  # Track PS2_SPU2 toggle so switching 0<->1 rebuilds conditional TUs and IRX blob
+  PS2_SPU2_STAMP := $(PS2_BUILD_DIR)/.spu2_mode_$(PS2_SPU2)
+  $(PS2_SPU2_STAMP):
+	@mkdir -p $(PS2_BUILD_DIR)
+	@rm -f $(PS2_BUILD_DIR)/.spu2_mode_*
+	@touch $@
+
+  $(PS2_BUILD_DIR)/src/core1/n_audio/n_synthesizer.o \
+  $(PS2_BUILD_DIR)/src/core1/code_1D00.o \
+  $(PS2_BUILD_DIR)/src/ps2/os_ai.o \
+  $(PS2_BUILD_DIR)/src/ps2/n64_spu2_bk.o: $(PS2_SPU2_STAMP)
+
+  # Build custom BIOS-safe SPU2 IOP module out-of-tree under $(PS2_BUILD_DIR)
+  PS2_SPU2_IRX := $(PS2_BUILD_DIR)/n64_spu2.irx
+  $(PS2_SPU2_IRX): src/ps2/n64_spu2/iop/n64_spu2_iop.c src/ps2/n64_spu2/iop/imports.lst src/ps2/n64_spu2/iop/irx_imports.h src/ps2/n64_spu2/iop/Makefile
+	@mkdir -p $(PS2_BUILD_DIR)/n64_spu2_iop
+	@cp $^ $(PS2_BUILD_DIR)/n64_spu2_iop/
+	@PATH="$(PS2SDK)/bin:$(PS2DEV)/bin:$$PATH" $(MAKE) -C $(PS2_BUILD_DIR)/n64_spu2_iop
+	@cp $(PS2_BUILD_DIR)/n64_spu2_iop/n64_spu2.irx $@
+
+  # Embedded IOP IRX modules (libsd.irx, audsrv.irx, and optional n64_spu2.irx)
+  $(PS2_BUILD_DIR)/ps2_irx.s.o: src/ps2/ps2_irx.s $(PS2_SPU2_STAMP) $(if $(filter 1,$(PS2_SPU2)),$(PS2_SPU2_IRX),)
 	@mkdir -p $(dir $@)
-	$(PS2_CC) -c -x assembler-with-cpp -Wa,-I,$(PS2SDK)/iop/irx -o $@ $<
+	$(PS2_CC) -c -x assembler-with-cpp $(if $(filter 1,$(PS2_SPU2)),-DTARGET_PS2_SPU2,) -Wa,-I,$(PS2SDK)/iop/irx -Wa,-I,$(PS2_BUILD_DIR) -o $@ $<
 
   # VU1 microprogram (dvp-as)
   $(PS2_BUILD_DIR)/vu1_draw.vsm.o: src/ps2/vu1_draw.vsm
