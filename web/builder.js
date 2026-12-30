@@ -5,8 +5,12 @@
   const ROM_TRIM_SIZE = 0xF19250;
   const STUB_MAGIC = "BKPS2ROM_STUBv01";
   const GAME_ID = "BANJ_000.01";
-  const STUB_URL_30 = "./banjo-stub.elf.gz";
-  const STUB_URL_60 = "./banjo-stub-60fps.elf.gz";
+  const STUB_URLS = {
+    "30-spu2": "./banjo-stub.elf.gz",
+    "60-spu2": "./banjo-stub-60fps.elf.gz",
+    "30-sw":   "./banjo-stub-swaudio.elf.gz",
+    "60-sw":   "./banjo-stub-60fps-swaudio.elf.gz",
+  };
 
   const el = {
     buildMeta: document.getElementById("build-meta"),
@@ -20,6 +24,7 @@
     stSha1: document.getElementById("st-sha1"),
     stVerify: document.getElementById("st-verify"),
     allowUnverified: document.getElementById("allow-unverified"),
+    optSpu2: document.getElementById("opt-spu2"),
     opt60fps: document.getElementById("opt-60fps"),
     btnElf: document.getElementById("btn-elf"),
     btnIso: document.getElementById("btn-iso"),
@@ -32,7 +37,7 @@
 
   let currentRomZ64 = null;
   let currentSha1Ok = false;
-  const cachedStubElfs = { "30": null, "60": null };
+  const cachedStubElfs = {};
   let busy = false;
   let selectionGen = 0;
 
@@ -169,17 +174,18 @@
     }
   }
 
-  async function fetchStubElf(use60fps) {
-    const key = use60fps ? "60" : "30";
+  async function fetchStubElf(use60fps, useSpu2) {
+    const key = `${use60fps ? "60" : "30"}-${useSpu2 ? "spu2" : "sw"}`;
+    const label = `${use60fps ? "60" : "30"} FPS, ${useSpu2 ? "SPU2 HW" : "SW"} audio`;
     if (cachedStubElfs[key]) return cachedStubElfs[key];
-    const url = use60fps ? STUB_URL_60 : STUB_URL_30;
+    const url = STUB_URLS[key];
     log(`Fetching ${url}…`);
     const res = await fetch(url);
     if (!res.ok) {
       throw new Error(`Failed to fetch ${url} (HTTP ${res.status}).`);
     }
     const gzBytes = new Uint8Array(await res.arrayBuffer());
-    log(`Downloaded compressed stub (${key} FPS): ${(gzBytes.length / 1024).toFixed(1)} KiB`);
+    log(`Downloaded compressed stub (${label}): ${(gzBytes.length / 1024).toFixed(1)} KiB`);
 
     if (typeof DecompressionStream === "undefined") {
       throw new Error("Your browser does not support DecompressionStream('gzip'). Please use a modern browser or the Python CLI injector.");
@@ -187,7 +193,7 @@
     const ds = new DecompressionStream("gzip");
     const stream = new Blob([gzBytes]).stream().pipeThrough(ds);
     const elfBytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    log(`Decompressed stub ELF (${key} FPS): ${(elfBytes.length / 1048576).toFixed(2)} MiB`);
+    log(`Decompressed stub ELF (${label}): ${(elfBytes.length / 1048576).toFixed(2)} MiB`);
     cachedStubElfs[key] = elfBytes;
     return elfBytes;
   }
@@ -375,13 +381,15 @@
 
     try {
       const use60fps = !!(el.opt60fps && el.opt60fps.checked);
-      setProgress(20, `Fetching & decompressing PS2 stub ELF (${use60fps ? "50/60" : "25/30"} FPS)…`);
-      const stub = await fetchStubElf(use60fps);
+      const useSpu2 = el.optSpu2 ? !!el.optSpu2.checked : true;
+      const modeLabel = `${use60fps ? "50/60" : "25/30"} FPS, ${useSpu2 ? "SPU2 HW" : "SW"} audio`;
+      setProgress(20, `Fetching & decompressing PS2 stub ELF (${modeLabel})…`);
+      const stub = await fetchStubElf(use60fps, useSpu2);
 
       setProgress(60, "Injecting your ROM into .bkrom…");
       const elf = buildInjectedElf(stub, currentRomZ64);
 
-      const suffix = use60fps ? "-60fps" : "";
+      const suffix = `${use60fps ? "-60fps" : ""}${useSpu2 ? "" : "-swaudio"}`;
       if (asIso) {
         setProgress(85, "Generating bootable PS2 ISO9660 image…");
         const iso = buildPs2Iso(elf);

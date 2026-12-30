@@ -42,20 +42,30 @@ jobs:
               -I"$PS2SDK/ee/include" -I"$PS2SDK/common/include" \
               ps2/crt0.c -o "$LIB/crt0.o"
 
-            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=0 -j"$(nproc)" ps2stub
+            # 1. Default stub: 25/30 FPS + Hardware SPU2 audio
+            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=0 PS2_SPU2=1 -j"$(nproc)" ps2stub
             # Strip debug symbols while keeping section headers (.bkrom) intact
             mips64r5900el-ps2-elf-strip --strip-debug build/us.v10_ps2/banjo-stub.elf
+            cp build/us.v10_ps2/banjo-stub.elf build/us.v10_ps2/banjo-stub-30fps-spu2.elf
 
-            # Build experimental 50/60 FPS stub variant (only 3 files differ)
+            # 2. 25/30 FPS + Software audio (audsrv) fallback
+            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=0 PS2_SPU2=0 -j"$(nproc)" ps2stub
+            mips64r5900el-ps2-elf-strip --strip-debug build/us.v10_ps2/banjo-stub.elf
+            cp build/us.v10_ps2/banjo-stub.elf build/us.v10_ps2/banjo-stub-swaudio.elf
+
+            # 3. 50/60 FPS + Software audio (only 3 files differ for PS2_60FPS)
             rm -f build/us.v10_ps2/src/core1/vimgr.o \
                   build/us.v10_ps2/src/core2/code_5C240.o \
-                  build/us.v10_ps2/src/core2/code_9B180.o \
-                  build/us.v10_ps2/banjo-stub-60fps.elf
-            cp build/us.v10_ps2/banjo-stub.elf build/us.v10_ps2/banjo-stub-30fps.elf
-            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=1 -j"$(nproc)" ps2stub
+                  build/us.v10_ps2/src/core2/code_9B180.o
+            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=1 PS2_SPU2=0 -j"$(nproc)" ps2stub
+            mips64r5900el-ps2-elf-strip --strip-debug build/us.v10_ps2/banjo-stub.elf
+            cp build/us.v10_ps2/banjo-stub.elf build/us.v10_ps2/banjo-stub-60fps-swaudio.elf
+
+            # 4. 50/60 FPS + Hardware SPU2 audio
+            make VERSION=us.v10 TARGET_PS2=1 PS2_60FPS=1 PS2_SPU2=1 -j"$(nproc)" ps2stub
             mips64r5900el-ps2-elf-strip --strip-debug build/us.v10_ps2/banjo-stub.elf
             mv build/us.v10_ps2/banjo-stub.elf build/us.v10_ps2/banjo-stub-60fps.elf
-            mv build/us.v10_ps2/banjo-stub-30fps.elf build/us.v10_ps2/banjo-stub.elf
+            mv build/us.v10_ps2/banjo-stub-30fps-spu2.elf build/us.v10_ps2/banjo-stub.elf
           '
 
       - name: Verify stubs contain zero copyrighted ROM data & package site
@@ -94,6 +104,8 @@ jobs:
 
           elf30 = verify_stub(Path("build/us.v10_ps2/banjo-stub.elf"))
           elf60 = verify_stub(Path("build/us.v10_ps2/banjo-stub-60fps.elf"))
+          elf30_sw = verify_stub(Path("build/us.v10_ps2/banjo-stub-swaudio.elf"))
+          elf60_sw = verify_stub(Path("build/us.v10_ps2/banjo-stub-60fps-swaudio.elf"))
 
           site = Path("_site")
           site.mkdir(exist_ok=True)
@@ -102,13 +114,16 @@ jobs:
               assert src.is_file(), f"Missing web asset: {src}"
               (site / fname).write_bytes(src.read_bytes())
 
-          gz_path = site / "banjo-stub.elf.gz"
-          with gzip.open(gz_path, "wb", compresslevel=9) as f:
-              f.write(elf30)
+          def write_gz(name: str, data: bytes) -> int:
+              p = site / name
+              with gzip.open(p, "wb", compresslevel=9) as f:
+                  f.write(data)
+              return p.stat().st_size
 
-          gz60_path = site / "banjo-stub-60fps.elf.gz"
-          with gzip.open(gz60_path, "wb", compresslevel=9) as f:
-              f.write(elf60)
+          gz30_sz = write_gz("banjo-stub.elf.gz", elf30)
+          gz60_sz = write_gz("banjo-stub-60fps.elf.gz", elf60)
+          gz30_sw_sz = write_gz("banjo-stub-swaudio.elf.gz", elf30_sw)
+          gz60_sw_sz = write_gz("banjo-stub-60fps-swaudio.elf.gz", elf60_sw)
 
           commit = os.environ.get("GITHUB_SHA", "local")
           ref_type = os.environ.get("GITHUB_REF_TYPE", "")
@@ -120,8 +135,10 @@ jobs:
               "short_commit": commit[:8],
               "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
               "elf_bytes": len(elf30),
-              "stub_gz_bytes": gz_path.stat().st_size,
-              "stub_60fps_gz_bytes": gz60_path.stat().st_size,
+              "stub_gz_bytes": gz30_sz,
+              "stub_60fps_gz_bytes": gz60_sz,
+              "stub_swaudio_gz_bytes": gz30_sw_sz,
+              "stub_60fps_swaudio_gz_bytes": gz60_sw_sz,
               "rom_trim_size": 0xF19250,
               "expected_sha1": "1fe1632098865f639e22c11b9a81ee8f29c75d7a",
           }

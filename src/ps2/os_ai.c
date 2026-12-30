@@ -19,8 +19,12 @@ extern unsigned char ps2_audsrv_irx_end[];
 extern void ps2_sif_lock(void);
 extern int  ps2_sif_trylock(void);
 extern void ps2_sif_unlock(void);
+#ifdef TARGET_PS2_SPU2
+extern int  ps2_spu2_has_failed(void);
+#endif
 
 static int s_audsrv_ready = 0;
+static int s_audsrv_failed = 0;
 static int s_audsrv_freq = 22050;
 static unsigned int s_ai_buffers_sent = 0;
 
@@ -35,7 +39,7 @@ static int ps2_audsrv_snap_freq(unsigned int freq) {
 }
 
 static void ps2_audsrv_init_once(unsigned int freq) {
-    if (s_audsrv_ready) return;
+    if (s_audsrv_ready || s_audsrv_failed) return;
 
     SifInitRpc(0);
     SifLoadFileInit();
@@ -49,6 +53,7 @@ static void ps2_audsrv_init_once(unsigned int freq) {
     int err = audsrv_init();
     if (err != 0) {
         printf("ps2ai: audsrv_init failed (%d, sd=%d as=%d)\n", err, id_sd, id_as);
+        s_audsrv_failed = 1;
         return;
     }
 
@@ -59,6 +64,7 @@ static void ps2_audsrv_init_once(unsigned int freq) {
     err = audsrv_set_format(&fmt);
     if (err != 0) {
         printf("ps2ai: audsrv_set_format(%dHz) failed (%d)\n", fmt.freq, err);
+        s_audsrv_failed = 1;
         return;
     }
     audsrv_set_volume(MAX_VOLUME);
@@ -69,9 +75,15 @@ static void ps2_audsrv_init_once(unsigned int freq) {
 }
 
 int osAiSetFrequency(unsigned int freq) {
+#ifdef TARGET_PS2_SPU2
+    s_audsrv_freq = ps2_audsrv_snap_freq(freq);
+    printf("ps2ai: osAiSetFrequency(%u) -> %dHz (SPU2 HW synth)\n", freq, s_audsrv_freq);
+    return s_audsrv_freq;
+#else
     printf("ps2ai: osAiSetFrequency(%u)\n", freq);
     ps2_audsrv_init_once(freq);
     return s_audsrv_freq;
+#endif
 }
 
 static void ps2_audsrv_recover_play(const char *buf, int size) {
@@ -99,6 +111,18 @@ static void ps2_audsrv_recover_play(const char *buf, int size) {
 }
 
 int osAiSetNextBuffer(void *buf, unsigned int size) {
+#ifdef TARGET_PS2_SPU2
+    if (!ps2_spu2_has_failed()) {
+        (void)buf;
+        (void)size;
+        return 0;
+    }
+    if (!s_audsrv_ready && !s_audsrv_failed) {
+        ps2_sif_lock();
+        ps2_audsrv_init_once((unsigned int)s_audsrv_freq);
+        ps2_sif_unlock();
+    }
+#endif
     if (!s_audsrv_ready || buf == NULL || size == 0) {
         return 0;
     }
@@ -153,6 +177,11 @@ int osAiSetNextBuffer(void *buf, unsigned int size) {
 }
 
 unsigned int osAiGetLength(void) {
+#ifdef TARGET_PS2_SPU2
+    if (!ps2_spu2_has_failed()) {
+        return 0x380;
+    }
+#endif
     if (!s_audsrv_ready) {
         return 0x380;
     }

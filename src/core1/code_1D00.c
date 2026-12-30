@@ -434,6 +434,14 @@ bool audioManager_handleFrameMsg(AudioInfo *info, AudioInfo *prev_info){
 #endif
 
     if (command_list_len == 0) {
+#if defined(TARGET_PS2) && defined(TARGET_PS2_SPU2)
+        {
+            extern int ps2_spu2_is_active(void);
+            if (ps2_spu2_is_active()) {
+                func_80250650();
+            }
+        }
+#endif
         return FALSE;
     } else {
         core1_15B30_addAudioTaskData(audioManager.ACMDList[sCmdBufferIndex], command_list_end, &audioManager.audioReplyMsgQ, (OSMesg) &info->reply_mesg_data);

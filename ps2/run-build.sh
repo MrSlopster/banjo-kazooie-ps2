@@ -8,7 +8,7 @@ export PS2DEV_TOOLCHAIN=/usr/local/ps2dev
 export PS2DEV=/ps2sdk
 export PS2SDK=/ps2sdk/ps2sdk
 export GSKIT=/ps2sdk/gsKit
-export PATH="$PS2DEV_TOOLCHAIN/ee/bin:$PS2DEV_TOOLCHAIN/iop/bin:$PS2DEV_TOOLCHAIN/dvp/bin:$PS2DEV_TOOLCHAIN/ps2sdk/bin:$PATH"
+export PATH="$PS2DEV_TOOLCHAIN/ee/bin:$PS2DEV_TOOLCHAIN/iop/bin:$PS2DEV_TOOLCHAIN/dvp/bin:$PS2SDK/bin:$PS2DEV/bin:$PS2DEV_TOOLCHAIN/ps2sdk/bin:$PATH"
 
 [ -d "$PS2SDK" ] || { echo "ERROR: $PS2SDK missing — run ps2/setup-libs.sh first" >&2; exit 1; }
 

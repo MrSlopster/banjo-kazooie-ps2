@@ -91,6 +91,41 @@ void func_802F1FC0(Struct65s *self, Gfx **gfx, Mtx **mtx, Vtx **vtx) {
         spC0 = gFramebufferHeight - 0x20;
     }
     
+#ifdef TARGET_PS2
+    /* [port] PS2: N64 reads a 32x32 refraction patch from CPU RAM gFramebuffers[]
+     * into TEXEL1, which is not rendered to by the GS (and churns the texture cache
+     * every frame as bubbles move). Instead, draw a clean translucent tinted bubble
+     * body using the circular mask sprite (0x705) and layer the bubble highlight
+     * sprite (0x704) directly on top. */
+    gSPDisplayList((*gfx)++, D_80368AC0);
+    gDPSetCombineLERP((*gfx)++, TEXEL0, 0, SHADE, 0, TEXEL0, 0, SHADE, 0, 0, 0, 0, COMBINED, 0, 0, 0, COMBINED);
+    func_80347FC0(gfx, D_80368AB0[1].unk0, 0, 0, 0, 0, 0, 2, 2, &width, &height);
+    gSPVertex((*gfx)++, *vtx, 8, 0);
+    gSP1Quadrangle((*gfx)++, 0, 1, 3, 2, 0);
+    func_80349AD0();
+    func_80347FC0(gfx, (D_80368AB0 + self->unk22)->unk0, 0, 0, 0, 0, 0, 2, 2, &width, &height);
+    gDPPipeSync((*gfx)++);
+    gDPSetCombineLERP((*gfx)++, TEXEL0, 0, PRIMITIVE, 0, TEXEL0, 0, SHADE, 0, 0, 0, 0, COMBINED, 0, 0, 0, COMBINED);
+    gDPSetPrimColor((*gfx)++, 0, 0, 0xB8, 0xF4, 0xFF, 0xFF);
+    gSP2Triangles((*gfx)++, 7, 4, 5, 0, 6, 4, 7, 0);
+    func_80349B1C(gfx);
+    gDPSetTextureLOD((*gfx)++, G_TL_LOD);
+    gSPPopMatrix((*gfx)++, G_MTX_MODELVIEW);
+    for(spC0 = 0; spC0 < 2; spC0++){
+        for( spC4 = 0; spC4 < 2; spC4++){
+            (*vtx)->n.ob[0] = -(spBC >> 1) + spC4*spBC;
+            (*vtx)->n.ob[1] = (temp_s5 >> 1) - spC0*temp_s5;
+            (*vtx)->n.ob[2] = 0;
+            (*vtx)->n.tc[0] = (spC4*0x1F) << 6;
+            (*vtx)->n.tc[1] = (spC0*0x1F) << 6;
+            (*vtx)->n.n[0] = 0x70;
+            (*vtx)->n.n[1] = 0xD8;
+            (*vtx)->n.n[2] = 0xFF;
+            (*vtx)->n.a = 0x48;
+            (*vtx)++;
+        }
+    }
+#else
     gSPDisplayList((*gfx)++, D_80368AC0);
     func_80347FC0(gfx, D_80368AB0[1].unk0, 0, 0, 0, 0, 0, NULL, NULL, &width, &height);
     temp_addr = &gFramebuffers[getOtherFramebuffer()][spC0*gFramebufferWidth + (spC4 & 0xFFFC)];
@@ -127,6 +162,7 @@ void func_802F1FC0(Struct65s *self, Gfx **gfx, Mtx **mtx, Vtx **vtx) {
             (*vtx)++;
         }
     }
+#endif
 
     for(spC0 = 0; spC0 < 2; spC0++){
         for(spC4 = 0; spC4 < 2; spC4++){
