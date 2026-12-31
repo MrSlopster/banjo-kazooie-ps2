@@ -121,8 +121,18 @@ static LetterFloorTile sLetterFloorTiles[] = {
     {NULL, NULL, NULL, NULL}
 };
 
+#ifdef TARGET_PS2
+/* __maCastle_resetCheatCodeProgress writes into sCheatCodes[0].code in-place;
+ * use a writable buffer so GCC string-literal merging cannot corrupt the source literal. */
+static u8 s_ps2_cheat0_buf[16] = "knip68n3664j";
+#endif
+
 static CheatCode sCheatCodes[0xD] = {
+#ifdef TARGET_PS2
+    {s_ps2_cheat0_buf,      0x0001, 0}, // BANJOKAZOOIE
+#else
     {"knip68n3664j",        0x0001, 0}, // BANJOKAZOOIE
+#endif
     {"kbgjj552",            0x0002, 0}, // BLUEEGGS
     {"9jlcjndmj92",         0x0004, 0}, // REDFEATHERS
     {"56blcjndmj92",        0x0008, 0}, // GOLDFEATHERS

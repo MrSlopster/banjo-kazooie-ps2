@@ -111,12 +111,30 @@ struct1As D_8036C4E0[4] = {
 };
 #endif
 
+#ifdef TARGET_PS2
+/* gcpausemenu_printLevelTotals/printTotals write into D_8036C520[i].str in-place;
+ * use distinct writable buffers instead of string literals (which GCC merges). */
+static u8 s_ps2_totals_str[4][24] = {
+    "cc999 / 999cc",
+    "cc999 / 999cc",
+    "cc999 / 999cc",
+    "cc999 : 999cc",
+};
+
+struct1As D_8036C520[4] = {
+    {0.0f, 0.0f, s_ps2_totals_str[0],  30, ZOOMBOX_SPRITE_8_MUSIC_NOTE_1,     0},
+    {0.1f, 0.0f, s_ps2_totals_str[1],  66, ZOOMBOX_SPRITE_9_JIGGY_2,          0},
+    {0.2f, 0.0f, s_ps2_totals_str[2], 102, ZOOMBOX_SPRITE_A_EXTRA_HEALTH_MAX, 0},
+    {0.3f, 0.0f, s_ps2_totals_str[3], 138, ZOOMBOX_SPRITE_B_CLOCK,            0},
+};
+#else
 struct1As D_8036C520[4] = {
     {0.0f, 0.0f, "cc999 / 999cc",  30, ZOOMBOX_SPRITE_8_MUSIC_NOTE_1,     0},
     {0.1f, 0.0f, "cc999 / 999cc",  66, ZOOMBOX_SPRITE_9_JIGGY_2,          0},
     {0.2f, 0.0f, "cc999 / 999cc", 102, ZOOMBOX_SPRITE_A_EXTRA_HEALTH_MAX, 0},
     {0.3f, 0.0f, "cc999 : 999cc", 138, ZOOMBOX_SPRITE_B_CLOCK,            0},
 };
+#endif
 
 struct1Bs D_8036C560[] = {
     {MAP_69_GL_MM_LOBBY,  0x2},
